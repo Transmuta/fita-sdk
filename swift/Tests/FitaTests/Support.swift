@@ -168,9 +168,9 @@ func options(_ folder: URL, _ change: (inout FitaOptions) -> Void = { _ in }) ->
     return o
 }
 
-/// Waits for `condition` to become true, for up to `seconds`: plenty, because the CI's Mac runs timers late, and it
+/// Waits for `condition` to become true, for up to `seconds`: plenty, because the CI's Mac stops for seconds, and it
 /// returns as soon as it is true.
-func eventually(_ seconds: TimeInterval = 20, _ condition: () -> Bool) -> Bool {
+func eventually(_ seconds: TimeInterval = 60, _ condition: () -> Bool) -> Bool {
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
         if condition() { return true }

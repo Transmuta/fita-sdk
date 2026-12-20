@@ -161,7 +161,7 @@ final class LaneTests: XCTestCase {
         let recorder = Recorder()
         recorder.results = [.retry(after: 600)]
         let queue = lane(recorder, folder: folder, clock: Clock())
-        XCTAssertTrue(eventually(10) { recorder.sent.count == 1 })
+        XCTAssertTrue(eventually { recorder.sent.count == 1 })
         try FileManager.default.removeItem(at: folder)
         queue.push("new", priority: 1)
         XCTAssertTrue(flush(queue, 20))

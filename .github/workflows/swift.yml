@@ -3,8 +3,9 @@
 # which the App Store requires) and on the current one; FitaLogging with the minimum swift-log in the range and
 # the newest one the 7-day quarantine allows; the end-to-end test app; and the analyzer and the coverage. On the
 # Mac, the whole package compiled for the iOS simulator (what only Apple has: UIKit, NSException, URLSession),
-# the tests on the simulator and on macOS, and the simulator's test app. The actions are GitHub's own, pinned by
-# commit hash, the token is read-only, the checkout does not keep the credential and nothing uses a cache.
+# the tests on the simulator and on macOS, and the end-to-end test app on the simulator. The actions are GitHub's
+# own, pinned by commit hash, the token is read-only, the checkout does not keep the credential and nothing uses a
+# cache.
 name: swift
 
 on:
@@ -13,10 +14,10 @@ on:
   # by hand, in Actions > Run workflow
   workflow_dispatch:
   pull_request:
-    paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', '.github/workflows/swift.yml']
+    paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', 'e2e/fake_fita.py', '.github/workflows/swift.yml']
   push:
     branches: [main]
-    paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', '.github/workflows/swift.yml']
+    paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', 'e2e/fake_fita.py', '.github/workflows/swift.yml']
 
 permissions:
   contents: read
@@ -135,12 +136,15 @@ jobs:
           swift package resolve swift-log --version "$(../scripts/newest-swift-log.sh)"
           swift test
 
-      # the simulator's test app (e2e/ios-simulator.sh) only compiles here
-      - name: the simulator's test app
-        working-directory: swift/e2e
+      # the app on the simulator, with the real UIKit and NSException, against a stand-in for Fita (e2e/fake_fita.py)
+      - name: the end-to-end test on the simulator
+        if: ${{ !cancelled() }}
+        working-directory: .
         run: |
-          swift build -c release --product FitaE2EApp \
-            --triple "$(uname -m)-apple-ios15.0-simulator" --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:8480 FITA_RELEASE="run$GITHUB_RUN_ID"
+          e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" &
+          for step in scenario crash reopen; do echo "== $step"; e2e/ios-simulator.sh "$step"; done
+          e2e/fake_fita.py check "$RUNNER_TEMP/fita" "$FITA_RELEASE" NSInternalInconsistencyException
 
   package:
     runs-on: ubuntu-latest
