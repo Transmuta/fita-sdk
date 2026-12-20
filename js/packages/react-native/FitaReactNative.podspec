@@ -16,6 +16,9 @@ Pod::Spec.new do |s|
   s.platforms    = { :ios => "15.1" }
   s.source       = { :git => "https://github.com/Transmuta/fita-sdk.git", :tag => "react-native-v#{s.version}" }
   s.source_files = "ios/**/*.{h,mm,swift}"
+  # the header is Objective-C++ (the codegen spec is C++): kept out of the module, which the Swift in this pod
+  # imports, or the Swift compiler would have to read C++
+  s.private_header_files = "ios/**/*.h"
   s.swift_version = "6.0"
 
   install_modules_dependencies(s)
