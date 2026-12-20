@@ -81,8 +81,11 @@ public final class FitaShPlugin: NSObject, FlutterPlugin {
     private static func machine() -> String? {
         var info = utsname()
         guard uname(&info) == 0 else { return nil }
-        return withUnsafePointer(to: &info.machine) {
-            $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: info.machine)) { String(cString: $0) }
+        // the field is a fixed array of C characters: a copy, so as not to read `info` while it is being pointed to
+        let machine = info.machine
+        let capacity = MemoryLayout.size(ofValue: machine)
+        return withUnsafeBytes(of: machine) { raw in
+            String(decoding: raw.prefix(capacity).prefix { $0 != 0 }, as: UTF8.self)
         }
     }
 
