@@ -8,7 +8,7 @@ The packages that send logs, errors, traces, metrics and events to [Fita](https:
 | Browser | `@fita-sh/browser`, and `@fita-sh/browser-replay` (session replay) | `js/packages/browser`, `js/packages/browser-replay` | published on npm (0.1.0) |
 | Browser, without npm | the site tag, with the version and the integrity hash, copied from the connect data page (Conectar dados) in Fita: the two above in a single file | `js/packages/tag` | ready, served by Fita |
 | Python | `fita-sh` and the extra `fita-sh[tracing]` | `python` | published on PyPI (0.1.1) |
-| Elixir | `fita_sh`, and `fita_sh_tracing` (traces) | `elixir/fita_sh`, `elixir/fita_sh_tracing` | ready, not published |
+| Elixir | `fita_sh`, and `fita_sh_tracing` (traces) | `elixir/fita_sh`, `elixir/fita_sh_tracing` | published on Hex (0.1.0) |
 | PHP | `fita-sh/fita`, and `fita-sh/fita-tracing` (traces), through the mirrors `fita-php` and `fita-php-tracing` | `php/fita`, `php/fita-tracing` | ready, not published |
 | Ruby | `fita-sh`, and `fita-sh-tracing` (traces) | `ruby/fita-sh`, `ruby/fita-sh-tracing` | published on RubyGems (0.1.0) |
 | Go | `fita.sh/go` (with `fitahttp` and `fitasql`), `fita.sh/go/tracing` (traces) and the integrations `fitazap`, `fitazerolog`, `fitagin` and `fitaecho`, through the mirror `fita-go` (one tag per module: `v0.1.0`, `tracing/v0.1.0`, `fitazap/v0.1.0`…) | `go`, `go/tracing`, `go/fita*` | ready, not published |
