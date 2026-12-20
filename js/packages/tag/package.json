@@ -1,6 +1,6 @@
 {
 	"name": "@fita-sh/tag",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"private": true,
 	"description": "The /v1.js: the Fita SDK for the browser and session replay in a script tag, for a site without npm.",
 	"license": "MIT",
