@@ -1,0 +1,4 @@
+.bundle/
+.bundle-e2e/
+vendor/
+*.gem

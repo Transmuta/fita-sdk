@@ -1,0 +1,46 @@
+# The actions and the build tools (no published package has dependencies). Once a week, and pnpm's 7-day
+# quarantine still applies on install.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: npm
+    directory: /js
+    schedule:
+      interval: weekly
+    # the same quarantine as pnpm: a version less than 7 days old does not become a PR
+    cooldown:
+      default-days: 7
+    # the rrweb recorder is bundled into browser-replay and /v1.js and is bumped by hand, on the same day as
+    # the player in the Fita dashboard (which has to read what it records), with the LICENSE and the license test
+    ignore:
+      - dependency-name: '@rrweb/record'
+      # the types are the ones of the minimum Node (22): with newer ones, the code could use what it does not have
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # the analyzer (js/packages/lint) still needs TypeScript 6, and the rest already uses 7: the switch is by hand
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
+    groups:
+      tools:
+        patterns: ['*']
+  - package-ecosystem: uv
+    directory: /python
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  # Ruby's analyzer; the versions in the gems' tests are the minimum of each range, and are bumped by hand
+  - package-ecosystem: bundler
+    directory: /ruby
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      tools:
+        patterns: ['*']

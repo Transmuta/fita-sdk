@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "about": "What a device SDK (the browser, and later mobile) agrees with Fita for traces and settings. `span_id_prefix`: every span id created on the device, including the one in traceparent, is the prefix plus 8 random hexadecimal digits (never all zeros); that is how Fita knows that the parent of the server's entry span is a device, and that the request is a root. `settings`: the response of GET /v1/browser?key=<public> and what applies to the visit. Off on either side means off; what was chosen in Fita wins over the code; what was not chosen there (null) is left to the code, and without it, to the default (record 0.1 of the visits, plus every other visit that has an error). With no response from Fita (down, or taking more than 3 s), the code applies, and device traces stay off.",
+  "span_id_prefix": "f17af17a",
+  "settings": [
+    {
+      "note": "nothing chosen in Fita and nothing in the code: the default, with traces off",
+      "answer": {
+        "replay": { "enabled": true, "sample_rate": null, "on_error": null },
+        "traces": { "sample_rate": 0 }
+      },
+      "code": { "replay": {} },
+      "expected": { "replay": { "sampleRate": 0.1, "onError": 1 }, "traces": 0 }
+    },
+    {
+      "note": "nothing chosen in Fita: the code applies",
+      "answer": {
+        "replay": { "enabled": true, "sample_rate": null, "on_error": null },
+        "traces": { "sample_rate": 0 }
+      },
+      "code": { "replay": { "sampleRate": 0.5, "onError": 0 } },
+      "expected": { "replay": { "sampleRate": 0.5, "onError": 0 }, "traces": 0 }
+    },
+    {
+      "note": "the choice in Fita wins over the code",
+      "answer": {
+        "replay": { "enabled": true, "sample_rate": 0.25, "on_error": 0 },
+        "traces": { "sample_rate": 0.05 }
+      },
+      "code": { "replay": { "sampleRate": 1, "onError": 1 } },
+      "expected": {
+        "replay": { "sampleRate": 0.25, "onError": 0 },
+        "traces": 0.05
+      }
+    },
+    {
+      "note": "a single choice: the rest is left to the code",
+      "answer": {
+        "replay": { "enabled": true, "sample_rate": 0, "on_error": null },
+        "traces": { "sample_rate": 1 }
+      },
+      "code": { "replay": { "sampleRate": 1, "onError": 0.5 } },
+      "expected": { "replay": { "sampleRate": 0, "onError": 0.5 }, "traces": 1 }
+    },
+    {
+      "note": "off in Fita: the code does not turn it on",
+      "answer": {
+        "replay": { "enabled": false, "sample_rate": 1, "on_error": 1 },
+        "traces": { "sample_rate": 0 }
+      },
+      "code": { "replay": { "sampleRate": 1 } },
+      "expected": { "replay": null, "traces": 0 }
+    },
+    {
+      "note": "off in the code: Fita does not turn them on",
+      "answer": {
+        "replay": { "enabled": true, "sample_rate": 1, "on_error": 1 },
+        "traces": { "sample_rate": 1 }
+      },
+      "code": { "replay": null, "traces": false },
+      "expected": { "replay": null, "traces": 0 }
+    },
+    {
+      "note": "Fita did not respond: the code applies, without traces",
+      "answer": null,
+      "code": { "replay": { "sampleRate": 0.3 } },
+      "expected": { "replay": { "sampleRate": 0.3, "onError": 1 }, "traces": 0 }
+    },
+    {
+      "note": "malformed response: what cannot be read does not count",
+      "answer": {
+        "replay": { "enabled": "sim", "sample_rate": "muito", "on_error": 7 },
+        "traces": "tudo"
+      },
+      "code": { "replay": {} },
+      "expected": { "replay": { "sampleRate": 0.1, "onError": 1 }, "traces": 0 }
+    }
+  ]
+}

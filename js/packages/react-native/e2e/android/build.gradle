@@ -1,0 +1,32 @@
+buildscript {
+    ext {
+        buildToolsVersion = "37.0.0"
+        minSdkVersion = 24
+        compileSdkVersion = 37
+        targetSdkVersion = 36
+        ndkVersion = "27.1.12297006"
+        kotlinVersion = "2.2.0"
+    }
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath("com.android.tools.build:gradle")
+        classpath("com.facebook.react:react-native-gradle-plugin")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin")
+    }
+}
+
+apply plugin: "com.facebook.react.rootproject"
+
+// sh.fita:fita-android, until it is on Maven Central, comes from a local repository built from the android/
+// folder of fita-sdk (e2e/react-native.sh builds it with publishToMavenLocal); only the sh.fita group comes from there.
+allprojects {
+    repositories {
+        maven {
+            url = uri(System.getenv("FITA_ANDROID_REPO") ?: "$rootDir/../../../../../android/build/m2")
+            content { includeGroup("sh.fita") }
+        }
+    }
+}

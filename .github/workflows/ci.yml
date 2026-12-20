@@ -1,0 +1,33 @@
+# The verification of every push, whatever changes: nothing internal and no secret in what will be public, and
+# the publish gate (scripts/publish/) rejecting what it has to reject. Each language has its own workflow (the
+# one for Node and the browser is js.yml), which runs when its folder changes.
+# The actions are pinned by commit hash (the repository rejects any other form), the token only reads, and the
+# checkout does not keep the credential: nothing here can push code or publish a package.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # nothing internal and no secret in what will be public (scripts/public-check.sh)
+  public-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # the whole history: the messages of the PR's commits go public too
+          fetch-depth: 0
+      - run: scripts/test-public-check.sh
+      - run: scripts/public-check.sh
+      - run: scripts/publish/test.py

@@ -1,0 +1,23 @@
+{
+    "name": "fita-sh/e2e-php",
+    "description": "The customer's app for the end-to-end test (e2e/README.md), with the SDK and tracing installed like a real app.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "fita-sh/fita": "0.1.0",
+        "fita-sh/fita-tracing": "0.1.0",
+        "guzzlehttp/guzzle": "^7.9",
+        "monolog/monolog": "^3.0"
+    },
+    "repositories": [
+        {"type": "path", "url": "../fita", "options": {"symlink": false, "versions": {"fita-sh/fita": "0.1.0"}}},
+        {"type": "path", "url": "../fita-tracing", "options": {"symlink": false, "versions": {"fita-sh/fita-tracing": "0.1.0"}}}
+    ],
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {"php-http/discovery": false, "tbachert/spi": false},
+        "platform": {"php": "8.2.0"},
+        "policy": {"cooldown": {"period": "7 days"}}
+    }
+}

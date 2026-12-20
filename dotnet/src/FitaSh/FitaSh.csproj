@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Fita SDK: only the .NET library, no PackageReference. -->
+  <PropertyGroup>
+    <PackageId>FitaSh</PackageId>
+    <RootNamespace>FitaSh</RootNamespace>
+    <Description>The Fita SDK for .NET: logs, errors, metrics, Analytics and Flags, with no dependencies.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FitaSh.Tests" />
+    <InternalsVisibleTo Include="FitaSh.Tracing.Tests" />
+    <InternalsVisibleTo Include="FitaSh.Logging.Tests" />
+  </ItemGroup>
+</Project>

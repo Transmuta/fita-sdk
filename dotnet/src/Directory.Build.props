@@ -1,0 +1,30 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <!-- The packages: net10.0 (the LTS; .NET 8 and 9 went out of support in November 2026), the MIT license
+       and the README inside, the XML documentation and no MSBuild target that runs in the project of
+       whoever installs them. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <!-- every analyzer rule, except the ones .editorconfig turns off, with the reason -->
+    <AnalysisLevel>latest-all</AnalysisLevel>
+    <IsTrimmable>true</IsTrimmable>
+    <Authors>Transmuta</Authors>
+    <Company>Transmuta</Company>
+    <Copyright>Copyright (c) 2026 Transmuta</Copyright>
+    <PackageProjectUrl>https://fita.sh/docs/sdk</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Transmuta/fita-sdk</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>fita;logs;errors;flags;analytics;tracing;observability</PackageTags>
+    <IncludeSymbols>false</IncludeSymbols>
+    <DebugType>embedded</DebugType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <NeutralLanguage>en-US</NeutralLanguage>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,105 @@
+# The checks of @fita-sh/react-native on every PR and on main, besides what js.yml already does with it (the
+# tests, the contract and the coverage on Node, the types, the analyzer, the format and what goes in the
+# package): the native module compiled with codegen and Metro, inside a real React Native app, at the version
+# of the end-to-end test app (the current one, from the lockfile) and at the minimum the package accepts (0.76,
+# with its official template). Gradle runs through the wrapper, checked against the official hash; the actions
+# are GitHub's own (and pnpm/action-setup, the same as in js.yml), pinned by commit hash, the token is
+# read-only, checkout does not keep the credential and nothing uses a cache. The end-to-end test runs on an
+# emulator, against a real Fita, outside CI (e2e/react-native.sh). iOS does not run here: the steps for the
+# simulator are in e2e/IOS.md.
+name: react-native
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'js/packages/react-native/**'
+      - 'js/packages/shared/**'
+      - 'android/fita-android/**'
+      - 'android/gradle/**'
+      - 'contract/**'
+      - 'e2e/react-native.sh'
+      - '.github/workflows/react-native.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'js/packages/react-native/**'
+      - 'js/packages/shared/**'
+      - 'android/fita-android/**'
+      - 'android/gradle/**'
+      - 'contract/**'
+      - 'e2e/react-native.sh'
+      - '.github/workflows/react-native.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Maven Central rejects (429) when many jobs download at once: wait and try again
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000
+
+jobs:
+  app:
+    name: app (React Native ${{ matrix.rn }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # current: the end-to-end test app (js/packages/react-native/e2e, from the lockfile); 0.76.9: the
+        # official template of the minimum version, built by e2e/minimum.sh
+        rn: ['current', '0.76.9']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # the platform, the build tools, the NDK and CMake through sdkmanager, which checks the hash from
+      # Google's repository (0.76 asks for another NDK, which Gradle downloads the same way)
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" \
+            "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - name: build the package
+        working-directory: js
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @fita-sh/react-native build
+      - name: Android SDK in a local repository (until it is on Maven Central)
+        working-directory: android
+        run: |
+          scripts/wrapper.sh
+          ./gradlew --console=plain :fita-android:publishToMavenLocal -Dmaven.repo.local="$GITHUB_WORKSPACE/android/build/m2"
+      - name: end-to-end test app, in release
+        if: matrix.rn == 'current'
+        working-directory: js/packages/react-native/e2e
+        run: |
+          props=android/gradle/wrapper/gradle-wrapper.properties
+          version=$(sed -nE 's/.*gradle-([0-9.]+)-bin\.zip.*/\1/p' "$props")
+          [ "$(sha256sum android/gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)" = \
+            "$(curl -fsSL --retry 6 "https://services.gradle.org/distributions/gradle-$version-wrapper.jar.sha256")" ]
+          grep -qx "distributionSha256Sum=$(curl -fsSL --retry 6 "https://services.gradle.org/distributions/gradle-$version-bin.zip.sha256")" "$props"
+          pnpm install --frozen-lockfile
+          mkdir -p generated
+          echo '{"key":"fita_br_pub_test1234567890","host":"http://127.0.0.1:8080","release":"ci"}' > generated/config.json
+          cd android && ./gradlew --console=plain :app:assembleRelease
+      - name: minimum version template, in release
+        if: matrix.rn != 'current'
+        run: js/packages/react-native/e2e/minimum.sh "${{ matrix.rn }}"

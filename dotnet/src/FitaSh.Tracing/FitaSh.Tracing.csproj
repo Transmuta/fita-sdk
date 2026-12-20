@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Traces through the app's OpenTelemetry: the version range [minimum, 2.0), and the app moves up within
+       it whenever it wants. Besides it, only the abstractions of the .NET host (the IHostApplicationBuilder
+       of builder.AddFitaTracing()), which every app with the host already has, and FitaSh. -->
+  <PropertyGroup>
+    <PackageId>FitaSh.Tracing</PackageId>
+    <RootNamespace>FitaSh.Tracing</RootNamespace>
+    <Description>Fita's traces through the app's OpenTelemetry: tracing.AddFita() on the TracerProviderBuilder.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- the minimum is the first version with net10.0 and no known vulnerability in OpenTelemetry.Api
+         (up to 1.15.2, GHSA-g94r-2vxg-569j); CI also tests the newest one the range and the quarantine allow -->
+    <OpenTelemetryVersion Condition="'$(OpenTelemetryVersion)' == ''">[1.15.3, 2.0.0)</OpenTelemetryVersion>
+    <HostingAbstractionsVersion Condition="'$(HostingAbstractionsVersion)' == ''">[10.0.0, )</HostingAbstractionsVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenTelemetry" Version="$(OpenTelemetryVersion)" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="$(HostingAbstractionsVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FitaSh/FitaSh.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FitaSh.Tracing.Tests" />
+  </ItemGroup>
+</Project>

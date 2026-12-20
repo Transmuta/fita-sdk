@@ -1,0 +1,109 @@
+# Publishing the Android SDK to Maven Central (sh.fita:fita-android, the integrations and the Gradle plugin).
+#
+# Two ways in, and only one publishes (docs/publishing.md):
+#   - the "Run workflow" button is the rehearsal: it builds and checks the packages, and keeps the result. It
+#     never publishes;
+#   - the android-vX.Y.Z tag publishes: it checks the gate (scripts/publish/gate.sh), runs all the checks,
+#     builds, and waits for a person to approve in the "publish" environment.
+# Only the last job has Central's token and the signing key, and it builds nothing: it signs and sends what the
+# previous one built and checked.
+name: publish-android
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['android-v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+env:
+  # Maven Central refuses (429) when many jobs download at once: wait and try again
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000
+
+concurrency:
+  group: publish-android
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # to read whether the "publish" environment asks for approval
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/publish/gate.sh "android" "${GITHUB_REF_NAME##*-v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  tests:
+    needs: gate
+    uses: ./.github/workflows/android.yml
+
+  build:
+    needs: [tests]
+    # in the rehearsal the checks do not run (CI runs them every day); with the tag, it only goes on if they passed
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.tests.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: the Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - name: build the packages
+        working-directory: android
+        run: |
+          scripts/wrapper.sh
+          ./gradlew --console=plain -Dorg.gradle.daemon=false publishToMavenLocal :gradle-plugin:publishToMavenLocal -Dmaven.repo.local="$RUNNER_TEMP/packages"
+          python3 scripts/packages.py "$RUNNER_TEMP/packages/sh/fita"
+      - name: check Maven Central's rules
+        run: scripts/publish/central.py check "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      # Maven Central does not accept GitHub's identity: it takes a token and the PGP signature, kept in the
+      # "publish" environment. The upload stops at the check, and a person publishes it, on Central's site.
+      - name: sign and send to Maven Central
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          GPG_KEY: ${{ secrets.GPG_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$GPG_KEY" | gpg --batch --quiet --import
+          scripts/publish/central.py build "$RUNNER_TEMP/packages" "$RUNNER_TEMP/central.zip" --sign
+          scripts/publish/central.py upload "$RUNNER_TEMP/central.zip" "$GITHUB_REF_NAME"

@@ -1,0 +1,180 @@
+# The Flutter SDK's checks on every PR and on main: the tests and the contract (read from the contract/
+# folder) on the minimum Flutter (3.44.0, the one in pubspec) and on the newest one past the quarantine, the
+# analyzer and the format, the coverage with a floor per package, fita_sh_logging with the minimum logging in
+# the range and the newest one, the end-to-end test app built in release (with the Android SDK from android/),
+# the quarantine and what goes in each package.
+# There is no official Flutter image: the SDK is Google's archive, checked by the hash pinned in
+# flutter/scripts/flutter.sh. The actions are GitHub's own, pinned by commit hash, the token is read-only, the
+# checkout does not keep the credential and nothing uses a cache. The end-to-end test runs on an emulator,
+# outside CI (e2e/flutter.sh); iOS, on a Mac (flutter/e2e/IOS.md).
+name: flutter
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['flutter/**', 'android/fita-android/**', 'android/gradle/**', 'swift/Sources/**', 'contract/**', 'e2e/flutter.sh', '.github/workflows/flutter.yml']
+  push:
+    branches: [main]
+    paths: ['flutter/**', 'android/fita-android/**', 'android/gradle/**', 'swift/Sources/**', 'contract/**', 'e2e/flutter.sh', '.github/workflows/flutter.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  PUB_ENVIRONMENT: ci
+  # Maven Central rejects (429) when many jobs download together: wait and try again
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000
+
+jobs:
+  tests:
+    name: flutter ${{ matrix.flutter }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        flutter: ['3.44.0', '3.50.2']
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter ${{ matrix.flutter }}, checked by its hash
+        run: |
+          scripts/flutter.sh "${{ matrix.flutter }}" "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: the tests and the contract of fita_sh
+        working-directory: flutter/fita_sh
+        env:
+          FITA_CONTRACT: required
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
+          dart format --set-exit-if-changed bin lib test
+          flutter test
+      - name: the symbols command runs outside Flutter, as in a customer's CI
+        working-directory: flutter/e2e
+        run: flutter pub get && dart run fita_sh:symbols --help
+      - name: fita_sh_logging with the minimum logging in the range (1.2.0)
+        working-directory: flutter/fita_sh_logging
+        run: |
+          printf 'dependency_overrides:\n  fita_sh:\n    path: ../fita_sh\n  logging: 1.2.0\n' > pubspec_overrides.yaml
+          flutter pub get
+          flutter analyze --fatal-infos
+          dart format --set-exit-if-changed lib test
+          flutter test
+
+  # The coverage, with each package's floor in flutter/scripts/coverage.py. On a single Flutter: the answer is the
+  # same on the other one.
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, checked by its hash
+        run: |
+          scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: the coverage
+        env:
+          FITA_CONTRACT: required
+        run: |
+          for p in fita_sh fita_sh_logging; do (cd "$p" && flutter pub get); done
+          scripts/coverage.py -v
+
+  # logging belongs to the app: pubspec asks for a range, and the app is the one that picks the version. Here
+  # fita_sh_logging runs on the newest stable one that is already past the 7-day quarantine.
+  newest-logging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, checked by its hash
+        run: |
+          scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: upgrades logging and tests
+        working-directory: flutter/fita_sh_logging
+        run: |
+          logging=$(../scripts/newest.py logging)
+          echo "logging $logging"
+          printf 'dependency_overrides:\n  fita_sh:\n    path: ../fita_sh\n  logging: %s\n' "$logging" > pubspec_overrides.yaml
+          flutter pub get
+          flutter test
+
+  # The end-to-end test app is only built here (in release, with the Android SDK from the android/ folder through
+  # the Maven repository of the build); it runs on an emulator against a real Fita, outside CI.
+  end-to-end-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      # the platform and the build tools through sdkmanager, which checks the hash from Google's repository
+      - name: the Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+      - name: Flutter, checked by its hash
+        run: |
+          flutter/scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: android/scripts/wrapper.sh
+      - name: Fita's Android SDK in the Maven repository of the build
+        working-directory: android
+        run: ./gradlew --console=plain -Dorg.gradle.daemon=false :fita-android:publishReleasePublicationToLocalRepository
+      - name: the end-to-end test app, in release
+        working-directory: flutter/e2e
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
+          flutter build apk --release --config-only
+          (cd android && ./gradlew --console=plain -Dorg.gradle.daemon=false assembleRelease)
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, checked by its hash
+        run: |
+          scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: the dependencies
+        run: for p in fita_sh fita_sh_logging e2e; do (cd "$p" && flutter pub get); done
+      # no pub.dev package (not even for tests, nor the ones Flutter pins) and no Flutter published less than
+      # 7 days ago
+      - name: the quarantine
+        run: scripts/quarantine.py fita_sh/pubspec.lock fita_sh_logging/pubspec.lock e2e/pubspec.lock
+      - name: what goes in each package, as it would go to pub.dev
+        run: scripts/packages.py

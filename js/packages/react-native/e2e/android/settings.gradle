@@ -1,0 +1,8 @@
+// The app of the @fita-sh/react-native end-to-end test, as the React Native 0.88 template creates it: the
+// package comes in through autolinking, as it would in a customer's app.
+pluginManagement { includeBuild("../node_modules/@react-native/gradle-plugin") }
+plugins { id("com.facebook.react.settings") }
+extensions.configure(com.facebook.react.ReactSettingsExtension) { ex -> ex.autolinkLibrariesFromCommand() }
+rootProject.name = 'FitaScenario'
+include ':app'
+includeBuild('../node_modules/@react-native/gradle-plugin')

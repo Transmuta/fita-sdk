@@ -1,0 +1,14 @@
+# The static analyzer (development only): vendor/bin/phpstan
+parameters:
+    level: 8
+    paths:
+        - src
+    excludePaths:
+        # these need the framework: the test apps analyze them (../laravel and ../symfony)
+        - src/Laravel
+        - src/Symfony
+    phpVersion:
+        min: 80200
+        max: 80600
+    # a type written in a comment guarantees nothing in production: checking again is not redundant
+    treatPhpDocTypesAsCertain: false

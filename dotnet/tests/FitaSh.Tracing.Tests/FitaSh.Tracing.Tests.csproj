@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FitaSh.Tracing/FitaSh.Tracing.csproj" />
+    <ProjectReference Include="../../src/FitaSh.AspNetCore/FitaSh.AspNetCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../FitaSh.Tests/FakeIngest.cs" Link="FakeIngest.cs" />
+  </ItemGroup>
+</Project>

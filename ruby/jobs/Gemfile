@@ -1,0 +1,40 @@
+# frozen_string_literal: true
+
+# The test app for jobs: the real Sidekiq and GoodJob, each in its own worker (`sidekiq` and `good_job start`), in
+# a Rails app with ActiveJob and ActiveRecord on Postgres. It needs a Redis (REDIS_URL) and a Postgres
+# (DATABASE_URL): on CI, the job's services; on your machine, the official containers. Used only by this test (the
+# gem asks for none of them), locked in Gemfile.lock, past the 7-day quarantine.
+source "https://rubygems.org"
+
+gem "fita-sh", path: "../fita-sh"
+
+gem "activejob", "8.1.4.1"
+gem "activerecord", "8.1.4.1"
+gem "good_job", "4.24.2"
+gem "minitest", "5.27.0", require: false
+gem "pg", "1.7.1"
+gem "railties", "8.1.4.1"
+gem "sidekiq", "8.1.8"
+
+# The "default" and "bundled" gems that Rails brings in stay at the versions that come with Ruby 4.0.10, as in
+# ruby/rails: CI runs this app in the ruby:4.0.10 image.
+gem "bigdecimal", "4.0.1", require: false
+gem "date", "3.5.1", require: false
+gem "erb", "6.0.7", require: false
+gem "io-console", "0.8.2", require: false
+gem "irb", "1.16.0", require: false
+gem "json", "2.19.9", require: false
+gem "pp", "0.6.3", require: false
+gem "prettyprint", "0.2.0", require: false
+gem "prism", "1.8.2", require: false
+gem "psych", "5.3.1", require: false
+gem "racc", "1.8.1", require: false
+gem "rbs", "3.10.0", require: false
+gem "rdoc", "7.0.4", require: false
+gem "reline", "0.6.3", require: false
+gem "stringio", "3.2.0", require: false
+gem "uri", "1.1.1", require: false
+
+# The quarantine: the newest versions of these came out less than 7 days ago.
+gem "crass", "1.0.9", require: false
+gem "redis-client", "0.31.0", require: false

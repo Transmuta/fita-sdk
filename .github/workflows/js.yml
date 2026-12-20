@@ -1,0 +1,113 @@
+# The checks of the Node, browser and React Native SDKs (the JavaScript part), on PRs and on main, when the js/ folder
+# or the contract changes: types, format, the linter (ESLint with types), tests (with the contract read from the
+# contract/ folder and coverage, with a floor per package), the build and what goes in each package.
+# Actions are pinned by commit hash (the repository refuses any other form), the token is read-only, and checkout does
+# not keep the credential: nothing here can push code or publish a package.
+name: js
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['js/**', 'contract/**', 'e2e/node.sh', 'e2e/browser.sh', '.github/workflows/js.yml']
+  push:
+    branches: [main]
+    paths: ['js/**', 'contract/**', 'e2e/node.sh', 'e2e/browser.sh', '.github/workflows/js.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: js-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  js:
+    name: js (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.18 is the declared minimum (the one the build tools need) and still uses the old ESM hook; the others,
+        # the synchronous one
+        node: ['22.18', 22, 24, 26]
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm lint
+      # the build comes first: the process tests run the built packages
+      - run: pnpm build
+      - run: pnpm test
+        if: matrix.node != 24
+      # coverage, on a single version: below the floor in vitest.config.ts, it fails
+      - run: pnpm test:coverage
+        if: matrix.node == 24
+      # the package carries only dist and package.json: no tests, source or stray files
+      - name: what goes in each package
+        working-directory: js/packages
+        run: |
+          for pkg in node node-tracing browser browser-replay react-native; do (cd "$pkg" && \
+          npm pack --dry-run --json > /tmp/pack.json && \
+          node -e "
+            const files = require('/tmp/pack.json')[0].files.map((f) => f.path);
+            function pkg_is_rn() { return require('./package.json').name === '@fita-sh/react-native'; }
+            // React Native also carries the native module (the code, without what Gradle generates) and the
+            // specification the app's codegen reads
+            const native = pkg_is_rn() ? ['src/NativeFitaReactNative.ts', 'android/build.gradle', 'FitaReactNative.podspec'] : [];
+            const nativeDirs = pkg_is_rn() ? ['android/src/main/', 'ios/'] : [];
+            const extra = files.filter((f) => !f.startsWith('dist/') && !nativeDirs.some((d) => f.startsWith(d)) && !['package.json', 'README.md', 'LICENSE', ...native].includes(f));
+            if (extra.length) { console.error('not expected:', extra); process.exit(1); }
+            console.log(files.join('\n'));
+            const pkg = require('./package.json');
+            const scripts = Object.keys(pkg.scripts || {}).filter((s) => ['preinstall', 'install', 'postinstall', 'prepare'].includes(s));
+            if (scripts.length) { console.error('install script:', scripts); process.exit(1); }
+            // no dependencies of its own: third-party code either belongs to the app (peer) or goes embedded and
+            // checked
+            const deps = Object.keys(pkg.dependencies || {});
+            if (deps.length) { console.error('dependency of its own:', deps); process.exit(1); }
+          "); done
+
+  # OpenTelemetry belongs to the app, within a version range: besides the minimum (the one in the lock, tested above),
+  # tracing runs with the newest that the range and the 7-day quarantine allow.
+  newest-opentelemetry:
+    name: tracing with the newest OpenTelemetry
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fita-sh/node-tracing update --latest '@opentelemetry/*' import-in-the-middle
+      - name: the versions tested
+        run: pnpm --filter @fita-sh/node-tracing list '@opentelemetry/*' import-in-the-middle
+      - run: pnpm --filter @fita-sh/node --filter @fita-sh/node-tracing build
+      - run: pnpm exec vitest run packages/node-tracing

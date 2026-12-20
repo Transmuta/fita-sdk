@@ -1,0 +1,2700 @@
+{
+  "version": 1,
+  "about": "The contract cases for flags: Fita computes the expected answer, and every SDK that decides flags on the server has to reach the same one.",
+  "buckets": [
+    {
+      "bucket": 1784,
+      "id": "u1",
+      "key": "a"
+    },
+    {
+      "bucket": 757,
+      "id": "u_0",
+      "key": "checkout-novo"
+    },
+    {
+      "bucket": 1915,
+      "id": "4932",
+      "key": "checkout-novo"
+    },
+    {
+      "bucket": 3968,
+      "id": "ação-çé",
+      "key": "x"
+    },
+    {
+      "bucket": 2286,
+      "id": "😀",
+      "key": "flag"
+    },
+    {
+      "bucket": 8004,
+      "id": "u1",
+      "key": "a:split"
+    },
+    {
+      "bucket": 1014,
+      "id": "",
+      "key": ""
+    },
+    {
+      "bucket": 181,
+      "id": "idididididididididididididididididididididididididididididididididididididididididididididididididid",
+      "key": "longalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalongalonga"
+    }
+  ],
+  "cases": [
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "a",
+        "kind": "toggle",
+        "on": false,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "off: everyone gets the fallback"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "a",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "everyone at 100%"
+    },
+    {
+      "context": {},
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "a",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "100% matches a user with no id"
+    },
+    {
+      "context": {},
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "a",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 99,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "with no id, a partial rule does not match"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "a",
+        "kind": "toggle",
+        "on": true,
+        "rest": "on",
+        "rules": [],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "no rule: the rest"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "a",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 0,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "0% matches no one"
+    },
+    {
+      "context": {
+        "id": "u_0"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (0)"
+    },
+    {
+      "context": {
+        "id": "u_7919"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (1)"
+    },
+    {
+      "context": {
+        "id": "u_15838"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (2)"
+    },
+    {
+      "context": {
+        "id": "u_23757"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (3)"
+    },
+    {
+      "context": {
+        "id": "u_31676"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (4)"
+    },
+    {
+      "context": {
+        "id": "u_39595"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (5)"
+    },
+    {
+      "context": {
+        "id": "u_47514"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (6)"
+    },
+    {
+      "context": {
+        "id": "u_55433"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (7)"
+    },
+    {
+      "context": {
+        "id": "u_63352"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (8)"
+    },
+    {
+      "context": {
+        "id": "u_71271"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (9)"
+    },
+    {
+      "context": {
+        "id": "u_79190"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (10)"
+    },
+    {
+      "context": {
+        "id": "u_87109"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "50% is decided by the bucket (11)"
+    },
+    {
+      "context": {
+        "id": "pessoa-0"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "frete",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 12.5,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "percentage with a decimal (0)"
+    },
+    {
+      "context": {
+        "id": "pessoa-1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "frete",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 12.5,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "percentage with a decimal (1)"
+    },
+    {
+      "context": {
+        "id": "pessoa-2"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "frete",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 12.5,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "percentage with a decimal (2)"
+    },
+    {
+      "context": {
+        "id": "pessoa-3"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "frete",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 12.5,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "percentage with a decimal (3)"
+    },
+    {
+      "context": {
+        "id": "pessoa-4"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "frete",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 12.5,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "percentage with a decimal (4)"
+    },
+    {
+      "context": {
+        "id": "pessoa-5"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "frete",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 12.5,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "percentage with a decimal (5)"
+    },
+    {
+      "context": {
+        "id": "id0"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (0)"
+    },
+    {
+      "context": {
+        "id": "id1"
+      },
+      "expected": {
+        "value": "C",
+        "variant": "c"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (1)"
+    },
+    {
+      "context": {
+        "id": "id2"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (2)"
+    },
+    {
+      "context": {
+        "id": "id3"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (3)"
+    },
+    {
+      "context": {
+        "id": "id4"
+      },
+      "expected": {
+        "value": "C",
+        "variant": "c"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (4)"
+    },
+    {
+      "context": {
+        "id": "id5"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (5)"
+    },
+    {
+      "context": {
+        "id": "id6"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (6)"
+    },
+    {
+      "context": {
+        "id": "id7"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (7)"
+    },
+    {
+      "context": {
+        "id": "id8"
+      },
+      "expected": {
+        "value": "C",
+        "variant": "c"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (8)"
+    },
+    {
+      "context": {
+        "id": "id9"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split across three variants (9)"
+    },
+    {
+      "context": {
+        "id": "x0"
+      },
+      "expected": {
+        "value": "3",
+        "variant": "Z"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "ordem",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "B": 33,
+              "Z": 33,
+              "a": 34
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "B",
+            "value": "1"
+          },
+          {
+            "key": "a",
+            "value": "2"
+          },
+          {
+            "key": "Z",
+            "value": "3"
+          }
+        ]
+      },
+      "name": "split in byte order, uppercase first (0)"
+    },
+    {
+      "context": {
+        "id": "x1"
+      },
+      "expected": {
+        "value": "3",
+        "variant": "Z"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "ordem",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "B": 33,
+              "Z": 33,
+              "a": 34
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "B",
+            "value": "1"
+          },
+          {
+            "key": "a",
+            "value": "2"
+          },
+          {
+            "key": "Z",
+            "value": "3"
+          }
+        ]
+      },
+      "name": "split in byte order, uppercase first (1)"
+    },
+    {
+      "context": {
+        "id": "x2"
+      },
+      "expected": {
+        "value": "2",
+        "variant": "a"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "ordem",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "B": 33,
+              "Z": 33,
+              "a": 34
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "B",
+            "value": "1"
+          },
+          {
+            "key": "a",
+            "value": "2"
+          },
+          {
+            "key": "Z",
+            "value": "3"
+          }
+        ]
+      },
+      "name": "split in byte order, uppercase first (2)"
+    },
+    {
+      "context": {
+        "id": "x3"
+      },
+      "expected": {
+        "value": "2",
+        "variant": "a"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "ordem",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "B": 33,
+              "Z": 33,
+              "a": 34
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "B",
+            "value": "1"
+          },
+          {
+            "key": "a",
+            "value": "2"
+          },
+          {
+            "key": "Z",
+            "value": "3"
+          }
+        ]
+      },
+      "name": "split in byte order, uppercase first (3)"
+    },
+    {
+      "context": {
+        "id": "x4"
+      },
+      "expected": {
+        "value": "3",
+        "variant": "Z"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "ordem",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "B": 33,
+              "Z": 33,
+              "a": 34
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "B",
+            "value": "1"
+          },
+          {
+            "key": "a",
+            "value": "2"
+          },
+          {
+            "key": "Z",
+            "value": "3"
+          }
+        ]
+      },
+      "name": "split in byte order, uppercase first (4)"
+    },
+    {
+      "context": {
+        "id": "x5"
+      },
+      "expected": {
+        "value": "2",
+        "variant": "a"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "ordem",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "B": 33,
+              "Z": 33,
+              "a": 34
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "B",
+            "value": "1"
+          },
+          {
+            "key": "a",
+            "value": "2"
+          },
+          {
+            "key": "Z",
+            "value": "3"
+          }
+        ]
+      },
+      "name": "split in byte order, uppercase first (5)"
+    },
+    {
+      "context": {},
+      "expected": {
+        "value": "A",
+        "variant": "a"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "b",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 30,
+              "b": 50,
+              "c": 20
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split with no id falls into the first bucket"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "B",
+        "variant": "b"
+      },
+      "flag": {
+        "fallback": "a",
+        "key": "layout",
+        "kind": "variants",
+        "on": true,
+        "rest": "a",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "a": 0,
+              "b": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "a",
+            "value": "A"
+          },
+          {
+            "key": "b",
+            "value": "B"
+          },
+          {
+            "key": "c",
+            "value": "C"
+          }
+        ]
+      },
+      "name": "split with a variant at 0%"
+    },
+    {
+      "context": {
+        "id": "u3"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "beta",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "people",
+              "value": "u1, ana@exemplo.com ,u3"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "users: by id"
+    },
+    {
+      "context": {
+        "email": "ana@exemplo.com",
+        "id": "u9"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "beta",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "people",
+              "value": "u1, ana@exemplo.com ,u3"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "users: by email"
+    },
+    {
+      "context": {
+        "email": "bia@exemplo.com",
+        "id": "u9"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "beta",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "people",
+              "value": "u1, ana@exemplo.com ,u3"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "users: not in the list"
+    },
+    {
+      "context": {
+        "email": "",
+        "id": "u9"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "beta",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "people",
+              "value": "u1,,"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "users: an empty email does not match an empty item"
+    },
+    {
+      "context": {
+        "company": "Loja X",
+        "id": "u1"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "company",
+              "value": "Loja X"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "same company"
+    },
+    {
+      "context": {
+        "company": "loja x",
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "company",
+              "value": "Loja X"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "different company"
+    },
+    {
+      "context": {
+        "company": "",
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "company",
+              "value": ""
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "an empty company in the rule does not match"
+    },
+    {
+      "context": {
+        "id": "u1",
+        "properties": {
+          "plano": "pro"
+        }
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "property",
+              "op": "=",
+              "prop": "plano",
+              "value": "pro"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "property equals"
+    },
+    {
+      "context": {
+        "id": "u1",
+        "properties": {
+          "plano": "free"
+        }
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "property",
+              "op": "!=",
+              "prop": "plano",
+              "value": "pro"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "property does not equal"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "property",
+              "op": "!=",
+              "prop": "plano",
+              "value": "pro"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "a missing property is empty text"
+    },
+    {
+      "context": {
+        "id": "u1",
+        "properties": {
+          "idade": 30
+        }
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "property",
+              "op": "=",
+              "prop": "idade",
+              "value": "30"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "a number property becomes text"
+    },
+    {
+      "context": {
+        "id": "u1",
+        "properties": {
+          "vip": true
+        }
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "property",
+              "op": "=",
+              "prop": "vip",
+              "value": "true"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "a boolean property becomes text"
+    },
+    {
+      "context": {
+        "device": "app",
+        "id": "u1"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "device",
+              "value": "app"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "device"
+    },
+    {
+      "context": {
+        "cohorts": [
+          "c0",
+          "c1"
+        ],
+        "id": "u1"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "cohort",
+              "value": "c1"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "cohort: in the context's list"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "cohort",
+              "value": "c1"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "cohort: not in it"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "lua"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "an unknown rule type does not match"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "off": 100
+            },
+            "who": {
+              "kind": "people",
+              "value": "u1, ana@exemplo.com ,u3"
+            }
+          },
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "the first rule that matches decides"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 0,
+            "split": {
+              "off": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          },
+          {
+            "percent": 100,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "outside the percentage moves on to the next rule"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "talvez": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "a variant that does not exist becomes the fallback"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "false",
+        "variant": "off"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "x",
+        "kind": "toggle",
+        "on": true,
+        "rest": "sumiu",
+        "rules": [],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "a rest that does not exist becomes the fallback"
+    },
+    {
+      "context": {
+        "id": 4932
+      },
+      "expected": {
+        "value": "true",
+        "variant": "on"
+      },
+      "flag": {
+        "fallback": "off",
+        "key": "checkout-novo",
+        "kind": "toggle",
+        "on": true,
+        "rest": "off",
+        "rules": [
+          {
+            "percent": 50,
+            "split": {
+              "on": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "on",
+            "value": "true"
+          },
+          {
+            "key": "off",
+            "value": "false"
+          }
+        ]
+      },
+      "name": "a numeric id becomes text"
+    },
+    {
+      "context": {
+        "id": "u1"
+      },
+      "expected": {
+        "value": "{\"limite\":199}",
+        "variant": "novo"
+      },
+      "flag": {
+        "fallback": "antigo",
+        "key": "frete-config",
+        "kind": "config",
+        "on": true,
+        "rest": "antigo",
+        "rules": [
+          {
+            "percent": 100,
+            "split": {
+              "novo": 100
+            },
+            "who": {
+              "kind": "everyone"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "key": "antigo",
+            "value": ""
+          },
+          {
+            "key": "novo",
+            "value": "{\"limite\":199}"
+          }
+        ]
+      },
+      "name": "configuration value"
+    },
+    {
+      "name": "100.0 counts as 100 and matches a user with no id",
+      "flag": {
+        "key": "a",
+        "kind": "toggle",
+        "variants": [
+          {
+            "key": "off",
+            "value": "false"
+          },
+          {
+            "key": "on",
+            "value": "true"
+          }
+        ],
+        "fallback": "off",
+        "on": true,
+        "rules": [
+          {
+            "who": {
+              "kind": "everyone"
+            },
+            "percent": 100.0,
+            "split": {
+              "on": 100
+            }
+          }
+        ],
+        "rest": "off"
+      },
+      "context": {},
+      "expected": {
+        "variant": "on",
+        "value": "true"
+      }
+    },
+    {
+      "name": "above 100 also matches everyone, with no id",
+      "flag": {
+        "key": "a",
+        "kind": "toggle",
+        "variants": [
+          {
+            "key": "off",
+            "value": "false"
+          },
+          {
+            "key": "on",
+            "value": "true"
+          }
+        ],
+        "fallback": "off",
+        "on": true,
+        "rules": [
+          {
+            "who": {
+              "kind": "everyone"
+            },
+            "percent": 150,
+            "split": {
+              "on": 100
+            }
+          }
+        ],
+        "rest": "off"
+      },
+      "context": {},
+      "expected": {
+        "variant": "on",
+        "value": "true"
+      }
+    }
+  ]
+}

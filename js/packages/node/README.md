@@ -1,0 +1,124 @@
+# @fita-sh/node
+
+The Node.js SDK for [Fita](https://fita.sh), an observability platform that keeps logs, errors, traces, metrics, product analytics and feature flags in one place. No dependencies, Node.js 22.18 or later.
+
+## Install
+
+```sh
+npm install @fita-sh/node
+```
+
+## Quick start
+
+Set `FITA_KEY` to the secret key of your Fita project, and turn the SDK on when the app starts:
+
+```js
+import { fita } from '@fita-sh/node';
+
+fita.init({ service: 'checkout' }); // the secret key comes from FITA_KEY
+
+app.post('/v1/checkout', (req, res) =>
+	fita.withUser(req.user.id, async () => {
+		if (fita.flag('free-shipping', false)) applyFreeShipping(req.body);
+		try {
+			await charge(req.body);
+			fita.info('charged', { order: req.body.order });
+		} catch (err) {
+			fita.captureError(err, { order: req.body.order });
+			res.status(502).end();
+		}
+	})
+);
+```
+
+The SDK never takes the app down: if Fita is unreachable, the app carries on, and flags answer with the last rules they got or with your fallback.
+
+## What it does
+
+- **Logs:** `fita.debug/info/warn/error(message, fields)`, plus what the app writes with `console.*`, pino, winston and bunyan (see below).
+- **Errors:** `fita.captureError(err)`. Unhandled errors (`uncaughtException` and `unhandledRejection`) are sent automatically, and the process does what it would do without the SDK: it exits with 1 when nobody handles them, and carries on when the app has its own listener. A 500 in a framework goes through that framework's integration (see below). Each error is sent only once, wherever it comes from.
+- **Flags:** `fita.flag(name, fallback)` and `fita.variant(name, fallback)` answer right away, with the rules in memory. To wait for the rules at startup, `await fita.ready()`. After `fita.close()`, they keep answering with the last rules.
+- **Analytics:** `fita.track(event, properties)` and `fita.identify(id, { email, company })`.
+- **Metrics:** `fita.metric(name, value, labels)`, plus the process and request metrics, which are automatic (see below).
+- **Traces:** with `@fita-sh/node-tracing` installed, `node --import @fita-sh/node/register app.js` turns tracing on too: each request becomes a trace, with its logs, errors and flags.
+- **Serverless and scripts:** `await fita.flush()` at the end of the function, or `await fita.close()` at the end of the script. Without them, the SDK doesn't hold the process open: when it ends, it waits up to 2 s for what is left to send, even if Fita is unreachable.
+
+## What never leaves the app
+
+Passwords, tokens, keys, `authorization` and cookies never leave the app: they become `[redacted]` before anything is sent, with no option to release them, by field name and also in the middle of a text (`?token=…`, `Bearer …`, a JWT). This includes an object the app writes into the text: in ``fita.info(`login ${JSON.stringify(body)}`)``, in `console.log(body)` or in an error's message, the value is hidden by the field name, with the same options.
+
+CPF and CNPJ (the Brazilian taxpayer ids) and card numbers also become `[redacted]` by default, and you can adjust that with `redact: { allow, patterns }`. An email the app writes in a log is sent, and the Fita dashboard masks it; to keep it from being sent, `redact: ['email']` hides the field, and `beforeSend` changes the text.
+
+The full documentation is at https://fita.sh/docs/sdk.
+
+## Metrics
+
+```js
+fita.metric('queue.emails', queue.length); // the last value of the minute
+fita.metric('orders', 1, { gateway: 'pix' }, { type: 'counter' }); // the sum of the calls
+fita.metric('charge.duration', 0.84, {}, { type: 'histogram', unit: 's' }); // for the p95
+```
+
+The SDK adds up in the process and sends one point per combination of labels every minute: calling it on every request is cheap. What changes on each one (the order id, the email) can't be a label: past 500 combinations per metric, new ones add up in a single series, and the SDK warns on the console.
+
+Automatic, with OpenTelemetry's names:
+
+- **requests:** `http.server.request.duration`, in seconds, by method, route and status, with no need for tracing. The route is the template (`/orders/:id`), and the address is never sent. Express gives it by itself, with the template of where the router is mounted (with `router` before 2.3, in Express 5, only the route's template); Fastify, Koa (with `@koa/router`) and Hono, through the integration below (in Hono 5, `fitaHono(fita, { routePath })`, with the `routePath` from `hono/route`). Node's HTTP/2 is not measured;
+- **the process:** `process.cpu.utilization`, `process.memory.usage`, `v8js.memory.heap.used`, `v8js.gc.duration`, `nodejs.eventloop.utilization` and `nodejs.eventloop.delay.p99`. In a function (Lambda, Vercel), they are not sent.
+
+Metrics count towards the plan's GB, at 30 bytes per point (a distribution, one point per bucket): the process metrics take about 50 MB a month per process, and each route in use, up to 20 MB. `metrics: 'app'` (or `FITA_METRICS=app`) keeps only those from `fita.metric`, and `off` turns them all off.
+
+## Loggers and frameworks
+
+Each integration is a path of the package, which only loads when the app imports it and doesn't bring the library: that belongs to the app. Logs keep going where they went, and Fita is one more destination. From the framework, only the request's route is sent, for the metrics, and errors with status 500 or above, with the user and the flags of the `withUser` they came from; the app's response, middleware order and error handler stay as they were.
+
+| Library | How                                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------------------- |
+| pino    | `pino({}, pino.multistream([{ stream: process.stdout }, { stream: fitaPino() }]))`, from `@fita-sh/node/pino` |
+| winston | `transports: [new winston.transports.Console(), fitaWinston()]`, from `@fita-sh/node/winston`                 |
+| bunyan  | `streams: [{ stream: process.stdout }, { type: 'raw', stream: fitaBunyan() }]`, from `@fita-sh/node/bunyan`   |
+| Express | `app.use(fitaErrorHandler())` after the routes, from `@fita-sh/node/express`                                  |
+| Fastify | `await app.register(fitaFastify())`, from `@fita-sh/node/fastify`                                             |
+| Koa     | `app.use(fitaKoa())` as the first middleware, from `@fita-sh/node/koa`                                        |
+| Hono    | `app.use(fitaHono())` before the routes, from `@fita-sh/node/hono`                                            |
+| Nest    | `{ provide: APP_FILTER, useClass: FitaExceptionFilter }`, from `@fita-sh/node/nest`                           |
+| Next    | `onRequestError` in `instrumentation.ts`, from `@fita-sh/node/next` (only on the `nodejs` runtime)            |
+
+Nest is the only one the SDK imports (Fita's filter extends Nest's), as an optional peer dependency: if you don't use Nest, nothing extra is installed.
+
+## Stacks in your original code
+
+When a bundler builds the site or the server, the error's stack arrives with the names and lines of the minified file. Send the source map in the build, with Sentry's plugins for Vite and webpack (or with `sentry-cli sourcemaps inject` and `upload`), using Fita's address and the **secret** key, which stays only in CI:
+
+```js
+// vite.config.js
+import { sentryVitePlugin } from '@sentry/vite-plugin';
+
+export default {
+	build: { ssr: 'src/server.js', sourcemap: 'hidden' },
+	plugins: [
+		sentryVitePlugin({
+			url: 'https://in-br.fita.sh',
+			authToken: process.env.FITA_KEY,
+			org: 'my-company', // not used by Fita: the project is the key's
+			project: 'my-shop',
+			telemetry: false,
+			sourcemaps: { filesToDeleteAfterUpload: ['dist/**/*.map'] }
+		})
+	]
+};
+```
+
+The plugin puts an id in each file, and the SDK sends the ids of the files in the stack along with the error: no `release` needed. Without a plugin, nothing changes in what is sent.
+
+## Configuration
+
+Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_METRICS`, `FITA_REGION`, `FITA_HOST`), which wins over the code.
+
+- `service`: without it, `OTEL_SERVICE_NAME`, the `name` in the app's `package.json`, or `node`.
+- `env`: `production` by default. In `development`, it writes to the console what it would send, and sends nothing.
+- `logLevel`: `info` in production, `debug` elsewhere.
+- `sampleRate`: the fraction of requests that become traces (with `@fita-sh/node-tracing`); a request with an error is always sent whole.
+- `metrics`: `all` (the default), `app` (only those from `fita.metric`) or `off`.
+- `region`: `br`, `us` or `de`. The key already says its own, and the key's is the one used.
+- `batch`: `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }`, whichever comes first. The maximums can only be lowered; the interval goes from 100 ms to 60 s.

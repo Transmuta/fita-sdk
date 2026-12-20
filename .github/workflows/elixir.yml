@@ -1,0 +1,220 @@
+# The Elixir SDK's checks on every PR and on main: format, warnings, the tests (with the contract read
+# from the contract/ folder), the analyzer, the coverage, what goes into each package and the dependency
+# quarantine. It runs on the declared minimum version (Elixir 1.18 with OTP 26) and on the current ones.
+# The actions are pinned by commit hash, the token is read-only, and the checkout doesn't keep the
+# credential.
+name: elixir
+
+on:
+  # the release runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['elixir/**', 'contract/**', 'e2e/elixir.sh', '.github/workflows/elixir.yml']
+  push:
+    branches: [main]
+    paths: ['elixir/**', 'contract/**', 'e2e/elixir.sh', '.github/workflows/elixir.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elixir-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: elixir ${{ matrix.elixir }} (otp ${{ matrix.otp }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the declared minimum
+          - elixir: '1.18.4'
+            otp: '26.2'
+          - elixir: '1.18.4'
+            otp: '27.3'
+          # the current one
+          - elixir: '1.19.5'
+            otp: '28.2'
+    defaults:
+      run:
+        working-directory: elixir
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+          version-type: loose
+      - run: mix local.hex --force && mix local.rebar --force
+
+      - name: fita_sh (no dependencies at all)
+        working-directory: elixir/fita_sh
+        run: |
+          mix format --check-formatted
+          mix compile --warnings-as-errors
+          mix test
+
+      - name: fita_sh_tracing
+        working-directory: elixir/fita_sh_tracing
+        run: |
+          mix deps.get --check-locked
+          mix format --check-formatted
+          mix compile --warnings-as-errors
+          mix test
+
+      # the end-to-end test app only compiles here; it runs against a real Fita, outside CI
+      - name: the end-to-end test app
+        working-directory: elixir/e2e
+        run: |
+          mix deps.get --check-locked
+          mix format --check-formatted
+          mix compile --warnings-as-errors
+
+  # The integrations against the real libraries (Phoenix with Bandit, LiveView, Ecto with Postgres, Oban
+  # through its testing mode, Req and Tesla), in a separate test app with the versions locked in
+  # mix.lock. Postgres is the official image, for this job only.
+  integrations:
+    name: integrations (elixir ${{ matrix.elixir }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: '1.18.4'
+            otp: '27.3'
+          - elixir: '1.19.5'
+            otp: '28.2'
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      FITA_SDK_TEST_DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/fita_sdk_elixir_test
+    defaults:
+      run:
+        working-directory: elixir/integrations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+          version-type: loose
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: mix deps.get --check-locked
+      - run: mix format --check-formatted
+      - run: MIX_ENV=test mix compile --warnings-as-errors
+      - run: mix test
+
+  # The analyzer (Credo, with the rules in elixir/.credo.exs) and the coverage of the two packages, adding
+  # their tests to the integrations'. The floor is in each one's mix.exs. A single Elixir version: the
+  # answer is the same on all of them.
+  quality:
+    name: analyzer and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      MIX_ENV: test
+      FITA_SDK_TEST_DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/fita_sdk_elixir_test
+    defaults:
+      run:
+        working-directory: elixir
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: '1.19.5'
+          otp-version: '28.2'
+          version-type: loose
+      - run: mix local.hex --force && mix local.rebar --force
+      - working-directory: elixir/fita_sh_tracing
+        run: mix deps.get --check-locked
+      - working-directory: elixir/integrations
+        run: |
+          mix deps.get --check-locked
+          mix lint
+      - run: scripts/coverage.sh
+
+  # OpenTelemetry belongs to the app: fita_sh_tracing asks for a range, and the tests above run at its
+  # minimum (the mix.lock). Here they run on the newest of the range that is out of the 7-day quarantine.
+  newest-opentelemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: elixir
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: '1.19.5'
+          otp-version: '28.2'
+          version-type: loose
+      - run: mix local.hex --force && mix local.rebar --force
+      - name: fita_sh_tracing at the top of the range
+        working-directory: elixir/fita_sh_tracing
+        run: |
+          api=$(elixir ../scripts/quarantine.exs --newest opentelemetry_api "~> 1.5")
+          sdk=$(elixir ../scripts/quarantine.exs --newest opentelemetry "~> 1.7")
+          echo "opentelemetry_api $api, opentelemetry $sdk"
+          sed -i "s/{:opentelemetry_api, \"~> 1.5\"}/{:opentelemetry_api, \"== $api\"}/; s/{:opentelemetry, \"~> 1.7\"}/{:opentelemetry, \"== $sdk\"}/" mix.exs
+          grep -q "opentelemetry_api, \"== $api\"" mix.exs
+          grep -q "opentelemetry, \"== $sdk\"" mix.exs
+          mix deps.update opentelemetry opentelemetry_api
+          mix deps.get
+          mix compile --warnings-as-errors
+          mix test
+
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: elixir
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: '1.19.5'
+          otp-version: '28.2'
+          version-type: loose
+      - run: mix local.hex --force && mix local.rebar --force
+      # no locked version published less than 7 days ago
+      - run: elixir scripts/quarantine.exs fita_sh_tracing/mix.lock e2e/mix.lock integrations/mix.lock
+      # the package carries only lib, mix.exs, README.md and LICENSE: no tests and no configuration
+      - name: what goes into each package
+        run: |
+          for pkg in fita_sh fita_sh_tracing; do
+            (cd "$pkg" && FITA_SH_FROM_HEX=1 mix hex.build --unpack -o "/tmp/$pkg" >/dev/null)
+            extra=$(cd "/tmp/$pkg" && find . -type f | sed 's|^\./||' | grep -vE '^(lib/.*\.ex|mix\.exs|README\.md|LICENSE|hex_metadata\.config)$' || true)
+            if [ -n "$extra" ]; then echo "unexpected in $pkg:"; echo "$extra"; exit 1; fi
+            (cd "/tmp/$pkg" && find . -type f | sort)
+          done

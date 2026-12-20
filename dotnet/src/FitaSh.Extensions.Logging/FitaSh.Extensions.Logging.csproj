@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The ILogger bridge: it depends only on the abstractions of Microsoft.Extensions.Logging (which the app
+       already has), in a version range, and on FitaSh. -->
+  <PropertyGroup>
+    <PackageId>FitaSh.Extensions.Logging</PackageId>
+    <RootNamespace>FitaSh.Extensions.Logging</RootNamespace>
+    <Description>The ILogger (Microsoft.Extensions.Logging) bridge to Fita: what the app already writes also goes to Fita.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- the minimum tested in CI; the app moves the version up whenever it wants -->
+    <LoggingAbstractionsVersion Condition="'$(LoggingAbstractionsVersion)' == ''">[10.0.0, )</LoggingAbstractionsVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="$(LoggingAbstractionsVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FitaSh/FitaSh.csproj" />
+  </ItemGroup>
+</Project>

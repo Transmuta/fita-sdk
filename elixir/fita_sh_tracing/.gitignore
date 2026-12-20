@@ -1,0 +1,8 @@
+/_build/
+/deps/
+/cover/
+/doc/
+*.ez
+fita_sh_tracing-*.tar
+/tmp/
+erl_crash.dump

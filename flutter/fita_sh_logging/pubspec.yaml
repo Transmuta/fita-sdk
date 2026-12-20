@@ -1,0 +1,25 @@
+name: fita_sh_logging
+description: >-
+  The logging package going to Fita: each LogRecord becomes a log at the equivalent level, with the logger's
+  name and the error, through the redaction in fita_sh.
+version: 0.1.0
+homepage: https://fita.sh/docs/sdk
+repository: https://github.com/Transmuta/fita-sdk/tree/main/flutter/fita_sh_logging
+issue_tracker: https://github.com/Transmuta/fita-sdk/issues
+topics: [logging, observability]
+
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.44.0'
+
+# logging belongs to the app, within a range: 1.2.0 is the first one with Dart 3, and CI tests on it and on the
+# newest one past the 7-day quarantine.
+dependencies:
+  fita_sh: ^0.1.0
+  flutter:
+    sdk: flutter
+  logging: '>=1.2.0 <2.0.0'
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

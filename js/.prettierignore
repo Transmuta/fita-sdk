@@ -1,0 +1,9 @@
+dist
+node_modules
+pnpm-lock.yaml
+# what the browser's end-to-end test generates for the fake shop
+generated
+# what Gradle, Xcode and React Native's end-to-end test generate
+packages/react-native/e2e/android
+packages/react-native/e2e/ios
+packages/react-native/android/build

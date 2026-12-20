@@ -1,0 +1,225 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace FitaSh;
+
+/// <summary>
+/// The error in Sentry's format, which Fita's ingestion reads (<c>POST /api/&lt;n&gt;/envelope/</c>).
+/// </summary>
+/// <remarks>
+/// Using their protocol, and not one of our own, is what lets the same server accept Sentry's SDKs and Fita's
+/// without two ways in. The stack goes from the oldest frame to the newest, and the last one is where it
+/// broke. The chain of causes (<c>InnerException</c>) goes from the deepest cause to the error the app saw,
+/// which comes last. No local variables and no source code: only file, line, function and module, which is
+/// all .NET's <c>StackTrace</c> has.
+/// </remarks>
+internal static partial class Errors
+{
+    private const int MaxFrames = 50;
+    private const int MaxCauses = 5;
+
+    // The method of an async (the MoveNext of "<Charge>d__3") and that of an iterator.
+    [GeneratedRegex(@"^<([^>]+)>d__\d+$", RegexOptions.CultureInvariant)]
+    private static partial Regex StateMachine();
+
+    private static bool InApp(string module) =>
+        !(module.StartsWith("System.", StringComparison.Ordinal)
+          || module.StartsWith("Microsoft.", StringComparison.Ordinal)
+          || module.StartsWith("FitaSh.", StringComparison.Ordinal)
+          || module.StartsWith("OpenTelemetry.", StringComparison.Ordinal)
+          || module.StartsWith("Xunit.", StringComparison.Ordinal)
+          || module.StartsWith("Anonymously Hosted", StringComparison.Ordinal));
+
+    private readonly record struct Frame(string Function, string Module, string? File, int Line, int Column);
+
+    // The name the developer wrote: an async and an iterator show up by their method, and not by the state
+    // machine the compiler generated ("Program+<Charge>d__3", "MoveNext").
+    private static (string Function, string Module) Names(DiagnosticMethodInfo method)
+    {
+        var function = method.Name;
+        var type = method.DeclaringTypeName ?? "";
+        if (function == "MoveNext")
+        {
+            var plus = type.LastIndexOf('+');
+            if (plus > 0)
+            {
+                var m = StateMachine().Match(type[(plus + 1)..]);
+                if (m.Success)
+                {
+                    function = m.Groups[1].Value;
+                    type = type[..plus];
+                }
+            }
+        }
+        var assembly = method.DeclaringAssemblyName ?? "";
+        var comma = assembly.IndexOf(',', StringComparison.Ordinal);
+        var module = type.Length > 0 ? type : comma >= 0 ? assembly[..comma] : assembly;
+        return (function, module.Replace('+', '.'));
+    }
+
+    private static List<Frame> Frames(Exception error)
+    {
+        var output = new List<Frame>();
+        StackFrame[] frames;
+        try
+        {
+            frames = new StackTrace(error, true).GetFrames();
+        }
+        catch (Exception)
+        {
+            return output;
+        }
+        // StackTrace comes from the newest to the oldest; Sentry wants the opposite
+        for (var i = frames.Length - 1; i >= 0; i--)
+        {
+            var frame = frames[i];
+            DiagnosticMethodInfo? method;
+            try
+            {
+                method = DiagnosticMethodInfo.Create(frame);
+            }
+            catch (Exception)
+            {
+                method = null;
+            }
+            if (method is null) continue;
+            var (function, module) = Names(method);
+            output.Add(new Frame(function, module, frame.GetFileName(), frame.GetFileLineNumber(), frame.GetFileColumnNumber()));
+        }
+        return output.Count > MaxFrames ? output.GetRange(output.Count - MaxFrames, MaxFrames) : output;
+    }
+
+    /// <summary>The frames of the stack in Sentry's format, from the oldest to the newest.</summary>
+    public static List<object?> SentryFrames(Exception error)
+    {
+        var output = new List<object?>();
+        foreach (var f in Frames(error))
+        {
+            var entry = new Dictionary<string, object?>
+            {
+                ["function"] = f.Function,
+                ["module"] = f.Module,
+                ["in_app"] = InApp(f.Module),
+            };
+            if (!string.IsNullOrEmpty(f.File))
+            {
+                entry["filename"] = f.File;
+                if (Path.IsPathRooted(f.File)) entry["abs_path"] = f.File;
+            }
+            else
+            {
+                entry["filename"] = f.Module;
+            }
+            if (f.Line > 0) entry["lineno"] = (long)f.Line;
+            if (f.Column > 0) entry["colno"] = (long)f.Column;
+            output.Add(entry);
+        }
+        return output;
+    }
+
+    /// <summary>The error's message; if it is an app error that throws another one when read, the name of the
+    /// type.</summary>
+    public static string Message(Exception error)
+    {
+        try
+        {
+            return error.Message;
+        }
+        catch (Exception)
+        {
+            return "<" + error.GetType().Name + ">";
+        }
+    }
+
+    /// <summary>The name of the error's type, with the namespace.</summary>
+    public static string TypeName(Exception error) => error.GetType().FullName ?? error.GetType().Name;
+
+    /// <summary>The stack as text, the way .NET writes it, without source code and without variable
+    /// values.</summary>
+    public static string StackText(Exception error)
+    {
+        var sb = new StringBuilder();
+        var message = Message(error);
+        sb.Append(TypeName(error));
+        if (message.Length > 0) sb.Append(": ").Append(message);
+        var frames = Frames(error);
+        for (var i = frames.Count - 1; i >= 0; i--)
+        {
+            var f = frames[i];
+            sb.Append("\n   at ").Append(f.Module).Append('.').Append(f.Function).Append("()");
+            if (!string.IsNullOrEmpty(f.File) && f.Line > 0)
+                sb.Append(" in ").Append(f.File).Append(":line ").Append(f.Line.ToString(CultureInfo.InvariantCulture));
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The error in the field of a log: the type, the message and the stack.</summary>
+    public static Dictionary<string, object?> Describe(Exception error) => new()
+    {
+        ["name"] = TypeName(error),
+        ["message"] = Message(error),
+        ["stack"] = StackText(error),
+    };
+
+    // One error of the chain, in Sentry's format.
+    private static Dictionary<string, object?> One(Exception error)
+    {
+        var value = new Dictionary<string, object?>
+        {
+            ["type"] = TypeName(error),
+            ["value"] = Message(error),
+        };
+        var ns = error.GetType().Namespace;
+        if (!string.IsNullOrEmpty(ns)) value["module"] = ns;
+        var frames = SentryFrames(error);
+        if (frames.Count > 0) value["stacktrace"] = new Dictionary<string, object?> { ["frames"] = frames };
+        return value;
+    }
+
+    /// <summary>The error's chain, from the deepest cause to the error itself, in Sentry's
+    /// <c>exception.values</c> format.</summary>
+    public static List<Dictionary<string, object?>> ExceptionValues(Exception error)
+    {
+        var chain = new List<Dictionary<string, object?>>();
+        var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        Exception? current = error;
+        while (current is not null && chain.Count < MaxCauses && seen.Add(current))
+        {
+            chain.Add(One(current));
+            current = current.InnerException;
+        }
+        chain.Reverse();
+        return chain;
+    }
+
+    /// <summary>An event id: 32 hexadecimal characters, as Sentry asks.</summary>
+    public static string EventId() => Guid.NewGuid().ToString("N");
+
+    /// <summary>Sentry's envelope with one event: header, item header and the event, one per line.
+    /// <c>length</c> is the number of bytes of the event in UTF-8.</summary>
+    public static byte[] Envelope(IReadOnlyDictionary<string, object?> evt, IReadOnlyDictionary<string, object?> sdk)
+    {
+        var body = Json.Bytes(evt);
+        var header = Json.Bytes(new Dictionary<string, object?>
+        {
+            ["event_id"] = evt.TryGetValue("event_id", out var id) ? id : null,
+            ["sent_at"] = Time.Iso(DateTimeOffset.UtcNow),
+            ["sdk"] = sdk,
+        });
+        var item = Json.Bytes(new Dictionary<string, object?> { ["type"] = "event", ["length"] = (long)body.Length });
+        var output = new byte[header.Length + item.Length + body.Length + 3];
+        var at = 0;
+        foreach (var part in new[] { header, item, body })
+        {
+            part.CopyTo(output, at);
+            at += part.Length;
+            output[at++] = (byte)'\n';
+        }
+        return output;
+    }
+}

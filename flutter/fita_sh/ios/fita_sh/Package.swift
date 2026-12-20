@@ -1,0 +1,38 @@
+// swift-tools-version: 5.9
+// The iOS part of fita_sh: Fita's iOS SDK (the `Fita` product, without dependencies), turned on only for crashes
+// (signals and Objective-C exceptions) and app hangs (FitaBridge). The rest (sending, queue, flags, redaction) is
+// Dart.
+import PackageDescription
+
+let local = Context.environment["FITA_SWIFT_LOCAL"] != nil
+
+let package = Package(
+    name: "fita_sh",
+    platforms: [
+        // the minimum of Fita's iOS SDK (and of Sentry Cocoa)
+        .iOS("15.0")
+    ],
+    products: [
+        .library(name: "fita-sh", targets: ["fita_sh"])
+    ],
+    dependencies: [
+        .package(name: "FlutterFramework", path: "../FlutterFramework"),
+        // Whoever installs from pub.dev downloads the iOS SDK from the mirror. In the fita-sdk repository,
+        // `FITA_SWIFT_LOCAL=1` uses the one in the swift/ folder.
+        local
+            ? .package(name: "Fita", path: "../../../../swift")
+            : .package(url: "https://github.com/Transmuta/fita-swift.git", from: "0.1.0"),
+    ],
+    targets: [
+        .target(
+            name: "fita_sh",
+            dependencies: [
+                .product(name: "FlutterFramework", package: "FlutterFramework"),
+                .product(name: "Fita", package: local ? "Fita" : "fita-swift"),
+            ],
+            resources: [
+                .process("PrivacyInfo.xcprivacy")
+            ]
+        )
+    ]
+)

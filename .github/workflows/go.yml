@@ -1,0 +1,228 @@
+# The verification of the Go SDK on every PR and on main: format, vet, the tests with the race detector
+# (and the contract read from the contract/ folder), the tracing module with the minimum OpenTelemetry (the one in
+# go.mod) and the newest one the quarantine allows, the integrations (zap, zerolog, gin, echo) the same way, each
+# with its own library, the end-to-end test app, the static analyzer, the coverage with a floor and what goes in
+# each module. The tests run on the minimum Go (1.26, the go directive of the go.mod files) and on the current one.
+# The actions are GitHub's own, pinned by commit hash, the token only reads, the checkout does not keep the
+# credential and nothing uses a cache.
+name: go
+
+on:
+  # publishing runs this same verification before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['go/**', 'contract/**', 'e2e/go.sh', '.github/workflows/go.yml']
+  push:
+    branches: [main]
+    paths: ['go/**', 'contract/**', 'e2e/go.sh', '.github/workflows/go.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the step's Go, and never one downloaded by the toolchain directive
+  GOTOOLCHAIN: local
+  # nothing is downloaded beyond what the go.sum files lock
+  GOFLAGS: -mod=readonly
+  # without the contract/ folder, the contract test fails instead of being skipped
+  FITA_CONTRACT: required
+
+jobs:
+  tests:
+    name: go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26', '1.27']
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+
+      # fitahttp and fitasql are packages of the main module, and are covered here
+      - name: fita.sh/go (no dependencies)
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race ./...
+
+      - name: fita.sh/go/tracing (the minimum OpenTelemetry, the one in go.mod)
+        working-directory: go/tracing
+        run: |
+          go list -m go.opentelemetry.io/otel go.opentelemetry.io/otel/sdk go.opentelemetry.io/otel/trace
+          go vet ./...
+          go test -race ./...
+
+      # each integration with the minimum version of its library (the one in go.mod)
+      - name: integrations (the minimum library, the one in go.mod)
+        run: |
+          for m in fitazap fitazerolog fitagin fitaecho; do
+            echo "::group::fita.sh/go/$m"
+            (cd "$m" && go vet ./... && go test -race ./...)
+            echo "::endgroup::"
+          done
+
+      # the end-to-end test app only compiles here; it runs against a real Fita, outside CI
+      - name: end-to-end test app
+        working-directory: go/e2e
+        run: |
+          go vet ./...
+          go build ./...
+
+  # The static analyzer (its version is pinned in scripts/lint.sh) and the coverage, with each module's
+  # floor in scripts/coverage.sh. On a single Go: the result does not change from one to the other.
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: staticcheck
+        run: scripts/lint.sh
+      - name: coverage
+        run: scripts/coverage.sh
+
+  # OpenTelemetry belongs to the app: tracing's go.mod asks for the minimum, and the app's Go picks the version
+  # (the highest one any go.mod asks for). Here the traces run on the newest stable one that is already past the
+  # 7-day quarantine, by proxy.golang.org's date.
+  newest-opentelemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: go
+    env:
+      GOFLAGS: -mod=mod
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: upgrade OpenTelemetry and test
+        run: |
+          version=$(scripts/newest.sh go.opentelemetry.io/otel)
+          echo "OpenTelemetry $version"
+          cd tracing
+          go get "go.opentelemetry.io/otel@$version" "go.opentelemetry.io/otel/sdk@$version" "go.opentelemetry.io/otel/trace@$version"
+          go list -m all | grep -E '^go.opentelemetry.io/otel'
+          ../scripts/quarantine.sh go.sum
+          go vet ./...
+          go test -race ./...
+
+  # Each integration on the newest version of its library that is already past the quarantine.
+  newest-integrations:
+    name: ${{ matrix.module }} with the newest library
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: fitazap
+            library: go.uber.org/zap
+          - module: fitazerolog
+            library: github.com/rs/zerolog
+          - module: fitagin
+            library: github.com/gin-gonic/gin
+          - module: fitaecho
+            library: github.com/labstack/echo/v5
+    defaults:
+      run:
+        working-directory: go
+    env:
+      GOFLAGS: -mod=mod
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: upgrade the library and test
+        env:
+          MODULE: ${{ matrix.module }}
+          LIBRARY: ${{ matrix.library }}
+        run: |
+          version=$(scripts/newest.sh "$LIBRARY")
+          echo "$LIBRARY $version"
+          cd "$MODULE"
+          go get "$LIBRARY@$version"
+          go list -m "$LIBRARY"
+          ../scripts/quarantine.sh go.sum
+          go vet ./...
+          go test -race ./...
+
+  modules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+      # the main package requires nothing, and only imports the standard library and itself
+      - name: fita.sh/go without dependencies
+        run: |
+          if grep -qE '^\s*require\b' go.mod; then echo "the go.mod of fita.sh/go has a require"; exit 1; fi
+          outside=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^fita\.sh/go' || true)
+          if [ -n "$outside" ]; then echo "outside the standard library: $outside"; exit 1; fi
+      # the go.mod and go.sum files are up to date (nothing extra, nothing missing)
+      - name: go mod tidy
+        run: |
+          go mod tidy -diff
+          for m in tracing fitazap fitazerolog fitagin fitaecho e2e; do (cd "$m" && go mod tidy -diff); done
+      # each integration depends only on the main package and its own library (and on what the library requires)
+      - name: integrations depend only on their library
+        run: |
+          check() {
+            direct=$(cd "$1" && go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all | grep . | sort | tr '\n' ' ')
+            [ "$direct" = "$2 " ] || { echo "$1 requires $direct, expected $2"; exit 1; }
+          }
+          check fitazap "fita.sh/go go.uber.org/zap"
+          check fitazerolog "fita.sh/go github.com/rs/zerolog"
+          check fitagin "fita.sh/go github.com/gin-gonic/gin"
+          check fitaecho "fita.sh/go github.com/labstack/echo/v5"
+      # no dependency, not even the end-to-end test app's, published less than 7 days ago
+      - name: quarantine
+        run: scripts/quarantine.sh tracing/go.sum fitazap/go.sum fitazerolog/go.sum fitagin/go.sum fitaecho/go.sum e2e/go.sum
+      # what goes in each module: the module's zip takes the whole folder, except those with their own
+      # go.mod (tracing/, the integrations and e2e/). Nothing outside the list.
+      - name: what goes in each module
+        working-directory: .
+        run: |
+          extra=$(git ls-files go | grep -vE '^go/e2e/' | grep -vE '^go/((tracing|fitazap|fitazerolog|fitagin|fitaecho)/)?([a-z_]+\.go|go\.(mod|sum)|LICENSE|README\.md|\.tool-versions)$|^go/(fitahttp|fitasql)/[a-z_]+\.go$|^go/internal/[a-z]+/[a-z_]+\.go$|^go/scripts/[a-z-]+\.sh$' || true)
+          if [ -n "$extra" ]; then echo "unexpected: $extra"; exit 1; fi
+          git ls-files go | grep -vE '^go/e2e/'

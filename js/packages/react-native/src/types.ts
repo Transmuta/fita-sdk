@@ -1,0 +1,92 @@
+/** The package's public types: the `init` options and what `fita` offers. */
+
+import type { BatchOptions, Region } from '../../shared/src/options.ts';
+import type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
+
+export type Fields = Record<string, unknown>;
+export type Level = 'debug' | 'info' | 'warn' | 'error';
+export type Traits = {
+	email?: string | undefined;
+	name?: string | undefined;
+	company?: string | undefined;
+};
+export type SendItem = { type: 'log' | 'error' | 'event'; data: Record<string, unknown> };
+export type Consent = 'granted' | 'pending';
+
+/** A React Navigation route: only the name matters. */
+export type Route = { name: string };
+
+/**
+ * React Navigation's `ref` (`createNavigationContainerRef()` or `useNavigationContainerRef()`), or a
+ * `useRef` that points to it. The package does not depend on React Navigation: it uses only these methods.
+ */
+export type NavigationRef =
+	| {
+			isReady?: () => boolean;
+			getCurrentRoute?: () => Route | undefined;
+			addListener?: (event: 'state', callback: () => void) => () => void;
+	  }
+	| { current: NavigationRef | null | undefined };
+
+export type Options = {
+	/** The project's **public** key (`fita_br_pub_…`). The secret one is rejected. */
+	key: string;
+	/** Another host to send to (a proxy of the app's own). HTTPS only; HTTP only for this machine. */
+	host?: string | undefined;
+	/** The environment: `production` by default. In `development`, it writes what it would send to the console, and sends nothing. */
+	env?: string | undefined;
+	/** The region (`br`, `us`, `de`). The key already carries its own, and the key's applies. */
+	region?: Region | undefined;
+	/** The batch: `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }`. The maximums can only go down. */
+	batch?: BatchOptions | undefined;
+	/** The minimum log level: `info` in production, `debug` outside it. */
+	logLevel?: Level | undefined;
+	/** The app's version, which tells you "this error came back in 2.14.1". Default: the installed app's version. */
+	release?: string | undefined;
+	/** The app's name in logs and errors. Default: the app's id (`com.shop.app`). */
+	service?: string | undefined;
+	/** React Navigation's `ref`: each route that appears becomes a screen view. */
+	navigation?: NavigationRef | undefined;
+	/** `pending` holds back Analytics until `fita.consent(true)`. `granted` by default. */
+	consent?: Consent | undefined;
+	/** What is sent from the console: `warn` (warnings and errors, the default), `all` or `false`. */
+	console?: 'warn' | 'all' | false | undefined;
+	/** Sends the app's unhandled JavaScript errors and promises rejected without a `catch`. On by default. */
+	captureUncaught?: boolean | undefined;
+	/** Catches crashes in native code (Java, Kotlin, Objective-C, Swift) through Fita's native SDKs. On by default. */
+	nativeCrashes?: boolean | undefined;
+	/** Where the `traceparent` goes: the host of the app's API (subdomains included), the start of the URL or a regular expression. Empty by default. */
+	tracePropagationTargets?: (string | RegExp)[] | undefined;
+	/** What to hide besides what is never sent. */
+	redact?: RedactRule[] | RedactOptions | undefined;
+	/** Receives each item and returns it changed, or `null` not to send it. Redaction runs afterwards. */
+	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;
+	/** `false` turns everything off without removing the calls from the code. */
+	enabled?: boolean | undefined;
+};
+
+/** Contract 1 in React Native. */
+export interface Fita {
+	init(options: Options): void;
+	debug(message: string, fields?: Fields): void;
+	info(message: string, fields?: Fields): void;
+	warn(message: string, fields?: Fields): void;
+	error(message: string, fields?: Fields): void;
+	captureError(error: unknown, fields?: Fields): string | undefined;
+	identify(id: string | number, traits?: Traits): void;
+	track(event: string, properties?: Fields): void;
+	/** The screen view, for whatever does not go through React Navigation. */
+	screen(name: string): void;
+	flag(name: string, fallback: boolean): boolean;
+	variant(name: string, fallback: string): string;
+	ready(timeoutMs?: number): Promise<boolean>;
+	consent(granted: boolean): void;
+	flush(timeoutMs?: number): Promise<boolean>;
+	close(timeoutMs?: number): Promise<boolean>;
+}
+
+/** React Native's `AppState`: only what the SDK uses. */
+export type AppStateLike = {
+	currentState?: string | null;
+	addEventListener(type: 'change', listener: (state: string) => void): { remove(): void };
+};

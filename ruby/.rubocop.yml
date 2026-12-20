@@ -1,0 +1,76 @@
+# The linter for the gems in this folder: `bundle exec rubocop`. RuboCop's defaults apply, with every new cop
+# on; only what the code decides differently is here, and why.
+AllCops:
+  TargetRubyVersion: 3.2 # the minimum the gems declare
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude: ['vendor/**/*', '**/.bundle*/**/*']
+
+# ----- code style -----
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+Style/StringLiteralsInInterpolation:
+  EnforcedStyle: double_quotes
+Layout/LineLength:
+  Max: 130
+  Exclude: ['**/test/**/*']
+# `NilClass === x` calls nothing on the app's object, which may raise even on `nil?`
+Style/CaseEquality:
+  AllowOnConstant: true
+# `$!` and `$?` are better known than the names from English, which would need a require
+Style/SpecialGlobalVars:
+  Enabled: false
+
+# ----- size -----
+
+# one limit for methods and one for classes: the others count branches, and edge code is made of them
+Metrics/MethodLength:
+  Max: 60
+  CountAsOne: [heredoc]
+  Exclude: ['**/test/**/*']
+Metrics/ClassLength:
+  Max: 400
+  Exclude: ['**/test/**/*']
+Metrics/ModuleLength:
+  Max: 400
+Metrics/AbcSize:
+  Enabled: false
+Metrics/CyclomaticComplexity:
+  Enabled: false
+Metrics/PerceivedComplexity:
+  Enabled: false
+Metrics/ParameterLists:
+  Enabled: false
+
+# ----- what does not fit here -----
+
+# a pair of types lives in the file of whoever uses it (`Scope` with `Scopes`)
+Style/OneClassPerFile:
+  Enabled: false
+# the tests and the sample apps explain themselves in the file's comment
+Style/Documentation:
+  Exclude: ['**/test/**/*', 'e2e/**/*', 'jobs/**/*', 'rails/**/*']
+# `c` is the configuration, `n` a number, `d` the digits: short functions, with the comment beside them
+Naming/MethodParameterName:
+  Enabled: false
+# replacing `{ yield }` with the method's block changes what the app receives: `with_current` passes the context
+Style/ExplicitBlockArgument:
+  Enabled: false
+# they say whether it worked, and the name belongs to the API
+Naming/PredicateMethod:
+  AllowedMethods: [flush, deliver]
+Style/FormatStringToken:
+  EnforcedStyle: unannotated
+# the initializer is what the documentation tells you to write
+Style/FetchEnvVar:
+  Exclude: ['*/config/initializers/fita.rb']
+# in tests: a Rack body only has `each`, the order of two loops is what is being tested, the name tells the case
+Style/MapIntoArray:
+  Exclude: ['**/test/**/*', 'e2e/**/*']
+Style/CombinableLoops:
+  Exclude: ['**/test/**/*']
+Naming/VariableNumber:
+  Exclude: ['**/test/**/*']
+Lint/AmbiguousBlockAssociation:
+  Exclude: ['**/test/**/*', 'rails/**/*']

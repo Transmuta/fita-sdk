@@ -1,0 +1,172 @@
+# The iOS (Swift) SDK's checks on every PR and on main. On Linux, with Swift's official image, the core (queue,
+# sending, redaction, flags, crash by signal) and the contract, on the minimum Swift (6.2, the one in Xcode 26,
+# which the App Store requires) and on the current one; FitaLogging with the minimum swift-log in the range and
+# the newest one the 7-day quarantine allows; the end-to-end test app; and the analyzer and the coverage. On the
+# Mac, the whole package compiled for the iOS simulator (what only Apple has: UIKit, NSException, URLSession),
+# the tests on the simulator and on macOS, and the simulator's test app. The actions are GitHub's own, pinned by
+# commit hash, the token is read-only, the checkout does not keep the credential and nothing uses a cache.
+name: swift
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', '.github/workflows/swift.yml']
+  push:
+    branches: [main]
+    paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', '.github/workflows/swift.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # without the contract/ folder, the contract test fails instead of being skipped
+  FITA_CONTRACT: required
+  # FitaLogging and the test app use the Fita from this folder, not the mirror's
+  FITA_SWIFT_LOCAL: '1'
+
+jobs:
+  linux:
+    name: linux swift ${{ matrix.swift }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ['6.2', '6.4']
+    container: swift:${{ matrix.swift }}-noble
+    defaults:
+      run:
+        working-directory: swift
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fita (with no dependency at all) and the contract
+        run: swift test
+
+      - name: FitaLogging with the minimum swift-log in the range (1.6.0)
+        working-directory: swift/fita-swift-log
+        run: |
+          # the exact version in the manifest, not `swift package resolve --version`: changing the version after
+          # resolving the newest one makes SwiftPM 6.2 reject the old one, because of the traits only the new one has
+          cp Package.swift /tmp/Package.swift
+          sed -i 's/"1.6.0"\.\.<"2.0.0"/exact: "1.6.0"/' Package.swift
+          grep -q 'exact: "1.6.0"' Package.swift
+          swift test
+          cp /tmp/Package.swift Package.swift
+          rm -rf .build Package.resolved
+
+      - name: FitaLogging with the newest swift-log past the quarantine
+        working-directory: swift/fita-swift-log
+        run: |
+          version=$(../scripts/newest-swift-log.sh)
+          echo "swift-log $version"
+          swift package resolve
+          swift package resolve swift-log --version "$version"
+          swift test
+
+      # the end-to-end test app only compiles here; it runs against a real Fita, outside CI
+      - name: the end-to-end test app
+        working-directory: swift/e2e
+        run: swift build -c release --product FitaE2E
+
+  quality:
+    name: analyzer and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: swift:6.4-noble
+    defaults:
+      run:
+        working-directory: swift
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # swift-format and llvm-cov are the image's own
+      - name: the analyzer (swift-format and the compiler's warnings as errors)
+        run: scripts/lint.sh
+      # the floor is in the script
+      - name: the coverage
+        run: scripts/coverage.sh
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: swift
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version && swift --version
+
+      - name: compiles for the iOS simulator
+        run: xcodebuild build -scheme Fita -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet
+
+      - name: the tests on the iOS simulator
+        run: |
+          device=$(xcrun simctl list devices available | sed -nE 's/^ +(iPhone[^(]*[^ (]) \([0-9A-F-]{36}\).*/\1/p' | head -1)
+          echo "simulator: $device"
+          # without -quiet, which hides why a test failed; from the long log, only what says so
+          set -o pipefail
+          xcodebuild test -scheme Fita -destination "platform=iOS Simulator,name=$device" -derivedDataPath .build/xcode 2>&1 |
+            grep -E "error:|warning: .*Sources/Fita|Test Case .* failed|Executed [0-9]+ tests|\*\* TEST"
+
+      - name: the tests on macOS
+        run: swift test
+
+      # on macOS's own bash 3.2 and zip, the ones Xcode's build phase uses
+      - name: sending the dSYMs (symbols.sh)
+        run: scripts/test-symbols.py
+
+      - name: FitaLogging
+        working-directory: swift/fita-swift-log
+        run: |
+          swift package resolve
+          swift package resolve swift-log --version "$(../scripts/newest-swift-log.sh)"
+          swift test
+
+      # the simulator's test app (e2e/ios-simulator.sh) only compiles here
+      - name: the simulator's test app
+        working-directory: swift/e2e
+        run: |
+          swift build -c release --product FitaE2EApp \
+            --triple "$(uname -m)-apple-ios15.0-simulator" --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)"
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: sending the dSYMs (symbols.sh)
+        run: swift/scripts/test-symbols.py
+      # the Fita product asks for no package at all; FitaLogging asks only for swift-log, with a minimum and a cap
+      - name: dependencies
+        run: |
+          if grep -qE '\.package\(' swift/Package.swift; then echo "Fita's Package.swift has a dependency"; exit 1; fi
+          deps=$(grep -oE '\.package\(url: "[^"]+"[^)]*\)' swift/fita-swift-log/Package.swift | grep -v 'Transmuta/fita-swift' || true)
+          echo "$deps"
+          echo "$deps" | grep -qE 'apple/swift-log\.git", "1\.[0-9]+\.[0-9]+"\.\.<"2\.0\.0"' || { echo "swift-log without the version range"; exit 1; }
+          [ "$(echo "$deps" | grep -c .)" = 1 ] || { echo "an extra dependency in FitaLogging"; exit 1; }
+      # what goes in each mirror: fita-swift takes swift/ without fita-swift-log/, e2e/ and the scripts;
+      # fita-swift-log takes only its own folder. Nothing outside the list.
+      - name: what goes in each mirror
+        run: |
+          extra=$(git ls-files swift | grep -vE '^swift/(e2e|scripts)/' \
+            | grep -vE '^swift/(Package\.swift|README\.md|LICENSE|\.gitignore|\.tool-versions|symbols\.sh)$' \
+            | grep -vE '^swift/Sources/Fita/(Apple/)?[A-Za-z]+\.swift$|^swift/Sources/FitaCrash/(crash\.c|include/FitaCrash\.h)$' \
+            | grep -vE '^swift/Tests/FitaTests/[A-Za-z]+\.swift$' \
+            | grep -vE '^swift/fita-swift-log/(Package\.swift|README\.md|LICENSE|\.gitignore|Sources/FitaLogging/[A-Za-z]+\.swift|Tests/FitaLoggingTests/[A-Za-z]+\.swift)$' || true)
+          if [ -n "$extra" ]; then echo "not expected: $extra"; exit 1; fi
+          git ls-files swift

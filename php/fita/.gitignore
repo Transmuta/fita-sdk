@@ -1,0 +1,5 @@
+vendor/
+.phpunit.cache/
+# composer.lock carries the email of the dependencies' authors, which public-check rejects; the
+# quarantine comes from config.policy.cooldown in composer.json
+composer.lock

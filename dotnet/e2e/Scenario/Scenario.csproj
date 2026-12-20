@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- The end-to-end test app (e2e/README.md): a minimal ASP.NET Core with the Fita packages, traces through
+       builder.AddFitaTracing() (without an instrumentation package) and appsettings.json next to the dll. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CA1848;CA1873;CA2007;CA1515;CA1303</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FitaSh.AspNetCore/FitaSh.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/FitaSh.Tracing/FitaSh.Tracing.csproj" />
+  </ItemGroup>
+</Project>

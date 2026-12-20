@@ -1,0 +1,105 @@
+# fita-sh/fita
+
+The [Fita](https://fita.sh) SDK for PHP: logs, errors, metrics, Analytics and Flags, in a package with no dependencies. PHP 8.2 or newer, with no required extension beyond the ones that ship with every PHP.
+
+```sh
+composer require fita-sh/fita        # and fita-sh/fita-tracing, for traces
+```
+
+```php
+use FitaSh\Fita;
+
+Fita::init(['service' => 'checkout']); // the secret key comes from FITA_KEY
+
+Fita::withUser($user->id, function () use ($order) {
+    if (Fita::flag('free-shipping', false)) {
+        applyFreeShipping($order);
+    }
+    try {
+        charge($order);
+        Fita::info('charged', ['order' => $order->id]);
+    } catch (GatewayError $err) {
+        Fita::captureError($err, ['order' => $order->id]);
+        http_response_code(502);
+    }
+});
+```
+
+- **Logs:** `Fita::debug/info/warn/error($message, $fields)`, plus the warnings PHP itself already raises (`trigger_error`, `E_WARNING`, `E_NOTICE`, at the app's `error_reporting` level). On Laravel and Symfony, Monolog is wired up automatically; on Slim and anything else, it takes one line: `$logger->pushHandler(new FitaSh\Monolog\Handler());`. If you log through a `Psr\Log\LoggerInterface`, use `new FitaSh\Psr3Logger('channel')`. A message built from a template (`'login {password}'`, Monolog's `PsrLogMessageProcessor`) never carries the value of a field that must not leave the app: that part becomes `[redacted]`, just like the field.
+- **Errors:** `Fita::captureError($err)`; unhandled errors and fatal errors are sent automatically, and the process ends the way it would without the SDK (same exit code, 255 on the command line). If the app has its own handler (`set_exception_handler`), that handler decides.
+- **Flags:** `Fita::flag($name, $fallback)` and `Fita::variant($name, $fallback)` answer right away, from the rules in memory. To wait for the rules at startup, use `Fita::ready(5)`.
+- **Analytics:** `Fita::track($event, $properties)` and `Fita::identify($id, ['email' => ..., 'company' => ...])`.
+- **Metrics:** `Fita::metric($name, $value, $labels)`, plus the request duration, which is automatic (see below).
+- **Traces:** with `fita-sh/fita-tracing`, each request becomes a trace, with its logs, errors and flags. `'sample_rate' => 0.1` sends 10% of requests; a request with an error is always sent in full.
+- **Queues, workers and Octane:** call `Fita::flush()` at the end of each job or request, or `Fita::close()` at the end of the script. Timeouts are in seconds.
+
+## Metrics
+
+```php
+Fita::metric('queue.emails', $queue->count());                      // the last value of the minute
+Fita::metric('orders', 1, ['gateway' => 'pix'], 'counter');         // the sum of the calls
+Fita::metric('charge.duration', 0.84, [], 'histogram', 's');        // for p95
+```
+
+One point is sent per label combination every minute, not one per call or per request. Anything that changes on every call (the order id, the email) cannot be a label: past 500 combinations per metric, new ones are added up in a single series, and the SDK warns in the PHP error log.
+
+The request duration is sent automatically, under its OpenTelemetry name: `http.server.request.duration`, in seconds, by method, route and status, with no need for traces. On Laravel and Symfony the route is the template (`/orders/{id}`), and the actual URL is never sent; on a page without a framework, or on Slim, the measurement has no route. Process metrics (memory, CPU) do not exist here: the process belongs to the request.
+
+**On PHP-FPM**, the process is done when the request ends, so the totals of the minute live in the SDK's directory: each request appends a line to a file (about 0.2 ms, with a lock), and the one that finds the minute complete sends the totals, after the response. If the site goes quiet, the last period goes out on the next request or the next command of the app (the scheduler), with the correct time. Calling `Fita::flush()` on a page does not send them any sooner. Without the directory (`'cache_dir' => false`, or no write permission), metrics from pages are not sent. In a long-running process (a queue, Octane), the totals stay in that process's memory.
+
+Metrics count toward your plan's GB, at 30 bytes per point (for a histogram, one point per bucket): each route in use adds up to 20 MB per month per machine, not per process. `'metrics' => 'app'` (or `FITA_METRICS=app`) keeps only the ones from `Fita::metric`, and `'off'` turns them all off.
+
+## Laravel
+
+On Laravel the package registers itself (through package discovery): all you need is `FITA_KEY` in `.env`. It joins the log channel stack (`LOG_STACK` gains `fita`), so `Log::` keeps writing to the file too. Errors arrive through Laravel's exception handler (with the same `dontReport` filter), only once even if the app also calls `Fita::captureError`, and an error in a job is sent from inside the job, also only once. The authenticated user (id only) is attached to the logs, errors and flags for the rest of the request. Whatever was collected is sent at the end of the request (`terminating`) and, on Octane and queues, after each request, task or job. With `fita-sh/fita-tracing` installed, traces turn on automatically too (see its README). To change the defaults, run `php artisan vendor:publish --tag=fita-config`. The package does not depend on Laravel or Monolog: this part is only loaded by them. Laravel 12 and 13.
+
+## Symfony
+
+A bundle, with no Flex recipe: register it and set `FITA_KEY` in `.env`.
+
+```php
+// config/bundles.php
+FitaSh\Symfony\FitaBundle::class => ['all' => true],
+```
+
+The bundle starts the SDK when the kernel boots and adds the `fita` handler to the Monolog config (all channels), without taking logs away from where they already go. An error that reaches `kernel.exception` unhandled is sent only once (404s and other 4xx from `HttpException` are not), and so are errors from commands and from Messenger. The authenticated user is sent through the user's `getId()`, never through the Symfony identifier, which is usually the email. Data is sent on `kernel.terminate`, after the response. With `fita-sh/fita-tracing` installed, the request becomes a trace. Configuration is optional, in `config/packages/fita.yaml` (`service`, `env`, `sample_rate`, `metrics`, `redact`, `user: false`, `monolog: false`, `trace_propagation_targets`…); without `env`, Symfony's `prod` becomes `production` and `dev` becomes `development`. The package does not depend on Symfony: this part is only loaded by it. Symfony 6.4, 7 and 8.
+
+## Slim and everything else
+
+Call `FitaSh\Fita::init([...])` in your `bootstrap` and, if the app uses Monolog, `$logger->pushHandler(new FitaSh\Monolog\Handler());` where it builds the logger. Monolog 3.
+
+## Configuration
+
+Everything has a default, and the environment variable wins over the code (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_METRICS`, `FITA_REGION`, `FITA_HOST`, `FITA_ENABLED`).
+
+- `service`: without it, `OTEL_SERVICE_NAME`, then the name in the app's `composer.json` (`acme/checkout` becomes `checkout`), and only then `php`;
+- `env`: `production` by default; in `development`, the SDK writes what it would send to the PHP error log, and sends nothing;
+- `log_level`: `info` in `production` and `debug` elsewhere; an unknown level triggers a warning and the default is kept;
+- `region` (`br`, `us`, `de`): the key already says the region, and the key's region is the one used (if the two disagree, the SDK warns); without `host`, data goes to `https://in-<region>.fita.sh`;
+- `batch`: `['interval' => 1.0, 'max_items' => 500, 'max_bytes' => 1048576]` is both the default and the cap; the interval must be between 0.1 s and 60 s, and anything beyond a limit is set to that limit, with a warning;
+- `sample_rate`: the fraction of requests that become traces (with `fita-sh/fita-tracing`);
+- `metrics`: `all` (the default), `app` (only the ones from `Fita::metric`) or `off`;
+- `redact`, `before_send`, `release`, `host`, `enabled`, `cache_dir` and `finish_request`: see https://fita.sh/docs/sdk.
+
+## One request per process
+
+PHP-FPM and mod_php live one request at a time, with no background thread, and the SDK was built for that:
+
+- **Nothing is sent in the middle of the request.** Everything waits for its end, and goes out after the response has been delivered (`fastcgi_finish_request` on FPM, `litespeed_finish_request` on LiteSpeed), with a 2 s timeout. Whoever asked for the page does not wait for Fita. On mod_php and `php -S`, which have no way to deliver the response first, the timeout is the same. The `'finish_request' => false` option leaves the response to the app. With the `curl` extension, the queues (logs, errors, events, traces and metrics) are sent in parallel, so sending takes as long as the slowest request, not the sum of them all; without it, over PHP streams, they are sent one after another.
+- **One request at a time talks to Fita.** Each one writes what it collected to a file in the SDK's directory, which does not depend on the network, and only the one that gets the turn sends, both its own data and that of the others. With Fita slow or down, at most one process of the site waits for it: measured with 16 PHP-FPM processes, throughput matches the site without the SDK whether the connection is refused, Fita is silent, slow or answering 500, or DNS is stuck. After a failure, nobody tries again until the next scheduled time (1 s, 2 s, 4 s… up to 5 min, or the `Retry-After`), and that is a single attempt, with 0.5 s to open the connection and the same 2 s timeout overall.
+- **Flag rules are kept from one request to the next**, in APCu if it is enabled, or in a file in a directory that belongs only to the process's user (`fita-sh-<uid>` in the temporary directory, permission 0700, files 0600, written atomically). One request at a time, every 30 s, refreshes the rules at its end, using the `ETag`; the others use the stored ones. Flag exposures and SDK warnings are also counted across requests, so they do not repeat.
+- **Whatever is not sent in time is stored** in that same directory (up to 10 MB, already redacted), and the end of a later request sends it. When it is full, the oldest logs and traces are dropped first, and errors last. A process that dies in the middle of sending takes nothing down with it.
+- **The metrics totals** of the minute live in that directory too (see **Metrics** above).
+- **On the command line** (scripts, queues, Laravel Octane, RoadRunner, FrankenPHP in worker mode), a batch that is ready goes out on the first SDK call after 1 s, 500 items or 1 MB, and the rules are refreshed on the first call after 30 s, always with a short timeout. In a worker that serves requests, call `Fita::flush()` after delivering each response (on Laravel Octane and Laravel queues, the package already does it). When the process ends and on `SIGTERM` (with the `pcntl` and `posix` extensions, and if the app has no handler of its own), the SDK waits up to 2 s for data to be sent, and the process ends the way it would without it.
+
+Change the directory with `'cache_dir' => '/path'`. With `false`, the SDK uses no files at all, and each request sends its own data: without APCu to let one request warn the others, each one waits up to 0.5 s when Fita is silent. On a site with traffic, leave the directory on.
+
+## Versions
+
+PHP 8.2 or newer: 8.1 left security support at the end of 2025, 8.2 is supported until the end of 2026 and is the PHP in Debian 12, and OpenTelemetry for PHP already requires 8.2. CI tests 8.2 through 8.6. No extension is required beyond the ones that ship with every PHP (`json`, `pcre`, `hash`); either `openssl` (for HTTPS over streams) or `curl` has to be there, and `zlib` (to compress requests), `apcu`, `pcntl` and `posix` are used when available.
+
+## Security
+
+Passwords, tokens, keys, `authorization` and cookies never leave the app: they become `[redacted]` before sending, and no option lets them through. The same goes for a `Bearer …` or a JWT in the middle of a text, and for a field of an object that was turned into text (`json_encode`, `print_r`, `var_export`): the value is removed, and the rest of the message stays. Field names go through the same redaction as values. CPF, CNPJ (Brazilian tax ids) and card numbers also become `[redacted]` by default, and you can adjust that with `'redact' => ['allow' => [...], 'patterns' => false]`. An error's stack carries file, line and function, never argument values or source code. The key is only sent in the header, only over HTTPS (HTTP only to the local machine), through curl when available or PHP streams otherwise, with the certificate verified in both; redirects are not followed. It also does not show up in a `var_dump` of the client, in a `serialize` or in the arguments of an error's backtrace.
+
+Full documentation is at https://fita.sh/docs/sdk. Security issues: https://github.com/Transmuta/fita-sdk/security.

@@ -1,0 +1,28 @@
+# Fita's JS packages. `packages/shared` is common code that the build puts inside each of them, so that whoever
+# installs a Fita package gets no dependencies at all; `packages/tag` generates /v1.js, the browser's script tag, and
+# is not published to npm; `packages/lint` only holds the linter's tools.
+packages:
+  - packages/*
+
+engineStrict: true
+
+# What a package asks of the user's app (react-native, with hundreds of tools inside) is not installed here: what the
+# tests need is in each package's devDependencies.
+autoInstallPeers: false
+
+# Quarantine: no version published less than seven days ago enters a resolution. It is the defense against a
+# compromised maintainer account, which publishes a malicious version and unpublishes it days later.
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude: []
+
+# No dependency runs an install script, except the ones listed here, with the reason.
+strictDepBuilds: true
+allowBuilds:
+  # optional for bunyan (only in the integration tests), and compiles native code on install: it stays uncompiled, and
+  # bunyan carries on without it
+  dtrace-provider: false
+
+# bunyan (only in the integration tests) brings mv, optional, to rotate log files, and with it an old glob with an
+# advisory. We don't use it: it is left out.
+overrides:
+  'bunyan>mv': '-'

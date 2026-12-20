@@ -1,0 +1,13 @@
+# frozen_string_literal: true
+
+# The tools for the code of every gem in this folder: only the linter, apart from the tests, which each run with
+# their own gem's Gemfile. Locked in Gemfile.lock, past the 7-day quarantine.
+#
+#   bundle install && bundle exec rubocop
+source "https://rubygems.org"
+
+gem "rubocop", "1.93.0"
+
+# Pinned by hand because of the quarantine: Bundler would take the newest one, even less than 7 days old.
+gem "json", "3.3.0"
+gem "prism", "2.3.0"

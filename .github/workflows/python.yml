@@ -1,0 +1,129 @@
+# The Python SDK's checks, on PRs and on main, when its folder or the contract changes: the tests and the
+# contract on the minimum Python (3.10) and the current ones, with and without the tracing extra, the code
+# (format, linter, types and coverage) and what goes in the package. Actions are pinned by commit hash, the
+# token is read-only, and checkout does not keep the credential: nothing here can push code or publish a
+# package. uv installs only what is in uv.lock (--frozen), which respects the quarantine.
+name: python
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['python/**', 'contract/**', 'e2e/python.sh', '.github/workflows/python.yml']
+  push:
+    branches: [main]
+    paths: ['python/**', 'contract/**', 'e2e/python.sh', '.github/workflows/python.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: python ${{ matrix.python }} (${{ matrix.django }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # each Python with a supported Django that runs on it: 5.2 (LTS) on the minimum and on the newest,
+        # 6.0 and 6.1 in between
+        include:
+          - { python: '3.10', django: django-5-2 }
+          - { python: '3.11', django: django-5-2 }
+          - { python: '3.12', django: django-6-0 }
+          - { python: '3.13', django: django-6-1 }
+          - { python: '3.14', django: django-6-1 }
+          - { python: '3.15', django: django-5-2 }
+    defaults:
+      run:
+        working-directory: python
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # without the extra: the main package on the standard library alone (the tracing tests are skipped)
+      - run: uv sync --frozen
+      - run: uv run --no-sync python -m unittest discover -s tests -t . -v
+      # with the extra: real traces, through OpenTelemetry at its minimum version (the one in the lock)
+      - run: uv sync --frozen --extra tracing
+      - run: uv run --no-sync python -m unittest discover -s tests -t . -v
+      # the integrations against the real libraries (Django, Flask, FastAPI, Celery, RQ, structlog, loguru
+      # and the OpenTelemetry instrumentations), pinned by the lock
+      - run: uv sync --frozen --extra tracing --group test --group ${{ matrix.django }}
+      - run: uv run --no-sync python -m unittest discover -s tests -t . -v
+      # and with the newest one the range allows, published at least 7 days ago (the quarantine)
+      - name: with the newest OpenTelemetry
+        run: |
+          uv sync --extra tracing --upgrade-package opentelemetry-api --upgrade-package opentelemetry-sdk \
+            --exclude-newer "$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          uv pip list | grep -i opentelemetry
+          uv run --no-sync python -m unittest discover -s tests -t . -v
+
+  # the code: a single Python, because the answer is the same on all of them
+  quality:
+    name: format, linter, types and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: python
+    env:
+      UV_PYTHON: '3.14'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen --extra tracing --group test --group django-5-2 --group dev
+      - run: uv run --no-sync ruff format --check
+      - run: uv run --no-sync ruff check
+      - run: uv run --no-sync mypy
+      # with the integrations and traces, which are a third of the code. The floor is in pyproject.toml
+      - run: uv run --no-sync coverage run -m unittest discover -s tests -t .
+      - run: uv run --no-sync coverage combine
+      - run: uv run --no-sync coverage report
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      # the wheel carries only the package's code, the license and the metadata; no dependency outside the
+      # tracing extra, and those in it with a minimum and a maximum version (OpenTelemetry belongs to the app)
+      - name: what goes in the package
+        run: |
+          python3 - <<'EOF'
+          import glob, re, sys, zipfile
+          wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0])
+          names = wheel.namelist()
+          extra = [n for n in names if not re.fullmatch(r"fita/([a-z_]+\.py|py\.typed|_run/|_run/sitecustomize\.py)?|fita_sh-[^/]+\.dist-info/.*", n)]
+          if extra:
+              sys.exit(f"not expected: {extra}")
+          print("\n".join(names))
+          metadata = wheel.read(next(n for n in names if n.endswith("/METADATA"))).decode()
+          requires = [l for l in metadata.splitlines() if l.startswith("Requires-Dist:")]
+          loose = [r for r in requires if not re.search(r"extra == [\"']tracing[\"']", r) or not re.search(r">=[0-9.]+,\s*<[0-9]", r.split(";")[0])]
+          if loose:
+              sys.exit(f"dependency outside the extra, or without a minimum and a maximum version: {loose}")
+          print("\n".join(requires))
+          # the fita-run command is declared, and the sitecustomize it uses goes along
+          scripts = wheel.read(next(n for n in names if n.endswith("/entry_points.txt"))).decode()
+          if "fita-run = fita.run:main" not in scripts or "fita/_run/sitecustomize.py" not in names:
+              sys.exit("fita-run is not in the package")
+          EOF

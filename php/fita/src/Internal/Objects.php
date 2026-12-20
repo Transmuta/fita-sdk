@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FitaSh\Internal;
+
+/**
+ * An object the app turned into text (a `json_encode` in the message, a `print_r`, a `var_export`, a dump from
+ * another language): the value of a field with a secret name disappears, and the rest of the text stays.
+ *
+ * The rule is the one in `objects_about`, in `contract/redact.json`. It is a single pass, with no expression that
+ * backtracks, and it skips what it has already redacted. `var_dump` is out of its reach: it writes the type and
+ * the size before the value, on the line below.
+ *
+ * @internal
+ */
+final class Objects
+{
+    /**
+     * The name, what closes it (the quote, with the backslashes of a JSON inside another, or `print_r`'s `]`), and
+     * the separator, which does not count when followed by another (`Token::create`, `$token == 1`). The last group
+     * is the quote that opens the value. With the `(?<!…)`, the search only starts at the beginning of a name.
+     */
+    private const FIELD = '/(?<![A-Za-z0-9_-])([A-Za-z0-9_-]++)(?:(\\\\*+["\'])|(\]))?+ *+(=>|:|=(?!>))(?![:=])( *+)(?=(\\\\*+["\'])?)/';
+
+    /**
+     * What opens, what closes and the quote, since brackets inside it do not count. The `(?<!…)` reads each run of
+     * backslashes only once.
+     */
+    private const NESTED = '/([{\[])|([}\]])|(?<!\\\\)\\\\*+["\']/';
+
+    /** What comes before a field's name. */
+    private const OPENING = '{[(,';
+
+    /** The redacted text, or `null` if PCRE did not finish the search. */
+    public static function hide(string $text, Redact $policy): ?string
+    {
+        $out = '';
+        $last = $at = 0;
+        while (($found = preg_match(self::FIELD, $text, $m, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL, $at)) === 1) {
+            $start = $m[0][1];
+            $at = $start + strlen((string) $m[0][0]);
+            $closing = $m[2][0] ?? null;
+            $bracket = isset($m[3][0]);
+            $mark = $m[6][0] ?? null;
+            // `name:value`, as Go writes a map: with a space after it, it may be prose, and `token://` is a URL
+            $glued = $m[4][0] === ':' && $m[5][0] === '' && substr_compare($text, '//', $at, 2) !== 0;
+            $before = $start > 0 ? $text[$start - 1] : '';
+            $isField = match (true) {
+                $bracket => $before === '[' && $m[4][0] === '=>',
+                $closing !== null => $before === $closing[-1],
+                // with nothing to say so, it is prose: "the token: expired yesterday"
+                default => $mark !== null || $glued || self::opens($before) || ($before === ' ' && $start > 1 && self::opens($text[$start - 2])),
+            };
+            if (!$isField || !$policy->isSecretName((string) $m[1][0])) {
+                continue;
+            }
+            $hidden = Redact::REDACTED;
+            if ($mark !== null) {
+                $end = self::endOfQuoted($text, $at + strlen($mark), $mark);
+                $hidden = $mark . $hidden . ($end !== null ? $mark : '');
+            } elseif ($at < strlen($text) && ($text[$at] === '{' || $text[$at] === '[')) {
+                $end = self::endOfNested($text, $at);
+            } else {
+                // bare: after `[name] =>`, the whole line; with the quote on the name or the colon glued to it, up to a
+                // space too; in the others, up to the `)`
+                $stop = $bracket ? "\r\n" : ($closing !== null || $glued ? ",}] \r\n" : ",}])\r\n");
+                // the trailing space is not part of the value: `Login { Password = s3 }`
+                $size = strlen(rtrim(substr($text, $at, strcspn($text, $stop, $at)), ' '));
+                if ($size === 0) {
+                    continue;
+                }
+                $end = $at + $size;
+            }
+            $out .= substr($text, $last, $at - $last) . $hidden;
+            // what does not close (text that was cut) disappears to the end
+            $last = $at = $end ?? strlen($text);
+        }
+        if ($found === false) {
+            return null;
+        }
+
+        return $last === 0 ? $text : $out . substr($text, $last);
+    }
+
+    private static function opens(string $char): bool
+    {
+        return $char !== '' && str_contains(self::OPENING, $char);
+    }
+
+    /** After the same quote, with the same number of backslashes before it, or `null` if it does not come. */
+    private static function endOfQuoted(string $text, int $start, string $mark): ?int
+    {
+        $at = $start;
+        while (($found = strpos($text, $mark[-1], $at)) !== false) {
+            $slashes = $found;
+            while ($slashes > $at && $text[$slashes - 1] === '\\') {
+                $slashes--;
+            }
+            if ($found - $slashes === strlen($mark) - 1) {
+                return $found + 1;
+            }
+            $at = $found + 1;
+        }
+
+        return null;
+    }
+
+    /** After the pair that closes the list or object opened at `$start`, or `null` if it does not close. */
+    private static function endOfNested(string $text, int $start): ?int
+    {
+        $depth = 0;
+        $at = $start;
+        while ($at !== null && preg_match(self::NESTED, $text, $m, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL, $at) === 1) {
+            $at = $m[0][1] + strlen((string) $m[0][0]);
+            if (isset($m[1][0])) {
+                $depth++;
+            } elseif (isset($m[2][0])) {
+                if (--$depth === 0) {
+                    return $at;
+                }
+            } else {
+                $at = self::endOfQuoted($text, $at, (string) $m[0][0]);
+            }
+        }
+
+        return null;
+    }
+}

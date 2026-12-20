@@ -1,0 +1,38 @@
+{
+	"name": "@fita-sh/browser-replay",
+	"version": "0.1.0",
+	"description": "Session replay for the Fita browser SDK, built on rrweb, with all text and all media hidden by default.",
+	"license": "MIT",
+	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Transmuta/fita-sdk.git",
+		"directory": "js/packages/browser-replay"
+	},
+	"homepage": "https://fita.sh/docs/sdk",
+	"sideEffects": false,
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsdown"
+	},
+	"peerDependencies": {
+		"@fita-sh/browser": "^0.1.0"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
+	"devDependencies": {
+		"@rrweb/record": "2.3.1",
+		"@fita-sh/browser": "workspace:*"
+	}
+}

@@ -1,0 +1,3 @@
+# what Gradle generates in the module when the test app is built
+android/build/
+android/.cxx/

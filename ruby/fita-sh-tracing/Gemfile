@@ -1,0 +1,24 @@
+# frozen_string_literal: true
+
+# For development only. Gemfile.lock pins OpenTelemetry to the minimum of the gemspec's range (CI also tests
+# the newest one past the quarantine), fita-sh comes from the folder next door, and minitest stays on 5.27,
+# which has no dependencies.
+source "https://rubygems.org"
+
+gemspec
+
+gem "fita-sh", path: "../fita-sh"
+gem "minitest", "5.27.0"
+# The minimum of the range, with its dependencies at versions that still run on Ruby 3.2. On CI,
+# OPENTELEMETRY_PINS points to the lines written by scripts/quarantine.rb: the newest in the range, and its
+# dependencies, past the quarantine. The name does not start with OTEL_: the tests remove the OTEL_* variables
+# from the subprocess environment, which reads this same Gemfile and needs the same versions.
+if ENV["OPENTELEMETRY_PINS"]
+  eval_gemfile ENV["OPENTELEMETRY_PINS"]
+else
+  gem "opentelemetry-api", "1.8.0"
+  gem "opentelemetry-common", "0.23.0"
+  gem "opentelemetry-registry", "0.4.0"
+  gem "opentelemetry-sdk", "1.10.0"
+  gem "opentelemetry-semantic_conventions", "1.36.0"
+end

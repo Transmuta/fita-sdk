@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "about": "The error in the Sentry format, which Fita reads. In chains, the chain of causes as the app sees it (the error first, then its cause, and so on) and the expected exception.values: from the deepest cause to the error the app saw, which comes last, with at most 5, keeping the 5 closest to the app's error. In envelopes, the event item carries a length equal to the number of bytes, in UTF-8, of the event line that follows it (not the number of characters); expected_length is the one for that event written as compact JSON.",
+  "chains": [
+    {
+      "name": "error with no cause",
+      "chain": [
+        {
+          "type": "TypeError",
+          "value": "x is undefined"
+        }
+      ],
+      "expected": [
+        {
+          "type": "TypeError",
+          "value": "x is undefined"
+        }
+      ]
+    },
+    {
+      "name": "the cause comes before the error",
+      "chain": [
+        {
+          "type": "Error",
+          "value": "did not charge"
+        },
+        {
+          "type": "Error",
+          "value": "gateway fora"
+        },
+        {
+          "type": "Error",
+          "value": "database timeout"
+        }
+      ],
+      "expected": [
+        {
+          "type": "Error",
+          "value": "database timeout"
+        },
+        {
+          "type": "Error",
+          "value": "gateway fora"
+        },
+        {
+          "type": "Error",
+          "value": "did not charge"
+        }
+      ]
+    },
+    {
+      "name": "more than 5 keeps the 5 closest to the app's error",
+      "chain": [
+        {
+          "type": "Error",
+          "value": "level 0"
+        },
+        {
+          "type": "Error",
+          "value": "level 1"
+        },
+        {
+          "type": "Error",
+          "value": "level 2"
+        },
+        {
+          "type": "Error",
+          "value": "level 3"
+        },
+        {
+          "type": "Error",
+          "value": "level 4"
+        },
+        {
+          "type": "Error",
+          "value": "level 5"
+        },
+        {
+          "type": "Error",
+          "value": "level 6"
+        }
+      ],
+      "expected": [
+        {
+          "type": "Error",
+          "value": "level 4"
+        },
+        {
+          "type": "Error",
+          "value": "level 3"
+        },
+        {
+          "type": "Error",
+          "value": "level 2"
+        },
+        {
+          "type": "Error",
+          "value": "level 1"
+        },
+        {
+          "type": "Error",
+          "value": "level 0"
+        }
+      ]
+    }
+  ],
+  "envelopes": [
+    {
+      "event": {
+        "event_id": "00000000000000000000000000000000",
+        "message": "ok"
+      },
+      "expected_length": 62
+    },
+    {
+      "event": {
+        "event_id": "00000000000000000000000000000000",
+        "message": "ação"
+      },
+      "expected_length": 66
+    },
+    {
+      "event": {
+        "event_id": "00000000000000000000000000000000",
+        "message": "😀"
+      },
+      "expected_length": 64
+    }
+  ]
+}

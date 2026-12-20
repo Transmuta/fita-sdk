@@ -1,0 +1,41 @@
+# The formatter and the analyzer, which run in every build (EnforceCodeStyleInBuild) and, with -warnaserror,
+# fail it. There is no separate tool: they are the ones that already come with the .NET SDK. The packages get
+# every CA rule (AnalysisLevel latest-all, in src/Directory.Build.props), except the ones here, each with its
+# reason.
+root = true
+
+[*.cs]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# the format
+csharp_indent_case_contents_when_block = false
+dotnet_diagnostic.IDE0055.severity = warning
+# the using, the private member, the value and the parameter nobody uses
+dotnet_diagnostic.IDE0005.severity = warning
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+dotnet_diagnostic.IDE0059.severity = warning
+dotnet_diagnostic.IDE0060.severity = warning
+dotnet_code_quality_unused_parameters = non_public
+# the field that could be readonly
+dotnet_diagnostic.IDE0044.severity = warning
+
+[src/**.cs]
+# catching any error is the SDK's rule: nothing from here may reach the app
+dotnet_diagnostic.CA1031.severity = none
+# the lowercase is the contract's (the field name, the region, the level), not a security comparison
+dotnet_diagnostic.CA1308.severity = none
+# the collections in the options accept the app's (o.Redact.Allow = [...]), and the API is already public this way
+dotnet_diagnostic.CA2227.severity = none
+
+# searching for a character already ignores the culture; for text, CA1310 enforces it
+dotnet_diagnostic.CA1307.severity = none
+
+[src/FitaSh.AspNetCore/**.cs]
+# ASP.NET Core's dependency injection is what creates the middleware, the filters and the service
+dotnet_diagnostic.CA1812.severity = none

@@ -1,0 +1,28 @@
+{
+    "name": "fita-sh/laravel-test",
+    "description": "A minimal, real Laravel app to test the automatic registration of fita-sh/fita and fita-sh/fita-tracing on Laravel. For tests only: nothing here goes in a package.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "fita-sh/fita": "0.1.0",
+        "fita-sh/fita-tracing": "0.1.0",
+        "laravel/framework": "^12.0 || ^13.0"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "2.4.0",
+        "phpunit/phpunit": "^11.5"
+    },
+    "repositories": [
+        {"type": "path", "url": "../fita", "options": {"symlink": true, "versions": {"fita-sh/fita": "0.1.0"}}},
+        {"type": "path", "url": "../fita-tracing", "options": {"symlink": true, "versions": {"fita-sh/fita-tracing": "0.1.0"}}}
+    ],
+    "autoload-dev": {
+        "psr-4": {"FitaSh\\Laravel\\Tests\\": "tests/", "FitaSh\\Tests\\": "../fita/tests/"}
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {"php-http/discovery": false, "tbachert/spi": false},
+        "policy": {"cooldown": {"period": "7 days"}}
+    }
+}

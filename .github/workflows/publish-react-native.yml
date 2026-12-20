@@ -1,0 +1,112 @@
+# Publishing the React Native SDK to npm (@fita-sh/react-native). Apart from Node and the browser: it carries
+# the Android and iOS SDKs inside, and only goes out after them.
+#
+# Two ways in, and only one publishes (docs/publishing.md):
+#   - the "Run workflow" button is the rehearsal: it builds and checks the packages, and keeps the result. It
+#     never publishes;
+#   - the react-native-vX.Y.Z tag publishes: it checks the gate (scripts/publish/gate.sh), runs all the checks,
+#     builds, and waits for a person to approve in the "publish" environment.
+# Only the last job has the identity the registry accepts, and it builds nothing: it sends what the previous
+# one built and checked.
+name: publish-react-native
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['react-native-v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-react-native
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # to read whether the "publish" environment asks for approval
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/publish/gate.sh "react-native" "${GITHUB_REF_NAME##*-v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: scripts/publish/requires.sh react-native
+
+  tests-js:
+    needs: gate
+    uses: ./.github/workflows/js.yml
+
+  tests-react-native:
+    needs: gate
+    uses: ./.github/workflows/react-native.yml
+
+  build:
+    needs: [tests-js, tests-react-native]
+    # in the rehearsal the checks do not run (CI runs them every day); with the tag, it only goes on if they passed
+    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.tests-js.result == 'success' && needs.tests-react-native.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - working-directory: js
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: build the package
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          cd js/packages/react-native && pnpm pack --pack-destination "$RUNNER_TEMP/packages"
+      - name: check it the way npm would receive it
+        run: for f in "$RUNNER_TEMP"/packages/*.tgz; do npm publish --dry-run --access public --provenance=false "$f"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # npm keeps each package in a staging area, and it only shows up after the owner approves it with 2FA at
+      # npmjs.com (Staged Packages). NPM_TOKEN only exists for the first release, when the package is not there yet
+      # to turn on publishing by identity; after that, the secret is deleted.
+      - name: send it to npm's staging area
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > ~/.npmrc; fi
+          for f in "$RUNNER_TEMP"/packages/*.tgz; do npm stage publish --access public --provenance "$f"; done

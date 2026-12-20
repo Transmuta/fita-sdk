@@ -1,0 +1,292 @@
+package fita
+
+// The contract common to every SDK (contract/flags.json, redact.json, keys.json and errors.json; metrics.json has
+// a file of its own), read from the file itself, with one subtest per case. What depends on Go (the format of the
+// stack, cycles, the language's types) is in the other tests.
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"fita.sh/go/internal/contracterr"
+)
+
+// contract reads a file from contract/, at the root of the repository. Outside it (the module downloaded from the
+// mirror, which does not carry the folder), the test is skipped; in CI, FITA_CONTRACT=required makes its absence fail.
+func contract(t *testing.T, name string) map[string]any {
+	t.Helper()
+	path := filepath.Join("..", "contract", name)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.Getenv("FITA_CONTRACT") == "required" {
+			t.Fatalf("the contract is not at %s: %v", path, err)
+		}
+		t.Skipf("without the contract/ folder (%v)", err)
+	}
+	return decodeJSON(t, raw).(map[string]any)
+}
+
+func decodeJSON(t *testing.T, raw []byte) any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// sameJSON compares two values by the JSON each one writes.
+func sameJSON(t *testing.T, got, want any) bool {
+	t.Helper()
+	g, err := dumps(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := dumps(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(decodeJSON(t, g), decodeJSON(t, w))
+}
+
+func list(v any) []map[string]any {
+	var out []map[string]any
+	for _, item := range v.([]any) {
+		out = append(out, item.(map[string]any))
+	}
+	return out
+}
+
+func short(s string) string {
+	if len(s) > 40 {
+		return s[:40]
+	}
+	return s
+}
+
+func TestContractFlags(t *testing.T) {
+	c := contract(t, "flags.json")
+	cases := list(c["cases"])
+	if len(cases) <= 50 {
+		t.Fatalf("the file has only %d cases", len(cases))
+	}
+	for _, b := range list(c["buckets"]) {
+		t.Run("bucket "+short(b["key"].(string))+"/"+short(b["id"].(string)), func(t *testing.T) {
+			want, _ := b["bucket"].(json.Number).Int64()
+			if got := bucket(b["key"].(string), b["id"].(string)); int64(got) != want {
+				t.Fatalf("got %d, want %d", got, want)
+			}
+		})
+	}
+	for _, tc := range cases {
+		t.Run(tc["name"].(string), func(t *testing.T) {
+			got := evaluate(tc["flag"].(map[string]any), tc["context"].(map[string]any))
+			if !sameJSON(t, got, tc["expected"]) {
+				t.Fatalf("got %+v, want %v", got, tc["expected"])
+			}
+		})
+	}
+}
+
+func contractPolicy(options map[string]any) *policy {
+	var o RedactOptions
+	for _, f := range asList(options["fields"]) {
+		if s, ok := f.(string); ok {
+			o.Fields = append(o.Fields, s)
+		} else {
+			o.FieldPatterns = append(o.FieldPatterns, regexp.MustCompile(f.(map[string]any)["regex"].(string)))
+		}
+	}
+	for _, a := range asList(options["allow"]) {
+		o.Allow = append(o.Allow, a.(string))
+	}
+	if p, ok := options["patterns"].(bool); ok && !p {
+		o.DisablePatterns = true
+	}
+	return makePolicy(o)
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+func TestContractRedact(t *testing.T) {
+	c := contract(t, "redact.json")
+	if c["redacted"] != Redacted {
+		t.Fatalf("the mark is %q, and the contract says %q", Redacted, c["redacted"])
+	}
+	// a text that comes from outside (a request's address) cannot stop the app's goroutine
+	build := func(parts any) string {
+		var b strings.Builder
+		for _, part := range parts.([]any) {
+			b.WriteString(strings.Repeat(part.([]any)[0].(string), int(num(t, part.([]any)[1]))))
+		}
+		return b.String()
+	}
+	limit := time.Duration(num(t, c["cost_max_ms"])) * time.Millisecond
+	if len(list(c["cost"])) < 10 || len(list(c["objects_cost"])) < 5 {
+		t.Fatal("the file does not have the timing cases")
+	}
+	for _, tc := range append(list(c["cost"]), list(c["objects_cost"])...) {
+		t.Run("cost "+tc["name"].(string), func(t *testing.T) {
+			input, want := build(tc["input"]), build(tc["expected"])
+			best := time.Hour
+			for range 3 {
+				started := time.Now()
+				got := makePolicy(RedactOptions{}).text(input)
+				best = min(best, time.Since(started))
+				if got != want {
+					t.Fatalf("got %.80q…, want %.80q…", got, want)
+				}
+			}
+			t.Log(best)
+			if best > limit {
+				t.Fatalf("took %s, and the cap is %s", best, limit)
+			}
+		})
+	}
+	for _, tc := range list(c["text"]) {
+		t.Run("text "+tc["name"].(string), func(t *testing.T) {
+			if got := contractPolicy(tc).text(tc["input"].(string)); got != tc["expected"] {
+				t.Fatalf("got %q, want %q", got, tc["expected"])
+			}
+		})
+	}
+	if len(list(c["objects"])) < 30 {
+		t.Fatal("the file does not have the cases of an object turned into text")
+	}
+	for _, tc := range list(c["objects"]) {
+		t.Run("object "+tc["name"].(string), func(t *testing.T) {
+			options, _ := tc["options"].(map[string]any)
+			p := contractPolicy(options)
+			got := p.text(tc["input"].(string))
+			if got != tc["expected"] {
+				t.Fatalf("got %q, want %q", got, tc["expected"])
+			}
+			if again := p.text(got); again != got {
+				t.Fatalf("run again on the redacted text, got %q", again)
+			}
+		})
+	}
+	for _, tc := range list(c["fields"]) {
+		t.Run("fields "+tc["name"].(string), func(t *testing.T) {
+			p := contractPolicy(tc["options"].(map[string]any))
+			if got := redact(tc["input"], p); !sameJSON(t, got, tc["expected"]) {
+				t.Fatalf("got %v, want %v", got, tc["expected"])
+			}
+			if !sameJSON(t, p.refused, tc["refused"]) {
+				t.Fatalf("refused %v, want %v", p.refused, tc["refused"])
+			}
+		})
+	}
+	for _, tc := range list(c["ids"]) {
+		t.Run("ids "+tc["name"].(string), func(t *testing.T) {
+			if got := redactItem(tc["type"].(string), tc["input"], makePolicy(RedactOptions{})); !sameJSON(t, got, tc["expected"]) {
+				t.Fatalf("got %v, want %v", got, tc["expected"])
+			}
+		})
+	}
+	for _, tc := range list(c["limits"]) {
+		t.Run("limits "+tc["name"].(string), func(t *testing.T) {
+			if got := redact(tc["input"], makePolicy(RedactOptions{})); !sameJSON(t, got, tc["expected"]) {
+				t.Fatalf("the result is not the expected one")
+			}
+		})
+	}
+}
+
+func TestContractKeys(t *testing.T) {
+	c := contract(t, "keys.json")
+	for _, tc := range list(c["keys"]) {
+		t.Run("key "+tc["input"].(string), func(t *testing.T) {
+			got, problem := parseKey(tc["input"].(string))
+			want := tc["expected"].(map[string]any)
+			if _, isError := want["error"]; isError {
+				if problem == "" {
+					t.Fatalf("accepted %+v", got)
+				}
+				return
+			}
+			if problem != "" || !sameJSON(t, got, want) {
+				t.Fatalf("got %+v (%s), want %v", got, problem, want)
+			}
+		})
+	}
+	for _, tc := range list(c["hosts"]) {
+		t.Run("host "+tc["input"].(string), func(t *testing.T) {
+			want, _ := tc["expected"].(string)
+			if got := safeHost(tc["input"].(string)); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+	for _, tc := range list(c["regions"]) {
+		t.Run("region "+tc["region"].(string), func(t *testing.T) {
+			if got := regionHost(tc["region"].(string)); got != tc["expected"] {
+				t.Fatalf("got %q, want %q", got, tc["expected"])
+			}
+		})
+	}
+}
+
+func TestContractErrors(t *testing.T) {
+	c := contract(t, "errors.json")
+	for _, tc := range list(c["chains"]) {
+		t.Run("chain "+tc["name"].(string), func(t *testing.T) {
+			// it builds from the inside out: the last one in the list is the deepest cause
+			var err error
+			chain := list(tc["chain"])
+			for i := len(chain) - 1; i >= 0; i-- {
+				msg := chain[i]["value"].(string)
+				switch chain[i]["type"] {
+				case "TypeError":
+					err = &contracterr.TypeError{Msg: msg, Cause: err}
+				case "Error":
+					err = &contracterr.Error{Msg: msg, Cause: err}
+				default:
+					t.Fatalf("type without a match in the test: %v", chain[i]["type"])
+				}
+			}
+			var got []map[string]any
+			for _, v := range exceptionValues(err, nil) {
+				got = append(got, map[string]any{"type": v["type"], "value": v["value"]})
+			}
+			if !sameJSON(t, got, tc["expected"]) {
+				t.Fatalf("got %v, want %v", got, tc["expected"])
+			}
+		})
+	}
+	for _, tc := range list(c["envelopes"]) {
+		t.Run("envelope "+string(tc["expected_length"].(json.Number)), func(t *testing.T) {
+			out, err := envelope(tc["event"].(map[string]any), map[string]string{"name": "t", "version": "0"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts := bytes.Split(out, []byte("\n"))
+			if len(parts) != 4 || len(parts[3]) != 0 {
+				t.Fatalf("the envelope does not have three lines: %q", out)
+			}
+			var item struct {
+				Type   string `json:"type"`
+				Length int    `json:"length"`
+			}
+			if err := json.Unmarshal(parts[1], &item); err != nil || item.Type != "event" || item.Length != len(parts[2]) {
+				t.Fatalf("the item says %+v, and the event has %d bytes", item, len(parts[2]))
+			}
+			want, _ := tc["expected_length"].(json.Number).Int64()
+			if int64(len(parts[2])) != want {
+				t.Fatalf("the event has %d bytes, want %d", len(parts[2]), want)
+			}
+		})
+	}
+}

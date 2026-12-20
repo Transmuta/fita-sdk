@@ -1,0 +1,210 @@
+# The Ruby SDK's checks, on every PR and on main: the tests and the contract (read from the contract/ folder) on
+# the minimum Ruby (3.2) and the current ones, traces with the minimum OpenTelemetry in the range and with the
+# newest one past the quarantine, the linter and coverage, what goes in each gem and the dependency quarantine.
+# Ruby comes from the official image (container), with no third-party action; actions are pinned by commit hash,
+# the token is read-only, and checkout does not keep the credential. Bundler installs only what is in
+# Gemfile.lock (frozen).
+name: ruby
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['ruby/**', 'contract/**', 'e2e/ruby.sh', '.github/workflows/ruby.yml']
+  push:
+    branches: [main]
+    paths: ['ruby/**', 'contract/**', 'e2e/ruby.sh', '.github/workflows/ruby.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruby-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # the declared minimum (3.2) and the maintained ones
+        ruby: ['3.2', '3.3', '3.4', '4.0']
+    container: ruby:${{ matrix.ruby }}
+    env:
+      BUNDLE_FROZEN: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: fita-sh (no dependencies at all), with the contract
+        working-directory: ruby/fita-sh
+        run: |
+          bundle install
+          bundle exec ruby -w -Itest test/run.rb
+
+      # OpenTelemetry at the minimum of the range (Gemfile.lock), which still runs on Ruby 3.2
+      - name: fita-sh-tracing
+        working-directory: ruby/fita-sh-tracing
+        run: |
+          bundle install
+          bundle exec ruby -w -Itest test/run.rb
+
+      # the end-to-end test app is only loaded here; it runs against a real Fita, outside CI. Its
+      # OpenTelemetry (the newest, as a new app would have) needs Ruby 3.3.
+      - name: the end-to-end test app
+        if: matrix.ruby != '3.2'
+        working-directory: ruby/e2e
+        run: |
+          bundle install
+          bundle exec ruby -c scenario.rb
+          bundle exec ruby -c crash.rb
+          bundle exec ruby -e 'require "fita/tracing"; require "opentelemetry/instrumentation/net/http"'
+
+  # OpenTelemetry belongs to the app: fita-sh-tracing asks for a range, and the tests above run on its minimum.
+  # Here they run on the newest in the range that is past the 7-day quarantine, with its dependencies past the
+  # quarantine too (Bundler has no option for that; the script picks the versions).
+  newest-opentelemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: ruby:4.0
+    defaults:
+      run:
+        working-directory: ruby/fita-sh-tracing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: fita-sh-tracing at the top of the range
+        run: |
+          ruby ../scripts/quarantine.rb --gemfile \
+            opentelemetry-api '>= 1.8, < 2' opentelemetry-sdk '>= 1.10, < 2' \
+            opentelemetry-common '>= 0' opentelemetry-registry '>= 0' \
+            opentelemetry-semantic_conventions '>= 0' logger '>= 0' > /tmp/otel.gemfile
+          cat /tmp/otel.gemfile
+          export OPENTELEMETRY_PINS=/tmp/otel.gemfile
+          bundle install
+          ruby ../scripts/quarantine.rb Gemfile.lock
+          bundle exec ruby -w -Itest test/run.rb
+
+  # The Railtie in a Rails app (ruby/rails): railties, actionpack, activejob and activerecord (SQLite), and the
+  # libraries Fita observes (Warden, semantic_logger, OpenTelemetry with the Net::HTTP instrumentation), locked
+  # in Gemfile.lock and used only by this test. In a separate job, because Rails is heavy: bundle install takes
+  # about half a minute (it compiles the extensions of Ruby's own "default" gems, such as json and psych, at the
+  # versions that come with it) and the tests, about 15 s. The image is the one for the Ruby that Gemfile.lock
+  # expects.
+  rails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: ruby:4.0.10
+    defaults:
+      run:
+        working-directory: ruby/rails
+    env:
+      BUNDLE_FROZEN: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bundle install
+      - run: bundle exec ruby -w -Itest test/railtie_test.rb
+
+  # The real Sidekiq and GoodJob (ruby/jobs), each in its own worker, with Redis and Postgres from the official
+  # images as the job's services. Locked in Gemfile.lock and used only by this test.
+  jobs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: ruby:4.0.10
+    services:
+      redis:
+        image: redis:7-alpine
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: jobs
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    defaults:
+      run:
+        working-directory: ruby/jobs
+    env:
+      BUNDLE_FROZEN: 'true'
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgres://postgres:test@postgres:5432/jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bundle install
+      - run: bundle exec ruby -w -Itest test/jobs_test.rb
+
+  # The code of both gems, on a single Ruby, because the answer is the same on all of them: RuboCop
+  # (ruby/Gemfile) and the coverage of the three suites together, with the Rails one, which is the one that goes
+  # through the Railtie. The image is the one for the Ruby that the Gemfile.lock of ruby/rails expects. The floor
+  # is in scripts/coverage.rb.
+  quality:
+    name: linter and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: ruby:4.0.10
+    defaults:
+      run:
+        working-directory: ruby
+    env:
+      BUNDLE_FROZEN: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bundle install
+      - run: bundle exec rubocop
+      - run: for gem in fita-sh fita-sh-tracing rails; do (cd "$gem" && bundle install) || exit 1; done
+      - run: ruby scripts/coverage.rb
+
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: ruby:4.0
+    defaults:
+      run:
+        working-directory: ruby
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # no locked version published less than 7 days ago
+      - run: ruby scripts/quarantine.rb Gemfile.lock fita-sh/Gemfile.lock fita-sh-tracing/Gemfile.lock e2e/Gemfile.lock rails/Gemfile.lock jobs/Gemfile.lock
+      # each gem carries only lib, README.md and LICENSE; no native extension and no executable; fita-sh with no
+      # dependencies at all, and fita-sh-tracing only with fita-sh and OpenTelemetry, with a minimum and a
+      # maximum version
+      - name: what goes in each gem
+        run: |
+          for gem in fita-sh fita-sh-tracing; do
+            (cd "$gem" && gem build "$gem.gemspec" --output "/tmp/$gem.gem")
+          done
+          ruby - <<'EOF'
+          require "rubygems/package"
+          { "fita-sh" => %r{\Alib/fita(/[a-z_]+)?\.rb\z}, "fita-sh-tracing" => %r{\Alib/fita/(sh/)?tracing(/[a-z_]+)?\.rb\z} }.each do |name, code|
+            spec = Gem::Package.new("/tmp/#{name}.gem").spec
+            extra = spec.files.reject { |f| f.match?(code) || %w[README.md LICENSE].include?(f) }
+            abort "not expected in #{name}: #{extra}" unless extra.empty?
+            abort "#{name} has an extension or an executable" unless spec.extensions.empty? && spec.executables.empty?
+            deps = spec.runtime_dependencies
+            if name == "fita-sh"
+              abort "fita-sh has a dependency: #{deps}" unless deps.empty?
+            else
+              loose = deps.reject do |d|
+                d.name == "fita-sh" ||
+                  (d.name.start_with?("opentelemetry-") && d.requirement.requirements.map(&:first).sort == [">=", "<"].sort)
+              end
+              abort "dependency outside OpenTelemetry, or without a minimum and a maximum: #{loose}" unless loose.empty?
+            end
+            puts name, spec.files.sort, deps.map(&:to_s), ""
+          end
+          EOF

@@ -1,0 +1,34 @@
+# fita_sh_tracing
+
+The traces of the [Fita](https://fita.sh) SDK for Elixir, through OpenTelemetry. It is a separate, optional package: `fita_sh` still has no dependencies at all.
+
+OpenTelemetry belongs to the app: this package asks for a range (`opentelemetry_api ~> 1.5` and `opentelemetry ~> 1.7`), and you update OpenTelemetry in your own normal flow, without waiting for a release of ours. That is why the package only uses OpenTelemetry's public API and doesn't touch its configuration: it is the app that tells OpenTelemetry to deliver the spans to Fita.
+
+```elixir
+# mix.exs
+{:fita_sh, "~> 0.1"},
+{:fita_sh_tracing, "~> 0.1"}
+```
+
+```elixir
+# config/config.exs
+config :opentelemetry,
+  traces_exporter: :none,
+  processors: [{FitaSh.Tracing.Processor, %{}}],
+  sampler: {FitaSh.Tracing.Sampler, %{}}
+```
+
+If you already use OpenTelemetry with other processors, just add `{FitaSh.Tracing.Processor, %{}}` to its list: it is the same OpenTelemetry, a single one. Without Fita's processor in the list, the package warns once through the `Logger` and carries on, without taking anything down.
+
+With that:
+
+- each request that **Bandit** (Phoenix's default server) receives becomes a span, which continues the caller's trace when the `traceparent` comes with it; with Cowboy, Phoenix's endpoint opens the span;
+- whatever the app has of **Phoenix** (the route names the span), **LiveView** (`mount`, `handle_params`, `handle_event`), **Ecto** (each query, with the SQL and without the parameters), **Oban** (each job is a trace), **Finch** and **Req** (the HTTP calls) and **Tesla** (with `Tesla.Middleware.Telemetry`) joins the trace on its own, through the `:telemetry` events those libraries already emit, with no new dependency. A query and an HTTP call from a task of the request (`Task.async`) join its trace; a loose query (Oban looking for jobs) doesn't become a trace;
+- a library the app already instruments with one from OpenTelemetry (`opentelemetry_phoenix`, `opentelemetry_ecto`, `opentelemetry_oban`, `opentelemetry_finch`…) keeps that one, with no repeated span; any other OpenTelemetry instrumentation the app attaches joins the same trace;
+- the logs and errors from inside the request carry the `trace_id`, and the active span and the request's root span carry the user of `FitaSh.with_user/2` (`enduser.id`) and the variant of each flag checked (`flag.<name>`), which is what lets Fita compare errors and slowness by variant.
+
+The spans go out through `fita_sh`'s queue, key and redaction: a `?token=` in the URL becomes `[redacted]`, as in the logs. With `FitaSh.Tracing.Sampler`, the SDK's own requests don't become spans, and the fraction of requests that become traces comes from `FITA_SAMPLE_RATE`, which wins over `fita_sh`'s `sample_rate` (`FitaSh.init/1` or `config :fita_sh`), which wins over `%{rate: 0.1}` in the sampler and over `config :fita_sh_tracing, sample_rate: 0.1`; 1 by default. Sampling goes by the `trace_id` (the last 52 bits below the rate, the same cut in every language), and also applies to a request that arrives with the `traceparent`: the sampled mark that comes from outside doesn't decide, because the browser and the phone send every `traceparent` marked. Only the child of a span in this VM follows the parent.
+
+**A request with an error always becomes a whole trace**: an unsampled span waits for the end of the trace and goes if any of its spans had an error, along with whatever still ends afterwards; if the root span ends with no error at all, the trace leaves memory without being sent. An error is the `:error` status, the `error.type` attribute, the `exception` event or a server span with `http.response.status_code` (or the old `http.status_code`) of 500 and up; a client span with 5xx only counts if it has the `:error` status. The wait has limits: 1,000 spans per trace, 1,000 traces waiting, 50,000 spans kept in all and 60 s, and the decision on the last 10,000 traces is remembered for a span that ends later. Past a limit, the trace is decided by what it has seen so far (it goes, if it already had an error; otherwise, it is left out), with one warning per limit. `FitaSh.flush/1` and `FitaSh.close/1` don't send a trace without an error that is still waiting.
+
+The `:telemetry` events only allow reading the HTTP calls, not changing them: the `traceparent` doesn't reach a service called through Finch or Tesla (for that, use the client's OpenTelemetry instrumentation). A defect in this package never reaches the app.

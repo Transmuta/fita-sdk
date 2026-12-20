@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "about": "The key and the ingest host. The key carries the region and the kind (fita_<region>_sec_ or _pub_, with a body of letters, digits, _ and -); the public API key (_api_) does not send data. The host is only accepted over HTTPS, or over HTTP on the machine itself (localhost, 127.0.0.1, [::1]), with no user, password, query or fragment, and without the trailing slash. With no host, the address is the region's.",
+  "keys": [
+    {
+      "input": "fita_br_sec_abc12345XYZ",
+      "expected": {
+        "value": "fita_br_sec_abc12345XYZ",
+        "region": "br",
+        "kind": "secret"
+      }
+    },
+    {
+      "input": " fita_us_pub_abc12345 ",
+      "expected": {
+        "value": "fita_us_pub_abc12345",
+        "region": "us",
+        "kind": "public"
+      }
+    },
+    {
+      "input": "fita_de_sec_a-b_c1234567",
+      "expected": {
+        "value": "fita_de_sec_a-b_c1234567",
+        "region": "de",
+        "kind": "secret"
+      }
+    },
+    {
+      "input": "fita_br_api_abc12345",
+      "expected": {
+        "error": true
+      }
+    },
+    {
+      "input": "fita_br_sec_short",
+      "expected": {
+        "error": true
+      }
+    },
+    {
+      "input": "fita_BR_sec_abc12345",
+      "expected": {
+        "error": true
+      }
+    },
+    {
+      "input": "fita_br_xyz_abc12345",
+      "expected": {
+        "error": true
+      }
+    },
+    {
+      "input": "sk_live_123",
+      "expected": {
+        "error": true
+      }
+    },
+    {
+      "input": "",
+      "expected": {
+        "error": true
+      }
+    }
+  ],
+  "hosts": [
+    {
+      "input": "https://in-br.fita.sh",
+      "expected": "https://in-br.fita.sh"
+    },
+    {
+      "input": "https://collector.internal.example/fita/",
+      "expected": "https://collector.internal.example/fita"
+    },
+    {
+      "input": "http://localhost:8080",
+      "expected": "http://localhost:8080"
+    },
+    {
+      "input": "http://127.0.0.1:8080/",
+      "expected": "http://127.0.0.1:8080"
+    },
+    {
+      "input": "http://[::1]:8080",
+      "expected": "http://[::1]:8080"
+    },
+    {
+      "input": "http://collector.example",
+      "expected": null
+    },
+    {
+      "input": "http://localhost.example",
+      "expected": null
+    },
+    {
+      "input": "https://u:s@collector.example",
+      "expected": null
+    },
+    {
+      "input": "https://collector.example?x=1",
+      "expected": null
+    },
+    {
+      "input": "https://collector.example#a",
+      "expected": null
+    },
+    {
+      "input": "ftp://collector.example",
+      "expected": null
+    },
+    {
+      "input": "not an address",
+      "expected": null
+    }
+  ],
+  "regions": [
+    {
+      "region": "br",
+      "expected": "https://in-br.fita.sh"
+    },
+    {
+      "region": "us",
+      "expected": "https://in-us.fita.sh"
+    },
+    {
+      "region": "de",
+      "expected": "https://in-de.fita.sh"
+    }
+  ]
+}

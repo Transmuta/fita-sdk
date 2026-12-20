@@ -1,0 +1,79 @@
+# The contract
+
+The cases every Fita SDK has to pass, in JSON, so the languages do not decide differently. Each file has an `about` with the rule; each language's tests read the file and check case by case. A change here runs the CI of all of them.
+
+| File | What it decides | What the reference is |
+|---|---|---|
+| `flags.json` | each user's variant | Fita, which computes the answers |
+| `redact.json` | what becomes `[redacted]`: in the text, by the field name, and the size caps | the redaction rule (credentials always, in the field and in the text; CPF, CNPJ and cards by default) |
+| `keys.json` | which key and which ingest host the SDK accepts | the key rule (HTTPS, except for the machine itself) |
+| `errors.json` | the order of the chain of causes and the size in bytes in the envelope | the Sentry format, which Fita reads |
+| `traces.json` | whether the trace is sampled, by the `trace_id` and the rate, and what goes out in the span and event names | the Node SDK's cutoff: the last 52 bits of the `trace_id` |
+| `metrics.json` | what each list of `fita.metric` calls becomes in points, the caps, the buckets, what turns on and the request labels | the rule written in the file itself, with answers worked out by hand |
+| `text.json` | text the SDK cuts, or that the app already sends split in the middle of a character, and what goes out in the JSON | the Node SDK and the browser one |
+| `browser.json` | the mark in the id of a span created on a device, and who wins between the choice made in Fita and the code | the browser SDK |
+
+What depends on the runtime (the stack format, cycles, the language's own types) stays in each package's tests, not here.
+
+## `flags.json`
+
+Flag evaluation on the server: the flag as `GET /v1/flags/rules` delivers it, the user's context and the expected answer. The answer was **computed by Fita itself**, which is the reference: the server SDK decides on its own, with the rules in memory, and has to give the same variant the API would give in the browser.
+
+Fita runs the same cases on the server: if the evaluation there changes, the file is generated again and copied here, and each SDK's tests show what has to follow.
+
+Two details the file covers, and that catch whoever ports to another language:
+
+- **the order of the variants in a split** is that of the UTF-8 bytes (Erlang's), not alphabetical order or that of UTF-16;
+- **rounding** is Elixir's: the half goes away from zero.
+
+And one the file does not cover, because JSON does not distinguish it: the API writes a number with a decimal place as `"30.0"`, and JS, as `"30"`. A rule with a numeric value should be compared as text, the way the Fita dashboard saves it.
+
+## `redact.json`
+
+The whole rule is in the file's `about`. What catches whoever ports it:
+
+- **time is part of the contract** (`cost`). The text comes from outside: the URL of a request reaches the log with whatever the caller wrote in it. An expression that backtracks took seconds on 33 KB, with the app's process stopped. The one for the secret parameter matches only the name and the equals sign, and the word is looked up inside the replacement function;
+- **`Bearer …` and a bare JWT are credentials**, and no option releases them. They go before the secret parameter: in `authorization=Bearer abc…`, it only hides up to the space, and the token would be left behind;
+- **the field name is the app's text** as much as the value, and goes through the same redaction. The decision to hide the value uses the name from before;
+- **the object turned into text** (`objects`): whoever writes `info("login " + JSON.stringify(body))` sent the password in clear text, because the field name only counted in an object. The rule is in `objects_about`, and the cases cover how each language writes an object: every SDK passes all of them, because one app logs the text another one wrote. It is a scan, with no expression that backtracks (`objects_cost`);
+- **the cap of 200 fields is for the app's fields**: the ones the SDK itself puts in the item (`dt`, `level`, `message`, `service`, `env`, `release`, `user_id`, `trace_id`, `span_id`, `logger`, `flag.<name>` and, on a device, `screen`) do not count and are never cut. Counted together, a log with 200 fields lost its own message;
+- **the email address stays**, in the text and in the field (decided on December 17, 2026): many people need it in their own logs, and the Fita dashboard masks it. Whoever does not want to send it hides the field with `redact: ['email']`, and changes the text in `beforeSend`.
+
+## `traces.json`
+
+Trace sampling: the `trace_id`, the rate and whether it is in. The cutoff is the same in every language, and not the one from each OpenTelemetry's `TraceIdRatioBased`, which reads different bits in each one (the first 8 bytes in .NET, the last 8 in Java and Go): with the same cutoff, a trace that goes through one service in Python and another in .NET, with the same rate, is sampled in both or in neither. It is 52 bits, not 64, to fit without loss in JavaScript's number.
+
+In `names`, the span name, the event name and the status message go through redaction, like the attributes. The name is deceptive: it looks fixed, and there is instrumentation that puts the whole URL in it, `?token=` included.
+
+The rest of the rule for traces (the wait of the unsampled one, what counts as an error and the caps) depends on each language's OpenTelemetry types and stays in each package's tests, following the list in `docs/new-language.md`.
+
+## `metrics.json`
+
+The aggregator: what `fita.metric` and the automatic metrics add up in the process, and the point that comes out of each series. The file's `about` has the whole rule. Only the server SDKs run it: the browser and mobile use the public key, which does not send metrics.
+
+To run the cases, the aggregator takes the caps as a parameter (one case brings `limits` smaller than the real ones) and lets the period be closed on the spot, without waiting for the minute. Four details that catch whoever ports it:
+
+- **the buckets are fixed**, by unit, and the same in every language. Fita adds up the series of a metric bucket by bucket: with each library's default buckets, the p95 of two services together would come out wrong;
+- **the upper bound is part of the bucket** (`value <= bound`), as in OpenTelemetry;
+- **redaction comes before the series**, in the name and in the label value, and after the number becomes text: two different tokens, or two CPFs given as numbers, become the same `[redacted]`, and therefore a single series;
+- **the cap counts the series over the life of the process** (it starts over every 24 h), not the ones of the period. Counted per period, a label that changes on every request would create 500 new series per minute, forever.
+
+## `text.json`
+
+An emoji cut in half becomes a lone `\ud83d` in the JSON (or a stray byte, in UTF-8), and Fita rejects the whole request: the good items of the same batch are lost, and an error is lost silently, with a 200. The SDK leaves no half behind when it cuts, and replaces with U+FFFD one that already came from the app, in the value and in the field name. Broken text does not fit in JSON, so it comes as units: `utf16` or `utf8`, depending on how the language stores text.
+
+Three details that catch whoever ports it:
+
+- **repair everything that goes out**, in a single place (the queue or the JSON writer), not field by field: the service name, the metric name and the span name do not go through redaction;
+- **a backslash written in the text** (`C:\ud83d`) is not a half: whoever repairs the finished JSON reads one escape at a time;
+- **the `length` in the error's envelope** is counted after the repair, unless the repair does not change the number of bytes.
+
+Every language runs the file.
+
+## `browser.json`
+
+It applies to a device's SDK: the browser, and mobile when it sends traces or reads the settings.
+
+**The mark.** The device sends the `traceparent`, and the server's entry span gets a parent Fita does not know: without the mark, the request stops being a root and disappears from the request list. Every span id created on the device, including the one in the `traceparent`, starts with `span_id_prefix`. The browser and the four mobile SDKs send it; where is in `docs/new-language.md`, "The browser and mobile `traceparent`".
+
+**The settings.** Whoever runs the project chooses in Fita how much to record and how much to measure, and the device asks `GET /v1/browser?key=<public>`. The cases say who wins.

@@ -1,0 +1,10 @@
+# The static analyzer (development only) over what the package has for Symfony, which is only installed
+# here: vendor/bin/phpstan
+parameters:
+    level: 8
+    paths:
+        - ../fita/src/Symfony
+    phpVersion:
+        min: 80200
+        max: 80600
+    treatPhpDocTypesAsCertain: false

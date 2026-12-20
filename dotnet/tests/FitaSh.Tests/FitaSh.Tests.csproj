@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FitaSh/FitaSh.csproj" />
+    <!-- the app of the process tests: it is built along, and is not part of the test -->
+    <ProjectReference Include="../fixtures/ProcessApp/ProcessApp.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

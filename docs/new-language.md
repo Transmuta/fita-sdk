@@ -1,0 +1,158 @@
+# A new language
+
+How a new SDK gets into this repository, and when it is ready. The Node SDK (`js/packages/node` and `js/packages/node-tracing`) is the reference: when in doubt, it decides.
+
+## Where it lives
+
+| What | Where |
+|---|---|
+| the package | `<language>/` (for example `python/`, `elixir/`) |
+| the end-to-end test scenario | `e2e/<language>.sh`, with the commands `scenario` and `crash` (`e2e/README.md`) |
+| the CI | `.github/workflows/<language>.yml`, a file for that language only |
+| publishing | `.github/workflows/publish-<language>.yml` and the places where the version is written in `scripts/publish/versions.py` (`docs/publishing.md`) |
+
+What is shared by all of them (`contract/`, `e2e/README.md`, `scripts/public-check.sh` and `ci.yml`, which only runs it) does not change along with a new language. If the language needs a new rule, the rule goes into the contract first, for all of them.
+
+## Ready when
+
+### The contract
+- [ ] it reads `contract/flags.json`, `redact.json`, `keys.json`, `errors.json`, `text.json`, `traces.json` and, on the server, `metrics.json` in the test (the file, not a copy) and passes every case;
+- [ ] the names are the contract's, in the language's style: `init`, `debug/info/warn/error`, `capture_error`, `identify`, `track`, `metric` (server), `flag`, `variant`, `with_user`, `ready`, `flush`, `close`;
+- [ ] the environment variables win over the code: `FITA_KEY`, `FITA_HOST`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_ENABLED`, `FITA_SAMPLE_RATE`, `FITA_METRICS`.
+
+### It never gets in the app's way
+- [ ] an app value that cannot be read (a getter that throws, a broken `toString`, an endless list) hides only itself, as `[unreadable]`: the rest of the log goes out, and the app does not notice;
+- [ ] no public call throws; an internal error becomes a warning in the console, once a minute per subject;
+- [ ] without a key, with the API key (`_api_`) or with an HTTP `host` outside the machine itself, the SDK does not start and warns once;
+- [ ] the queue has a cap (10 MB on the server), batches and sends every 1 s, 500 items or 1 MB, retries after 1, 2, 4 s… up to 5 min (respecting `Retry-After`), and drops a 4xx with a warning, without retrying; when full, it drops `debug` first, and errors last;
+- [ ] what runs in the background does not keep the process open: the test mutes **all** of Fita's routes (the flags one too) and checks that the script that only starts the SDK ends right away (or within 2 s, where the process metrics go out at the end), the one with full queues within 2 s, with its own exit code, and `close` within the deadline it asked for. The exit deadline is a single one, for everything, and a queue that failed does not retry;
+- [ ] the unhandled error is sent, and the process ends as it would end without the SDK (the same exit code), waiting at most 2 s for the send; if the app handles its own error, the app decides;
+- [ ] at the end of the process and on `SIGTERM`, it waits up to 2 s for the send, without changing how the process ends;
+- [ ] a defect in the tracing package never reaches the app.
+
+### Security
+- [ ] the key goes in the header, never in the URL, and only over HTTPS (HTTP only on `localhost`, `127.0.0.1` and `[::1]`); a redirect is not followed, and counts as a rejection (it warns and does not retry);
+- [ ] the contract's redaction runs on every send, after `before_send`, on the value and on the field **name**; credentials do not go out even with `allow`, and that includes `Bearer …` and a JWT in the middle of a text;
+- [ ] an object turned into text is redacted too (`objects` in `redact.json`), in every text that goes out: the log message, the error message, the field, the span name and status, the metric label. An object the app passes in place of the message goes through field redaction before it becomes text;
+- [ ] redaction is linear in the size of the text: the `cost` and `objects_cost` cases in `redact.json` finish within its deadline. A slow expression hangs the app of whoever uses the SDK with a single request;
+- [ ] an error's stack carries file, line and function, never the value of a variable or the source code;
+- [ ] the main package uses only the standard library, with no dependencies;
+- [ ] the tracing package has no dependency of its own: OpenTelemetry belongs to the app (a peer dependency, an extra or a version range, with a minimum and a ceiling), wired only through its public API, and an app that already has OpenTelemetry adds Fita's processor to its own, instead of starting a second one;
+- [ ] CI tests tracing with the minimum version of the range and with the newest one that the range and the 7-day quarantine allow;
+- [ ] third-party code that has to go inside a package is bundled, at the checked version, with each author's license notice in the LICENSE and a test that fails if the final file carries code from anywhere else;
+- [ ] no new dependency less than 7 days after its release (the quarantine), and no script that runs on install;
+- [ ] `scripts/public-check.sh` passes.
+
+### What goes to Fita
+
+| What | Where to | How |
+|---|---|---|
+| logs | `POST /v1/logs` | a JSON list; each log with `dt`, `level`, `message`, `service`, `env`, `release`, `user_id`, `flag.<name>`, `trace_id`, `span_id`, `logger` and the caller's fields |
+| errors | `POST /api/1/envelope/` | the Sentry envelope (`errors.json`), with `X-Sentry-Auth: Sentry sentry_version=7, sentry_key=<key>, sentry_client=<sdk>/<version>`; the event with `platform`, `environment`, `release`, `exception.values` (the last one with `mechanism`), `tags` (`service` and `flag.<name>`), `user`, `contexts.trace` |
+| events | `POST /v1/events` | a JSON list: `identify`, `event`, `exposure`; on the server, `visitor_id` is the user and `session_id` is `server` |
+| flag rules | `GET /v1/flags/rules?env=<environment>` | with `If-None-Match`, every 30 s (±10%); the decision is local, following `flags.json`; a cohort rule asks `POST /v1/flags`, with a 60 s cache |
+| traces | `POST /v1/traces` | OTLP in JSON (`{"resourceSpans": [...]}`), through the same queue and redaction |
+| metrics | `POST /v1/metrics` | OTLP in JSON (`{"resourceMetrics": [...]}`), one send per minute, in a queue of its own (**Metrics**, below) |
+
+Every call carries `Authorization: Bearer <key>` (except the envelope, which carries `X-Sentry-Auth`) and `User-Agent: fita-sh-<language>/<version>`. The `202` (or `200`) response only goes out after the data is written.
+
+### Flags
+- [ ] `flag` and `variant` answer right away, with the rules in memory; before they arrive, the `fallback`;
+- [ ] the exposure (`exposure`) goes out once per flag and user every 24 h;
+- [ ] after `close`, the flag keeps answering, with the last rules (or, on a device, the last answer), without asking Fita and without sending an exposure: an app that is shutting down does not change behavior halfway through. A cohort rule nobody has answered yet decides as if the user were not in the cohort;
+- [ ] inside `with_user`, the variant goes on every log, error and span of that user.
+
+### Traces
+- [ ] in a separate, optional package (in Python, the extra `fita-sh[tracing]`), through the language's OpenTelemetry;
+- [ ] spans go out through the main package's queue, key and redaction, without a second network path;
+- [ ] the span name, the event name and the status message go through redaction too, not only the attributes (`names` in `traces.json`, from the span to the request body);
+- [ ] the SDK's own sends run outside tracing;
+- [ ] the user (`enduser.id`) and the variant (`flag.<name>`) go on the active span and on the request's root span.
+
+#### Sampling and the trace with an error
+
+The rule is the same in every language, and Node is the reference (`js/packages/node-tracing/src/sampling.ts`):
+
+- [ ] the sampler records every span and decides only the `sampled` flag. The child of a span from the same process follows its parent; with no parent, or with a parent that comes from outside (the `traceparent`), sampling is by `trace_id`, following `contract/traces.json`. The flag that comes from outside does not decide: the browser and mobile send every `traceparent` flagged (and the browser keeps sending it that way even when its own sampling leaves the trace out, so as not to take down the traces of a server that follows the flag), and following it would turn every request of a site with the tag into a trace, whatever the rate. Because the cutoff is the same in every language, two services with the same rate decide alike for the same trace, and the one with the higher rate samples everything the one with the lower rate sampled;
+- [ ] the rate comes from `FITA_SAMPLE_RATE`, then from `init`, then from the tracing package's option; with none of them, 1;
+- [ ] a sampled span goes out when it ends. One from an unsampled trace waits: if any span of the trace had an error, the trace goes whole (what was waiting and what is still to end); if this process's root span ends without any error, the trace leaves memory without being sent;
+- [ ] an error is the `ERROR` status, the `error.type` attribute, the `exception` event, or a server span with `http.response.status_code` (or the old `http.status_code`) of 500 or more;
+- [ ] the caps on the wait are the same in every language: 1,000 spans per trace, 1,000 traces waiting, 50,000 spans kept in total and a 60 s wait; the decision for the last 10,000 traces is remembered, for a span that ends after the root. Past a cap, the trace is decided by what has been seen so far (it goes if it already had an error; otherwise, it is left out), and the SDK warns once per cap. `flush` and `close` do not send a trace without an error that is still waiting.
+
+### Metrics
+
+Server only: the public key does not send metrics, so the browser and mobile do not have `metric`. In Node, it is three files: `js/packages/node/src/metrics.ts` (the aggregator and OTLP), `runtime.ts` (the process ones) and `requests.ts` (the request ones). All of it with the standard library, in the main package, without OpenTelemetry.
+
+#### The call
+- [ ] `metric(name, value, labels?, { type?, unit? })`, in the language's style (in Python, `fita.metric("orders", 1, {"gateway": "pix"}, type="counter")`; in Go, `fita.Metric("orders", 1, fita.Labels{"gateway": "pix"}, fita.Counter)`). `type` is `gauge` (the default), `counter` or `histogram`;
+- [ ] it never throws and never waits for the network: it only adds up in memory, and takes calls from several threads at the same time. A value that is not a number, a changed type and a cap become a warning, once a minute per subject;
+- [ ] it does not go through `before_send` (like traces): what goes out is the sum of many calls. The redaction in `redact.json` always applies, to the metric name and to the label names and values (the number becomes text first);
+- [ ] the user from `with_user` and the flags do **not** go into the labels: each user would be a series.
+
+#### The aggregator and the send
+- [ ] it passes every case in `metrics.json`;
+- [ ] every 60 s (a timer that does not hold the process), it closes the period and puts in the queue an item with up to 500 points. The period starts over from zero: the sum and the distribution go as **delta** (`aggregationTemporality: 1`), with `startTimeUnixNano` and `timeUnixNano`. As a cumulative total, two processes of the same service on the same machine would fight over the same series;
+- [ ] the metrics queue is separate, with a quarter of the cap, and follows the rules of the others (retry with backoff, a 4xx dropped with a warning). The point keeps the time when the period closed, not the time of the send;
+- [ ] the `resource` carries `service.name`, `deployment.environment.name`, `service.version` (the app's version) and `host.name`. In a function (`AWS_LAMBDA_FUNCTION_NAME`, `VERCEL`, `K_SERVICE`, `FUNCTIONS_WORKER_RUNTIME` or `NETLIFY` in the environment), `host.name` is not sent: each instance has one, and each would be a series;
+- [ ] `flush` closes the period and sends the app's metrics and the request ones, but does **not read the process ones**: in a function that calls `flush` on every request, they would go out on every one;
+- [ ] `close` and the end of the process close the period and read the process ones for the last time, only once.
+
+#### What turns on
+- [ ] the `metrics` option and the `FITA_METRICS` variable, which wins over it: `all` (the default), `app` (only the ones from `metric`) or `off`; `true` and `false` count as `all` and `off`;
+- [ ] in `development`, nothing goes out: the console says how many would.
+
+#### The request ones
+- [ ] `http.server.request.duration`, a distribution in seconds, one measurement per request the app receives, with `http.request.method`, `http.response.status_code` and `http.route` (the cases are in `requests`). There is no separate counter: Fita takes the throughput from the distribution's count;
+- [ ] `http.route` is the route template (`/orders/:id`, in the format the framework uses). **The URL never becomes a label**, not even as a fallback: without the template, the label is not sent;
+- [ ] the duration runs until the response finishes going out. A client that gave up before the response counts, without the status;
+- [ ] it comes from where the SDK already is in the request: the middleware or the framework integration. The tracing package is not needed, and a request whose trace is not sampled is measured too.
+
+#### The process ones
+- [ ] with OpenTelemetry's names and units, read once per send, with no labels other than the ones in the table. `process.cpu.utilization` is the period's CPU time, divided by the wall clock time and by the cores the process can use (from 0 to 1);
+- [ ] nothing from `system.*`: inside a container, the process sees the host's CPU and memory. The machine's metrics are sent by the collector;
+- [ ] in a function (the variables above), none.
+
+| Language | All | Besides them |
+|---|---|---|
+| Node | `process.cpu.utilization` (`1`), `process.memory.usage` (`By`) | `v8js.memory.heap.used` (`By`), `v8js.gc.duration` (`s`, distribution, `v8js.gc.type`), `nodejs.eventloop.utilization` (`1`), `nodejs.eventloop.delay.p99` (`s`) |
+| Python | the same | `cpython.gc.collections` (counter, `generation`), `process.thread.count` |
+| Ruby | the same | `process.thread.count`, `ruby.gc.duration` (`s`, a counter of the time, from `GC.stat`), `ruby.memory.live_objects` |
+| Go | the same | `go.memory.used` (`By`), `go.goroutine.count`, `go.gc.duration` (`s`, distribution of the pauses) |
+| JVM | the same | `jvm.memory.used` (`By`, `jvm.memory.type`), `jvm.gc.duration` (`s`, distribution, `jvm.gc.name`), `jvm.thread.count` |
+| .NET | the same | `dotnet.gc.collections` (counter, `gc.heap.generation`), `dotnet.gc.last_collection.heap.size` (`By`), `dotnet.thread_pool.thread.count`, `dotnet.thread_pool.queue.length` |
+| Elixir | the same (memory is the BEAM's, `:erlang.memory(:total)`, when the system's is not at hand) | `beam.process.count`, `beam.memory.used` (`By`, `beam.memory.type`), `beam.run_queue.length` |
+| PHP | none (the process belongs to the request) | none |
+
+A number the standard library does not give is left out, with no dependency added to get it, and the package's README says which one. A runtime counter that already comes as a total (the GC collections) goes into the aggregator as the difference since the last reading.
+
+#### PHP-FPM, and anything that serves each request in a process
+The process dies on every request, and the aggregator cannot live in it: one send per request would be one point per request, which the contract forbids. On PHP-FPM, the period's sum lives in a file owned by the process's own user, next to the queue the SDK already keeps, with a lock (`flock`) for requests running at the same time. The request that finds the period more than 60 s old closes it and sends it after the response. The sum, the buckets and the caps are the contract's; the gauge is the one from the last request that called it.
+
+On a server with several processes (Gunicorn, Puma, Node's cluster), each process aggregates its own: the delta sum lets the sends be added together in Fita, and the gauge becomes the average between them.
+
+#### The browser and mobile `traceparent`
+
+The device sends the `traceparent` in the calls to the app's API, but Fita does not receive from it the span that is in the header. With an entirely random id, the server's entry span gets a parent nobody knows, stops being the root and **the request disappears from the Requests list**, from the numbers and from the map, without a warning: the trace still opens by its id. That is why the span id carries a mark:
+
+- [ ] in the `traceparent`, `00-<trace_id>-<span_id>-01`, the `span_id` is `f17af17a` plus 8 random hexadecimal digits (the `span_id_prefix` from `contract/browser.json`, read in the test, not copied). It is the same 16 digits as always, and the rest of the header does not change: the `trace_id` still has 32 random digits, because the server's sampling comes from it, and the `-01` flag stays;
+- [ ] the mark only goes on the id the SDK itself creates. A `traceparent` the app already set goes on as it came, and the server SDK **never** uses the mark: it says the span is from a device;
+- [ ] the test checks the header against the contract's prefix.
+
+| Where | Status |
+|---|---|
+| browser (`js/packages/browser/src/traces.ts`) | done |
+| React Native (`js/packages/react-native/src/client.ts`, the `header` in `watchNetwork`) | done |
+| Android (`android/fita-android-okhttp`, `FitaInterceptor.traceparent()`) | done |
+| iOS (`swift/Sources/Fita/Client.swift`, `traceparent(for:)`) | done |
+| Flutter (`flutter/fita_sh/lib/src/client.dart`, `traceparent`) | done |
+
+That is all it takes for the request to be back in the list: nothing changes in what is sent, and mobile does not have to send any span. Sending the device's spans (the tap on the screen, the call that never reached the server) is another stage.
+
+### The end-to-end test
+- [ ] `e2e/<language>.sh scenario` and `crash` follow `e2e/README.md`, with nothing but the environment;
+- [ ] Fita runs the scenario against a real instance and checks through the same path its dashboard uses, and every check passes. The unit tests and the contract come before, and do not replace this one. The metrics checks only run for the languages in the `WITH_METRICS` list of Fita's `bin/sdk-e2e`: whoever has just ported them asks for theirs to be added;
+
+### The rest
+- [ ] the language's CI runs the tests and the contract on the minimum supported version and on the current ones;
+- [ ] the package's `README.md`, short, like Node's, and the MIT license inside the package;
+- [ ] the version starts at `0.1.0`, like the others.

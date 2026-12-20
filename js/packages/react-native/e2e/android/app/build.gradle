@@ -1,0 +1,56 @@
+// The end-to-end test app: the React Native 0.88 template, with the JavaScript embedded in the APK (release,
+// without Metro) and debuggable, so that the test can read the SDK's folder on the device (run-as).
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+react {
+    autolinkLibrariesWithApp()
+}
+
+android {
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace "sh.fita.scenario.rn"
+    defaultConfig {
+        applicationId "sh.fita.scenario.rn"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "0.1.0"
+    }
+    buildTypes {
+        release {
+            // Android's debug key (~/.android/debug.keystore): the app is not published
+            signingConfig signingConfigs.debug
+            debuggable true
+            minifyEnabled false
+        }
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+}
+
+// The JavaScript source map, the way the README teaches a customer's app: with FITA_KEY in the environment
+// (the secret key, from CI), the release build sends the map to Fita, and a rejection from it fails the build.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        def name = variant.name.capitalize()
+        def release = System.getenv("FITA_RELEASE") ?: variant.outputs.first().versionName.get()
+        def symbols = tasks.register("fitaSymbols${name}", Exec) {
+            workingDir = rootProject.file("..")
+            commandLine "node", "node_modules/@fita-sh/react-native/dist/symbols.js",
+                "android/app/build/generated/sourcemaps/react/${variant.name}/index.android.bundle.map",
+                "--release", release
+            onlyIf { System.getenv("FITA_KEY") }
+        }
+        tasks.configureEach { task ->
+            if (task.name == "createBundle${name}JsAndAssets") task.finalizedBy(symbols)
+        }
+    }
+}

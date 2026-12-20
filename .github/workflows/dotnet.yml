@@ -1,0 +1,145 @@
+# The .NET SDK's checks, on every PR and on main: the build without warnings (the compiler, the analyzer and the
+# format, which .editorconfig chooses), the tests (and the contract read from the contract/ folder) on the minimum
+# .NET (10, the LTS) and on the current one (11), the coverage with a floor per package, traces, Serilog and NLog
+# at the minimum of the range and at the newest the quarantine allows, the end-to-end test app and what goes in
+# each package. The restore is the one locked by the packages.lock.json files (GitHub's CI=true turns on
+# RestoreLockedMode), only from nuget.org and with the signature checked. The actions are GitHub's own, pinned by
+# commit hash, the token is read-only, checkout does not keep the credential and nothing uses a cache.
+name: dotnet
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['dotnet/**', 'contract/**', 'e2e/dotnet.sh', '.github/workflows/dotnet.yml']
+  push:
+    branches: [main]
+    paths: ['dotnet/**', 'contract/**', 'e2e/dotnet.sh', '.github/workflows/dotnet.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: '1'
+  # without the contract/ folder, the contract test fails instead of being skipped
+  FITA_CONTRACT: required
+
+jobs:
+  tests:
+    name: dotnet ${{ matrix.framework }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net10.0, net11.0]
+    defaults:
+      run:
+        working-directory: dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the SDK in global.json (11, which builds both targets) and the runtime of 10, where the tests of the
+      # minimum target run
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: dotnet/global.json
+          dotnet-version: '10.0.x'
+          cache: false
+      - name: build everything, without warnings (the compiler, the analyzer and the format)
+        run: dotnet build FitaSh.slnx -c Release -warnaserror
+      - name: FitaSh, the contract and the process (without any dependency)
+        run: dotnet test --project tests/FitaSh.Tests -c Release --no-build -f ${{ matrix.framework }}
+      - name: traces (the minimum OpenTelemetry of the range, the one in the lock), ILogger and ASP.NET Core
+        run: dotnet test --project tests/FitaSh.Tracing.Tests -c Release --no-build -f ${{ matrix.framework }}
+      - name: Serilog and NLog (the minimum of each range, the one in the lock)
+        run: dotnet test --project tests/FitaSh.Logging.Tests -c Release --no-build -f ${{ matrix.framework }}
+
+  # Coverage, with each package's floor in scripts/coverage.sh. On a single .NET: the answer is the same on the other.
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: dotnet/global.json
+          dotnet-version: '10.0.x'
+          cache: false
+      - name: coverage
+        run: scripts/coverage.sh
+
+  # OpenTelemetry, Serilog and NLog belong to the app: FitaSh.Tracing asks for [1.15.3, 2.0), FitaSh.Serilog for
+  # [3.1.1, 5.0) and FitaSh.NLog for [5.0.0, 7.0), and the app moves up within the range. Here each integration
+  # runs on the newest stable version that has passed the 7-day quarantine, by the date on nuget.org.
+  newest-integrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: dotnet/global.json
+          dotnet-version: '10.0.x'
+          cache: false
+      - name: move OpenTelemetry up and test
+        run: |
+          version=$(scripts/newest.sh OpenTelemetry 2)
+          echo "OpenTelemetry $version"
+          dotnet test --project tests/FitaSh.Tracing.Tests -c Release -f net10.0 \
+            -p:OpenTelemetryVersion="[$version]" -p:RestoreLockedMode=false
+          grep -A2 '"OpenTelemetry"' src/FitaSh.Tracing/packages.lock.json
+          scripts/quarantine.sh src/FitaSh.Tracing/packages.lock.json tests/FitaSh.Tracing.Tests/packages.lock.json
+      - name: move Serilog and NLog up and test
+        run: |
+          serilog=$(scripts/newest.sh Serilog 5)
+          nlog=$(scripts/newest.sh NLog 7)
+          echo "Serilog $serilog, NLog $nlog"
+          dotnet test --project tests/FitaSh.Logging.Tests -c Release -f net10.0 \
+            -p:SerilogVersion="[$serilog]" -p:NLogVersion="[$nlog]" -p:RestoreLockedMode=false
+          grep -A2 '"Serilog"\|"NLog"' tests/FitaSh.Logging.Tests/packages.lock.json
+          scripts/quarantine.sh tests/FitaSh.Logging.Tests/packages.lock.json
+
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: dotnet/global.json
+          cache: false
+      # no dependency, not even a test one or one of the end-to-end test app, published less than 7 days ago
+      - name: the quarantine
+        run: scripts/quarantine.sh
+      # what goes in each package: only the dll, the documentation, the license and the README, no MSBuild target
+      # that runs in the project of whoever installs it; FitaSh without dependencies, and the others' with the
+      # right range
+      - name: what goes in each package
+        run: |
+          for project in src/*/*.csproj; do dotnet pack "$project" -c Release -o "$RUNNER_TEMP/packages"; done
+          scripts/packages.sh "$RUNNER_TEMP/packages"

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The real Serilog and NLog: at the minimum of the ranges (what packages.lock.json locks) and, in CI, at
+       the newest the quarantine allows (-p:SerilogVersion and -p:NLogVersion). -->
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FitaSh.Serilog/FitaSh.Serilog.csproj" />
+    <ProjectReference Include="../../src/FitaSh.NLog/FitaSh.NLog.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../FitaSh.Tests/FakeIngest.cs" Link="FakeIngest.cs" />
+  </ItemGroup>
+</Project>

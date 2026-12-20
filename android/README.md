@@ -1,0 +1,114 @@
+# sh.fita:fita-android
+
+The [Fita](https://fita.sh) SDK for Android, in Kotlin and in Java: Analytics, errors, logs and Flags, with the project's **public** key, in a package with no dependencies (no AndroidX, no Kotlin: only the Android framework). It requires Android 5.0 (API 21) or later.
+
+```kotlin
+// build.gradle.kts
+dependencies {
+    implementation("sh.fita:fita-android:0.1.0")
+    implementation("sh.fita:fita-android-timber:0.1.0") // the app's Timber, if you use it
+    implementation("sh.fita:fita-android-okhttp:0.1.0") // the traceparent in OkHttp, if you use it
+    implementation("sh.fita:fita-android-ndk:0.1.0")    // native code crashes, if the app has C, C++ or Rust
+}
+```
+
+An app published with R8 also applies the Gradle plugin, which gives the stack of your errors the names from your code back (**The Gradle plugin**, below).
+
+```kotlin
+class ShopApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Fita.init(this, "fita_br_pub_…")
+        Timber.plant(FitaTree())
+    }
+}
+
+Fita.identify(user.id, mapOf("email" to user.email, "company" to user.company))
+if (Fita.flag("free-shipping", false)) showFreeShipping()
+Fita.track("purchased", mapOf("revenue" to 129.9, "order" to 88231))
+Fita.info("charging", mapOf("order" to 88231))
+```
+
+In Java it is the same, with `Fita.init(this, "fita_br_pub_…")` and a `Map` in place of `mapOf`. Options go in a `FitaOptions`: `Fita.init(this, FitaOptions().key("fita_br_pub_…").consent("pending"))`.
+
+- **By itself, after `init`:** each `Activity` that appears becomes a screen view (`CheckoutActivity` is the screen `/checkout`), the app launch with the start-up time, the error nobody handled and the main thread blocked for 5 s (the ANR). What is not an `Activity` (a `Fragment`, a Compose route) goes in with `Fita.screen("checkout")`.
+- **The screen name:** what comes from a class loses the suffix (`Activity`, `ViewController`, `Controller`) and goes in lowercase, with a hyphen between words (`CheckoutActivity` and `CheckoutViewController` are the screen `/checkout`, `OrderDetailViewController` is `/order-detail`); a route the app named (`Fita.screen`, `.fitaScreen`, a Flutter or React Navigation route) stays as the app wrote it, with a leading slash (`Fita.screen("Checkout")` is `/Checkout`). The rule is the same in the Android, iOS, Flutter and React Native SDKs.
+- **The error nobody handled** is saved on the device, the SDK tries to send it for up to 2 s, and the app closes as it would without it (the handler that was already there is still called). What did not leave goes on the next launch.
+- **Offline**, what the SDK sends waits on the device (up to 5 MB, for up to 24 h, outside the backup) and leaves when the network comes back. When full, `debug` goes first; errors are the last.
+- **Logs:** `Fita.debug/info/warn/error(message, fields)`, and Timber with `sh.fita:fita-android-timber` (`Timber.plant(FitaTree())`). Not `android.util.Log`: there is no way to catch its calls without changing the compiled code, and the whole Logcat mixes in other processes.
+- **Flags:** `Fita.flag(name, fallback)` and `Fita.variant(name, fallback)` answer right away, with the user's flags kept for 24 h; only the ones marked as available in the browser and on mobile arrive. `Fita.ready(5000)` waits for the first fetch (off the main thread, or with a short timeout).
+- **Consent:** with `consent("pending")`, no Analytics leaves and nothing that identifies the device is saved on it until `Fita.consent(true)`. Errors and logs always leave.
+- **Traces:** with `sh.fita:fita-android-okhttp`, `OkHttpClient.Builder().addInterceptor(FitaInterceptor("api.shop.com"))` adds the `traceparent` to the calls to the app's API (and only to the hosts you name), and the server's trace starts at the user's tap. OkHttp and Timber are the app's, within a version range (`[4.9.0,6.0.0)` and `[4.7.1,6.0.0)`).
+- **With R8**, the SDK shrinks along with the app and asks for a single rule, which comes inside the package: two similar exceptions do not become a single class, so that the error arrives with the right type. Everything else is still shrunk and renamed.
+- **The secret key is rejected:** it cannot be in an APK, which anyone can open.
+
+Passwords, tokens, keys, `authorization` and cookies never leave the app: they become `[redacted]` before sending, with no option to release them. In the middle of a text, the same goes for `Bearer …`, a JWT, the value of a parameter like `?token=…` and that of the field of an object the app wrote there: the `toString` of a data class (`User(password=x, id=7)`), of a map or of a `Bundle`, or a JSON. Field names are recognized in English and Portuguese (`password`, `senha`), and go through the same redaction. Emails stay: hide them with `RedactOptions().fields("email")`. Card numbers and Brazilian documents (CPF and CNPJ) also become `[redacted]` by default, and you can adjust that with `FitaOptions().redact(RedactOptions().allow(...).patterns(false))`. Sending happens on a background thread, over HTTPS with the system's TLS, without following redirects. The full documentation is at https://fita.sh/docs/sdk.
+
+## The Gradle plugin
+
+```kotlin
+// the app module's build.gradle.kts
+plugins {
+    id("com.android.application")
+    id("sh.fita.android") version "0.1.0"
+}
+```
+
+In each variant with R8 (`isMinifyEnabled`), the build puts an id in the app (`assets/fita-symbols.properties`, one line) and sends `mapping.txt` to Fita with the same id, along with the variant's `assemble` and `bundle`. The SDK sends the id in every error, and the stack shows up with the class, the method and the line as you wrote them. In the variants that are not `debuggable`, the native code's `.so` files go too, from before the strip. A debug build without R8 sends nothing.
+
+**The secret key** comes only from the environment: the `FITA_KEY` variable in CI or, without it, the `fitaKey` property (`ORG_GRADLE_PROJECT_fitaKey`). There is no field for it in `build.gradle`, and it never goes into the APK. Through `FITA_KEY`, it also stays out of the configuration cache, of the build cache and of what a build scan reads. Prefer the variable: Gradle 9.5 stores the property (encrypted) in its configuration cache. Do not put it in the repository's `gradle.properties`.
+
+- **Without the key**, the build passes and warns. With `--offline`, too.
+- **If the upload fails** (no network, rejected key), the build passes and says what happened, after 3 attempts. To make it stop, use `failOnError`.
+- **The configuration cache and the build cache still work:** the id comes from the `applicationId`, the variant and the version, and does not change from one build to the next. Two builds of the same version use the same id, and the `mapping.txt` of the last one counts: raise the `versionCode` for each app you publish, as the Play Store already asks.
+
+```kotlin
+fita {
+    failOnError = true            // a failed upload breaks the build (default: no)
+    uploadNativeSymbols = false   // does not send the .so files
+    upload = false                // sends nothing; the id stays in the app
+    release = "shop 3"            // only if the app passes another version in FitaOptions.release
+    symbolsId = "…"               // a UUID of yours, in place of the derived one
+    host = "https://…"            // another ingest host (or the FITA_HOST variable)
+}
+```
+
+If you publish through another task (a Play Store plugin that does not go through `bundleRelease`), call `./gradlew uploadFitaSymbolsRelease` in CI. The plugin runs in your build and adds nothing to the app, brings no dependencies, and works from Android Gradle Plugin 8.13 to 9.5 (CI tests both ends).
+
+## Native code crashes
+
+```kotlin
+Fita.init(this, "fita_br_pub_…")
+FitaNdk.install()
+```
+
+It is a separate package because it carries a `.so` of up to 17 KB per architecture: an app without native code does not need it. The signal that closes the app (`SIGSEGV`, `SIGABRT`, `SIGBUS`, `SIGFPE`, `SIGILL`, `SIGTRAP`, `SIGSYS`) is recorded on the device, with the stack, and sent on the next launch, with the user, the variants, the screen and the version from when the app closed. After recording, the signal goes to whoever had it before: the app closes as it would, and Android writes its stack to Logcat. Inside the signal, nothing allocates memory, takes a lock or calls Java. A handler of the app's own that fixes the error and carries on (like a runtime's, through `siglongjmp`, through `mprotect` or by changing where to continue from) does not become a crash, and does not spoil the record of a real crash that may come later. For that, the SDK uses a real-time signal nobody owns.
+
+For the stack to have names, Fita needs the `.so` files from before the strip: the Gradle plugin sends them. The stack follows the frame pointer, which the NDK keeps by default on ARM (the one in phones). On x86 (the emulator and the Chromebook), it only goes past the first function if your code is built with `-fno-omit-frame-pointer`. What comes from Java, above the native code, does not show up. To turn it off, remove `FitaNdk.install()`.
+
+## Why API 21
+
+Fita's rule is to support every Android that Google still updates, and that is a floor: going below it costs nothing here, because the SDK only uses the framework (`ActivityLifecycleCallbacks` has existed since API 14, and the folder outside the backup since 21). 21 is the minimum of Sentry's SDK for Android: an app that already uses Sentry does not need to raise its own to add Fita. Android's lint checks, in CI, that no SDK call goes past API 21 (`NewApi` as an error), and the end-to-end test runs on an emulator with the current version.
+
+## What it does not do yet
+
+- **`Fragment` and Compose navigation**, which need AndroidX: they will come in a separate artifact (`sh.fita:fita-android-androidx`), with the app's AndroidX within a version range, like Timber and OkHttp here, through `FragmentManager.FragmentLifecycleCallbacks` and `NavController.OnDestinationChangedListener`. Until then, `Fita.screen(name)`.
+
+## Running it
+
+```sh
+./gradlew testDebugUnitTest lint        # the tests, the contract (contract/ at the root) and the minimum API
+./gradlew :fita-android-okhttp:testDebugUnitTest -PokhttpVersion=5.5.1   # with another OkHttp
+./gradlew :gradle-plugin:test           # the plugin, in a real app with R8
+scripts/native.sh                       # the signal handler, on Linux, without a device
+./gradlew -Panalysis compileReleaseJavaWithJavac :gradle-plugin:compileJava   # the analyzer (Error Prone): each warning is an error
+./gradlew -Pcoverage coverage :gradle-plugin:coverage                       # the coverage (JaCoCo), with each package's floor
+../e2e/android.sh contract              # the contract on a real emulator
+../e2e/android.sh native                # the native crash on the emulator, and the stack of each one
+```
+
+`fita-android-ndk` and the end-to-end test app need NDK 27.1.12297006 and CMake 3.22.1 (`sdkmanager "ndk;27.1.12297006" "cmake;3.22.1"`); the build does not download them on its own, and without the NDK those two modules are left out.
+
+The analyzer and the coverage are for development only, and come in on request: the build that publishes runs no third-party code beyond what it already needed. The report is in `build/reports/jacoco/coverage/html`. The coverage is that of the JVM tests: the C code and the app's real life cycle are checked by `scripts/native.sh` and on the device.
+
+Gradle runs through the checked wrapper (the jar and the distribution by their official hash, `scripts/wrapper.sh`), and every dependency goes through the verification in `gradle/verification-metadata.xml`. None was published less than 7 days ago (`scripts/quarantine.sh`), not even the Android Gradle Plugin. The end-to-end test (`e2e/android.sh`, at the root) starts an emulator without a window, installs the app in `e2e/` and runs the scenario's steps against a real Fita.

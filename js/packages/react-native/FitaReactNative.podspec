@@ -1,0 +1,28 @@
+# The native module of @fita-sh/react-native on iOS, with Fita's iOS SDK (the Fita Swift package) inside,
+# through the Swift Package Manager (spm_dependency, from React Native 0.75 on). Until the Swift package is
+# published, FITA_SWIFT_PATH=<fita-sdk>/swift on pod install uses the local folder (React Native 0.84 and
+# later accept the path in place of the URL).
+require "json"
+
+package = JSON.parse(File.read(File.join(__dir__, "package.json")))
+
+Pod::Spec.new do |s|
+  s.name         = "FitaReactNative"
+  s.version      = package["version"]
+  s.summary      = package["description"]
+  s.homepage     = package["homepage"]
+  s.license      = package["license"]
+  s.authors      = "Transmuta"
+  s.platforms    = { :ios => "15.1" }
+  s.source       = { :git => "https://github.com/Transmuta/fita-sdk.git", :tag => "react-native-v#{s.version}" }
+  s.source_files = "ios/**/*.{h,mm,swift}"
+  s.swift_version = "6.0"
+
+  install_modules_dependencies(s)
+
+  spm_dependency(s,
+    url: ENV["FITA_SWIFT_PATH"] || "https://github.com/Transmuta/fita-swift.git",
+    requirement: { kind: "upToNextMinorVersion", minimumVersion: "0.1.0" },
+    products: ["Fita"]
+  )
+end

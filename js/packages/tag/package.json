@@ -1,0 +1,21 @@
+{
+	"name": "@fita-sh/tag",
+	"version": "0.1.0",
+	"private": true,
+	"description": "The /v1.js: the Fita SDK for the browser and session replay in a script tag, for a site without npm.",
+	"license": "MIT",
+	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Transmuta/fita-sdk.git",
+		"directory": "js/packages/tag"
+	},
+	"homepage": "https://fita.sh/docs/sdk",
+	"files": [
+		"dist",
+		"LICENSE"
+	],
+	"scripts": {
+		"build": "tsdown"
+	}
+}

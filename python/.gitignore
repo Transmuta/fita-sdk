@@ -1,0 +1,8 @@
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+dist/
+.coverage*
+.mypy_cache/
+.ruff_cache/

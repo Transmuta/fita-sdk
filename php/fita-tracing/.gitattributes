@@ -1,0 +1,9 @@
+# What does not go in the package (the zip Packagist delivers comes from the mirror, and follows this list)
+/tests export-ignore
+/phpunit.xml.dist export-ignore
+/phpstan.neon.dist export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/vendor export-ignore
+/.phpunit.cache export-ignore
+/composer.lock export-ignore

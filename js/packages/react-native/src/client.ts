@@ -1,0 +1,340 @@
+/**
+ * The Fita SDK in React Native (https://fita.sh/docs/sdk). A single object, `fita`, with the project's
+ * **public** key: it sends the app's Analytics events, errors and logs, and reads the flags of whoever is
+ * using it. It reads no data from Fita.
+ *
+ * What goes out of here is the same as what goes out of the Android and iOS SDKs: a screen is a `pageview`
+ * with its name in `path`, the app launch is the event `app.open` (with `cold` and `start_ms`), every event
+ * carries `device: app`, and the visit, the flags and the offline queue stay on the device (up to 5 MB, for
+ * up to 24 h).
+ *
+ * The rules here, the same as in the browser:
+ *   - **it never takes the app down.** Every public call swallows its own error, and the internal warning
+ *     goes to the console once a minute per subject;
+ *   - **the secret key is rejected**: the app's JavaScript ships inside the package, visible to anyone who
+ *     opens it;
+ *   - **consent:** with `consent: 'pending'`, no Analytics and nothing that identifies the device stored on
+ *     it until `fita.consent(true)`. Errors and logs are always sent;
+ *   - **the `traceparent` goes only to the targets** in `tracePropagationTargets`: without a target, no
+ *     request gets the header;
+ *   - **nothing goes out without redaction**, which runs after `beforeSend`.
+ *
+ * This file only puts the parts together; they are created in `init`. The state stays locked inside them, and
+ * a `console.log(fita)` from the app does not show the key.
+ */
+
+import { watchCalls, type CallGlobals } from '../../shared/src/calls.ts';
+import { consoleText, watchConsole } from '../../shared/src/console.ts';
+import { createGuard } from '../../shared/src/guard.ts';
+import { undoAll } from '../../shared/src/listen.ts';
+import { LEVELS } from '../../shared/src/options.ts';
+import { attempt, readFields } from '../../shared/src/safe.ts';
+import { cut, wellFormedJson } from '../../shared/src/text.ts';
+import type { Transport } from '../../shared/src/transport.ts';
+import { createApp, type App } from './app.ts';
+import { readConfig, readHost, readKey, type Config } from './config.ts';
+import { createDevice, type Device } from './device.ts';
+import { createCapture, type Capture } from './errors.ts';
+import { createFlags, type Flags } from './flags.ts';
+import { parseObject, type DeviceInfo, type NativeFita, type NativeOptions } from './native.ts';
+import { watchNavigation } from './navigation.ts';
+import { createOutbox, type Outbox } from './outbox.ts';
+import { nativeTransport } from './response.ts';
+import type { AppStateLike, Fields, Fita, Level, Options } from './types.ts';
+import { watchErrors, watchRejections, type ErrorGlobals } from './uncaught.ts';
+import { targetMatches } from './urls.ts';
+import { Visit } from './visit.ts';
+
+// The mark of a span id created on a device (contract/browser.json): it is how Fita knows that the server's
+// entry span is a root. Without it, the request disappears from the Requests list.
+const DEVICE_MARK = 'f17af17a';
+
+/** The parts of a running client. */
+type Running = {
+	config: Config;
+	device: Device;
+	visit: Visit;
+	outbox: Outbox;
+	flags: Flags;
+	app: App;
+	capture: Capture;
+};
+
+/** The text without half characters, for the native side: `toWellFormed`, which not every Hermes has. */
+const wellFormed = (text: string) => JSON.parse(wellFormedJson(JSON.stringify(text))) as string;
+
+/** A new client. The package exports a single one (`fita`); the tests create their own. */
+export function createClient(deps: {
+	native: NativeFita | null;
+	appState?: AppStateLike | undefined;
+	console?: Console;
+	global?: CallGlobals & ErrorGlobals;
+	transport?: Transport;
+}): Fita {
+	const out = deps.console ?? console;
+	const g: CallGlobals & ErrorGlobals = deps.global ?? globalThis;
+	const guard = createGuard(out);
+	/** The `console.warn` from before the capture. */
+	const plainWarn = out.warn;
+	const cleanups: (() => void)[] = [];
+	// the parts stay after `close`: the flags keep answering with what they already know
+	let sdk: Running | undefined;
+	let initialized = false;
+	let closed = false;
+
+	/** The parts, while the SDK is on. */
+	const live = () => (closed ? undefined : sdk);
+
+	function sendEvent(data: Record<string, unknown>, priority = 2): void {
+		const on = live();
+		if (!on?.visit.consented) return;
+		const { visit, config, outbox } = on;
+		visit.touch();
+		outbox.put(
+			{
+				type: 'event',
+				data: {
+					...(visit.screen ? { path: visit.screen } : {}),
+					...data,
+					...(visit.person ? { person_id: visit.person.id } : {}),
+					visitor_id: visit.visitorId,
+					session_id: visit.sessionId,
+					env: config.env,
+					dt: new Date().toISOString(),
+					device: 'app'
+				}
+			},
+			priority
+		);
+	}
+
+	function log(level: Level, message: unknown, fields?: Fields, origin?: string): void {
+		const on = live();
+		if (!on || LEVELS[level] < on.config.minLevel) return;
+		const { service, env, release, policy } = on.config;
+		const { screen, person } = on.visit;
+		const data = {
+			...(fields && typeof fields === 'object' ? readFields(fields) : {}),
+			service,
+			env,
+			...(release ? { release } : {}),
+			...(screen ? { screen } : {}),
+			...(person ? { user_id: person.id } : {}),
+			...on.flags.seen(),
+			dt: new Date().toISOString(),
+			level,
+			message: consoleText([message], policy),
+			...(origin ? { logger: origin } : {})
+		};
+		on.outbox.put({ type: 'log', data }, LEVELS[level]);
+	}
+
+	/** `fita.info` and its siblings. */
+	const logAt = (level: Level) => (message: string, fields?: Fields) =>
+		guard.run(level, undefined, () => log(level, message, fields));
+
+	/** What a native crash carries from the JavaScript side: the variants already read and the screen. */
+	function shareContext(): void {
+		const on = live();
+		if (!on) return;
+		const { screen } = on.visit;
+		const tags = { ...on.flags.seen(), ...(screen ? { screen } : {}) };
+		on.device.call(undefined, (n) => n.setContext(wellFormedJson(JSON.stringify({ tags }))));
+	}
+
+	/** The parts, which do not listen to anything yet. */
+	function connect(c: Config, native: NativeFita, device: Device, info: DeviceInfo, visit: Visit) {
+		const outbox = createOutbox(c, deps.transport ?? nativeTransport(native), device, guard);
+		const flags = createFlags(c, visit, device, guard, {
+			onSeen: shareContext,
+			onExposure: (flag, variant) => sendEvent({ type: 'exposure', flag, variant }, 1)
+		});
+		const app = createApp(visit, info, outbox, guard, sendEvent, shareContext);
+		const capture = createCapture(c, visit, flags, device, info, outbox);
+		return { config: c, device, visit, outbox, flags, app, capture };
+	}
+
+	/**
+	 * Starts the native SDK, for crashes in native code. It also tells the module where requests may go: with
+	 * `nativeCrashes: false`, the call goes without the key, and only the host applies.
+	 */
+	function startNative({ config, device }: Running, crashes: boolean): void {
+		const { key, host, env, service, release } = config;
+		const options: NativeOptions = { key: crashes ? key : '', host, env, service, release };
+		device.call(false, (n) => n.startNative(wellFormedJson(JSON.stringify(options))));
+	}
+
+	/** The `traceparent` on requests to the targets, and only on those. A header the app already set stays. */
+	function watchNetwork({ config, device }: Running): () => void {
+		return watchCalls(g, ({ url }, leads) =>
+			targetMatches(url, config.targets) && !leads()
+				? { traceparent: `00-${device.hex(32)}-${DEVICE_MARK}${device.hex(8)}-01` }
+				: undefined
+		);
+	}
+
+	/** Starts listening to the app. */
+	function listen(on: Running, o: Options): void {
+		const { config: c, outbox, app } = on;
+		const wants = (level: Level) =>
+			o.console !== false && (o.console === 'all' || LEVELS[level] >= LEVELS.warn);
+		cleanups.push(
+			watchConsole(out, wants, (level, args) =>
+				guard.run('console', undefined, () =>
+					log(level, consoleText(args, c.policy), undefined, 'console')
+				)
+			)
+		);
+		if (o.captureUncaught !== false) {
+			const uncaught = {
+				capture: (error: unknown, type: string) =>
+					guard.run(type, undefined, () => void live()?.capture(error, { type, handled: false })),
+				save: () => guard.run('persist', undefined, outbox.save),
+				flush: (timeoutMs: number) => outbox.flush(timeoutMs, true)
+			};
+			cleanups.push(watchErrors(g, uncaught));
+			watchRejections(g, uncaught, (message) => plainWarn.call(out, message));
+		}
+		if (c.targets.length > 0) cleanups.push(watchNetwork(on));
+		cleanups.push(app.watch(deps.appState));
+		on.flags.load();
+		if (o.navigation && typeof o.navigation === 'object')
+			cleanups.push(watchNavigation(o.navigation, guard, (name) => live() && app.show(name)));
+		// without React Navigation, the launch goes out right after init
+		else setTimeout(() => guard.run('appOpen', undefined, app.open), 0);
+	}
+
+	function start(o: Options): void {
+		const key = readKey(o, guard);
+		if (!key) return;
+		const { native } = deps;
+		if (!native) {
+			guard.warn(
+				'init:native',
+				"Fita's native module is not in the app (the app was not rebuilt after installing the package, or it uses React Native's old architecture): the SDK does not start."
+			);
+			return;
+		}
+		const host = readHost(o, key, guard);
+		if (!host) return;
+		const device = createDevice(native, guard);
+		const info = parseObject<DeviceInfo>(
+			device.call('', (n) => n.info()),
+			{}
+		);
+		const config = readConfig(o, key, host, info, guard);
+		const visit = new Visit(device, o.consent !== 'pending');
+		sdk = connect(config, native, device, info, visit);
+		sdk.outbox.restore();
+		visit.load();
+		if (!config.dryRun) startNative(sdk, o.nativeCrashes !== false);
+		listen(sdk, o);
+	}
+
+	return {
+		init(o) {
+			guard.run('init', undefined, () => {
+				if (initialized || closed) {
+					guard.warn('init:twice', 'fita.init was called again; the first configuration applies.');
+					return;
+				}
+				initialized = true;
+				if (o && o.enabled !== false) start(o);
+			});
+		},
+
+		debug: logAt('debug'),
+		info: logAt('info'),
+		warn: logAt('warn'),
+		error: logAt('error'),
+
+		captureError(error, fields) {
+			if (error == null) return undefined;
+			return guard.run('captureError', undefined, () =>
+				live()?.capture(error, { type: 'generic', handled: true }, fields)
+			);
+		},
+
+		identify(id, traits) {
+			guard.run('identify', undefined, () => {
+				const on = live();
+				if (!on || (typeof id !== 'string' && typeof id !== 'number')) return;
+				const pid = cut(String(id), 128);
+				if (!pid) return;
+				// a field that cannot be read, or that is not text, is left out
+				const trait = (name: 'email' | 'company') => {
+					const value = attempt<unknown>(() => traits?.[name], undefined);
+					return typeof value === 'string' ? value : undefined;
+				};
+				const email = trait('email');
+				const company = trait('company');
+				const changed = on.visit.person?.id !== pid;
+				on.visit.person = { id: pid, email, company };
+				on.device.call(undefined, (n) => n.identify(wellFormed(pid)));
+				sendEvent({ type: 'identify', traits: { email, company } });
+				if (changed) on.flags.reload();
+			});
+		},
+
+		track(event, properties) {
+			guard.run('track', undefined, () => {
+				if (typeof event !== 'string' || !event) return;
+				sendEvent({
+					type: 'event',
+					name: cut(event, 200),
+					properties: properties && typeof properties === 'object' ? readFields(properties) : {}
+				});
+			});
+		},
+
+		screen(name) {
+			guard.run('screen', undefined, () => live()?.app.show(name));
+		},
+
+		flag: (name, fallback) =>
+			guard.run('flag', fallback, () => {
+				const answer = sdk?.flags.decide(name);
+				return answer ? answer.variant === 'on' : fallback;
+			}),
+
+		variant: (name, fallback) =>
+			guard.run('variant', fallback, () => {
+				const answer = sdk?.flags.decide(name);
+				return answer ? answer.value || answer.variant : fallback;
+			}),
+
+		ready: (timeoutMs = 1000) => sdk?.flags.ready(timeoutMs) ?? Promise.resolve(false),
+
+		consent(granted) {
+			guard.run('consent', undefined, () => {
+				const on = live();
+				if (!on) return;
+				if (!granted) {
+					on.visit.forget();
+					on.flags.forget();
+				} else if (!on.visit.consented) {
+					on.visit.consented = true;
+					on.visit.load();
+					on.app.showAgain();
+				}
+			});
+		},
+
+		flush: (timeoutMs = 2000) =>
+			live()
+				?.outbox.flush(timeoutMs, true)
+				.catch(() => false) ?? Promise.resolve(false),
+
+		async close(timeoutMs = 2000) {
+			if (closed) return true;
+			const on = sdk;
+			const done = (await on?.outbox.flush(timeoutMs, true).catch(() => false)) ?? true;
+			closed = true;
+			on?.outbox.close();
+			on?.flags.stop();
+			undoAll(cleanups.reverse());
+			on?.device.call(undefined, (n) => n.close());
+			return done;
+		}
+	};
+}

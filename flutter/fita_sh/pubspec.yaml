@@ -1,0 +1,34 @@
+name: fita_sh
+description: >-
+  The Fita SDK for Flutter: Analytics, errors, crashes, logs and Flags with the project's public key,
+  with no third-party dependencies.
+version: 0.1.0
+homepage: https://fita.sh/docs/sdk
+repository: https://github.com/Transmuta/fita-sdk/tree/main/flutter/fita_sh
+issue_tracker: https://github.com/Transmuta/fita-sdk/issues
+topics: [observability, analytics, crash-reporting, feature-flags, logging]
+
+# Flutter 3.44 (May 2026) and the Dart 3.12 that comes with it: the same floor as sentry_flutter 10, and what
+# Fita's rule asks for (what Flutter still updates, plus 6 months; Flutter only updates the newest stable
+# version). CI tests on this one and on the newest one past the 7-day quarantine.
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.44.0'
+
+# Only the Flutter SDK: no third-party package goes into the app of whoever installs it.
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: sh.fita.flutter
+        pluginClass: FitaShPlugin
+      ios:
+        pluginClass: FitaShPlugin

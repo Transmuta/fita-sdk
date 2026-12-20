@@ -1,0 +1,22 @@
+{
+  "groups": [
+    {"name": "fita", "description": "Fita (https://fita.sh/docs/sdk). The FITA_* variables win over these."}
+  ],
+  "properties": [
+    {"name": "fita.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Turns Fita on. false turns everything off, like FITA_ENABLED=false."},
+    {"name": "fita.key", "type": "java.lang.String", "description": "The project's secret key (fita_br_sec_...). FITA_KEY wins."},
+    {"name": "fita.host", "type": "java.lang.String", "description": "Another ingest host. HTTPS only; HTTP only on the machine itself."},
+    {"name": "fita.region", "type": "java.lang.String", "description": "br, us or de. The key's region wins."},
+    {"name": "fita.service", "type": "java.lang.String", "description": "The service name. Without it, OTEL_SERVICE_NAME and then spring.application.name."},
+    {"name": "fita.env", "type": "java.lang.String", "defaultValue": "production", "description": "The environment. In development, it writes to the console what it would send, and does not send it."},
+    {"name": "fita.release", "type": "java.lang.String", "description": "The app's version (the commit)."},
+    {"name": "fita.log-level", "type": "java.lang.String", "description": "The minimum log level: debug, info, warn or error. Default: info in production, debug elsewhere."},
+    {"name": "fita.sample-rate", "type": "java.lang.Double", "defaultValue": 1, "description": "The fraction of requests that become a trace. A request with an error is always sent whole."},
+    {"name": "fita.metrics", "type": "java.lang.String", "defaultValue": "all", "description": "Metrics: all (the app's, the process's and the request duration), app (only those from Fita.metric) or off."},
+    {"name": "fita.logs", "type": "java.lang.Boolean", "defaultValue": true, "description": "Puts Fita's appender in the app's Logback or Log4j2."},
+    {"name": "fita.jul", "type": "java.lang.Boolean", "defaultValue": true, "description": "What the app writes through java.util.logging is sent too (only once, with Spring Boot's bridge)."},
+    {"name": "fita.user", "type": "java.lang.Boolean", "defaultValue": true, "description": "Each request runs as the authenticated user (Spring Security's getName(), or a FitaUserResolver)."},
+    {"name": "fita.errors", "type": "java.lang.Boolean", "defaultValue": true, "description": "Sends, only once, the error that escapes a request or becomes a 5xx response."},
+    {"name": "fita.tracing", "type": "java.lang.Boolean", "defaultValue": true, "description": "With fita-tracing, puts Fita's processor in Spring's SdkTracerProvider."}
+  ]
+}

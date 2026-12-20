@@ -1,0 +1,225 @@
+# The JVM SDK's checks on every PR and on main: the tests and the contract (read from the contract/ folder) on
+# the minimum Java (11) and on the current ones, tracing with the minimum OpenTelemetry of the range (the one in
+# gradle.properties) and with the newest the quarantine allows, the integrations (Logback, Log4j2, Spring Boot,
+# Ktor) with the minimum and the newest of each one's range, the end-to-end test app, the analyzer, coverage and
+# what goes in each package. Gradle runs through the checked wrapper (the jar and the distribution by the
+# official hash) and with dependency verification (gradle/verification-metadata.xml). The actions are GitHub's
+# own, pinned by commit hash, the token is read-only, checkout does not keep the credential and nothing uses a
+# cache.
+name: java
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['java/**', 'contract/**', 'e2e/java.sh', '.github/workflows/java.yml']
+  push:
+    branches: [main]
+    paths: ['java/**', 'contract/**', 'e2e/java.sh', '.github/workflows/java.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: java-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Maven Central rejects (429) when many jobs download at once: back off and try again
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000
+
+jobs:
+  tests:
+    name: java ${{ matrix.java }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['11', '17', '21', '25']
+    defaults:
+      run:
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the JDK of the tests and 25, which runs Gradle and compiles with --release 11 (the last one is the default)
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            ${{ matrix.java }}
+            25
+      - run: scripts/wrapper.sh
+      - name: the tests and the contract, with the minimum OpenTelemetry
+        run: |
+          home="JAVA_HOME_${{ matrix.java }}_X64"
+          ./gradlew --console=plain :fita:test :fita-tracing:test -PtestJavaHome="${!home}"
+      # the end-to-end test app only compiles here; it runs against a real Fita, outside CI
+      - name: the end-to-end test app
+        run: ./gradlew --console=plain :e2e:install
+      # the API as seen from Kotlin (kotlin/Usage.kt), with the official compiler checked by its hash
+      - name: the SDK in Kotlin
+        if: matrix.java == '25'
+        env:
+          KOTLIN: 2.5.0
+          KOTLIN_SHA256: eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+        run: |
+          ./gradlew --console=plain :fita:jar
+          curl -fsSL --retry 6 -o "$RUNNER_TEMP/kotlinc.zip" "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN/kotlin-compiler-$KOTLIN.zip"
+          echo "$KOTLIN_SHA256  $RUNNER_TEMP/kotlinc.zip" | sha256sum -c -
+          python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$RUNNER_TEMP/kotlinc.zip" "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/kotlinc/bin/"*
+          "$RUNNER_TEMP/kotlinc/bin/kotlinc" -Werror -cp fita/build/libs/fita-0.1.0.jar -d "$RUNNER_TEMP/kotlin-out" kotlin/Usage.kt
+
+  # OpenTelemetry is the app's: the POM of fita-tracing asks for a range ([minimum,2)), and the app chooses the
+  # version. Here tracing runs on the newest stable one already past the 7-day quarantine, on the minimum Java and
+  # on the current one. That version is not in verification-metadata.xml (it changes every month): the verification
+  # is lenient only in this step, and the quarantine is checked by Central's date.
+  newest-opentelemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            11
+            25
+      - run: scripts/wrapper.sh
+      - name: with the newest OpenTelemetry
+        run: |
+          version=$(scripts/newest-otel.sh)
+          echo "OpenTelemetry $version"
+          for home in "$JAVA_HOME_11_X64" "$JAVA_HOME_25_X64"; do
+            ./gradlew --console=plain --dependency-verification lenient :fita-tracing:cleanTest :fita-tracing:test \
+              -PotelVersion="$version" -PtestJavaHome="$home"
+          done
+
+  # The integrations with the minimum version of each library's range (the one in verification-metadata.xml):
+  # Logback, Log4j2 and Ktor on the minimum Java (11) and on the current one; the starter and the test Spring Boot
+  # app (spring-app: Tomcat, Netty, Spring Security, Micrometer Tracing) on Java 17, Spring's minimum, and on the
+  # current one.
+  integrations:
+    name: integrations, java ${{ matrix.java }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['11', '17', '25']
+    defaults:
+      run:
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            ${{ matrix.java }}
+            25
+      - run: scripts/wrapper.sh
+      - name: the appenders and Ktor
+        run: |
+          home="JAVA_HOME_${{ matrix.java }}_X64"
+          ./gradlew --console=plain :fita-logback:test :fita-log4j2:test :fita-ktor:test -PtestJavaHome="${!home}"
+      - name: Spring Boot
+        if: matrix.java != '11'
+        run: |
+          home="JAVA_HOME_${{ matrix.java }}_X64"
+          ./gradlew --console=plain :spring-app:test -PtestJavaHome="${!home}"
+
+  # The library is the app's: each integration also runs with the newest version of the range already past the
+  # 7-day quarantine. Those versions are not in verification-metadata.xml (they change every month): the
+  # verification is lenient only here, and the quarantine is checked by Central's date.
+  newest-integrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            11
+            25
+      - run: scripts/wrapper.sh
+      - name: the newest versions and the tests
+        run: |
+          logback=$(scripts/newest.sh ch.qos.logback logback-classic 1)
+          log4j2=$(scripts/newest.sh org.apache.logging.log4j log4j-core 2)
+          boot=$(scripts/newest.sh org.springframework.boot spring-boot 4)
+          ktor=$(scripts/newest.sh io.ktor ktor-server-core-jvm 3)
+          echo "Logback $logback, Log4j2 $log4j2, Spring Boot $boot, Ktor $ktor"
+          for home in "$JAVA_HOME_11_X64" "$JAVA_HOME_25_X64"; do
+            ./gradlew --console=plain --dependency-verification lenient \
+              :fita-logback:cleanTest :fita-logback:test :fita-log4j2:cleanTest :fita-log4j2:test :fita-ktor:cleanTest :fita-ktor:test \
+              -PlogbackVersion="$logback" -Plog4j2Version="$log4j2" -PktorVersion="$ktor" -PtestJavaHome="$home"
+          done
+          ./gradlew --console=plain --dependency-verification lenient :spring-app:test -PspringBootVersion="$boot"
+
+  # the code: a single Java, because the answer is the same on all of them
+  quality:
+    name: analyzer and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: scripts/wrapper.sh
+      - name: the analyzer (Error Prone)
+        run: ./gradlew --console=plain -Panalysis compileJava
+      # the floor of each package is in build.gradle.kts
+      - name: coverage
+        run: ./gradlew --console=plain -Pcoverage coverage
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: scripts/wrapper.sh
+      # no dependency, not even a test one, published less than 7 days ago, nor Gradle
+      - name: the quarantine
+        run: scripts/quarantine.sh
+      - name: build the packages as they would go out to Maven Central
+        run: ./gradlew --console=plain publishToMavenLocal -Dmaven.repo.local="$RUNNER_TEMP/m2"
+      # sh.fita:fita has no dependency at all; the others, only Fita's packages and the app's library, with a minimum
+      # and a cap (the optional ones marked as optional); none carries the .module (it would hide the POM's range);
+      # the jars carry only the classes, the resources and the license
+      - name: what goes in each package
+        run: python3 scripts/packages.py "$RUNNER_TEMP/m2/sh/fita"

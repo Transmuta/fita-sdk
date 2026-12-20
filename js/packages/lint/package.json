@@ -1,0 +1,13 @@
+{
+	"name": "@fita-sh/lint",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"exports": "./index.js",
+	"devDependencies": {
+		"@eslint/js": "10.0.1",
+		"eslint": "10.17.0",
+		"typescript": "6.0.3",
+		"typescript-eslint": "8.75.0"
+	}
+}

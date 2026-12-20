@@ -1,0 +1,200 @@
+# The Android SDK's checks, on every PR and on main: the tests and the contract (read from the contract/
+# folder) on the JVM, Android's lint with the minSdk (no call goes past API 21), the integrations with the
+# minimum OkHttp and Timber of the range and the newest ones the quarantine allows, the API seen from Kotlin,
+# the end-to-end test app, the analyzer, the coverage and what goes in each package. Gradle runs through the
+# checked wrapper (the jar and the distribution by their official hash) and with dependency verification
+# (gradle/verification-metadata.xml). The actions are GitHub's own, pinned by commit hash, the token is
+# read-only, checkout does not keep the credential and nothing uses a cache. The end-to-end test runs on an
+# emulator, outside CI (e2e/android.sh).
+name: android
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['android/**', 'contract/**', 'e2e/android.sh', '.github/workflows/android.yml']
+  push:
+    branches: [main]
+    paths: ['android/**', 'contract/**', 'e2e/android.sh', '.github/workflows/android.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Maven Central refuses (429) when many jobs download at once: wait and try again
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000
+
+jobs:
+  tests:
+    name: android (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # the Android Gradle Plugin 9 asks for JDK 17; 25 is the current one
+        java: ['17', '25']
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      # the platform and the build tools through sdkmanager, which checks the hash from Google's repository
+      - name: the Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - run: scripts/wrapper.sh
+      - name: the tests, the contract and lint (API 21), with the minimum OkHttp and Timber
+        run: ./gradlew --console=plain testDebugUnitTest lint
+      - name: the native code's signal handler
+        run: scripts/native.sh
+      # in a real app, with the real R8, and a fake Fita on the machine itself
+      - name: the Gradle plugin
+        run: ./gradlew --console=plain :gradle-plugin:test
+      # the end-to-end test app only compiles here (also with R8 and the plugin, without a key); it runs on an
+      # emulator against a real Fita, outside CI
+      - name: the end-to-end test app
+        run: ./gradlew --console=plain :e2e:assembleDebug :e2e:assembleRelease
+      # the API seen from Kotlin (kotlin/Usage.kt), through the official compiler checked by its hash
+      - name: the SDK in Kotlin
+        if: matrix.java == '25'
+        env:
+          KOTLIN: 2.5.0
+          KOTLIN_SHA256: eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27
+        run: |
+          ./gradlew --console=plain :fita-android:bundleReleaseAar
+          curl -fsSL --retry 6 -o "$RUNNER_TEMP/kotlinc.zip" "https://github.com/JetBrains/kotlin/releases/download/v$KOTLIN/kotlin-compiler-$KOTLIN.zip"
+          echo "$KOTLIN_SHA256  $RUNNER_TEMP/kotlinc.zip" | sha256sum -c -
+          python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$RUNNER_TEMP/kotlinc.zip" "$RUNNER_TEMP"
+          python3 -c "import sys, zipfile; open(sys.argv[2], 'wb').write(zipfile.ZipFile(sys.argv[1]).read('classes.jar'))" \
+            fita-android/build/outputs/aar/fita-android-release.aar "$RUNNER_TEMP/fita-android.jar"
+          chmod +x "$RUNNER_TEMP/kotlinc/bin/"*
+          "$RUNNER_TEMP/kotlinc/bin/kotlinc" -Werror -cp "$RUNNER_TEMP/fita-android.jar:$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            -d "$RUNNER_TEMP/kotlin-out" kotlin/Usage.kt
+
+  # OkHttp and Timber belong to the app: the POMs ask for a range, and the app picks the version. Here the
+  # integrations run on the newest stable ones that have passed the 7-day quarantine. Those versions are not in
+  # verification-metadata.xml (they change every month): the verification is lenient only in this step, and the
+  # quarantine is checked by Central's date.
+  newest-integrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: the Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+      - run: scripts/wrapper.sh
+      - name: upgrade OkHttp and Timber and test
+        run: |
+          okhttp=$(scripts/newest.sh okhttp)
+          timber=$(scripts/newest.sh timber)
+          echo "OkHttp $okhttp, Timber $timber"
+          ./gradlew --console=plain --dependency-verification lenient \
+            :fita-android-okhttp:testDebugUnitTest :fita-android-timber:testDebugUnitTest \
+            -PokhttpVersion="$okhttp" -PtimberVersion="$timber"
+
+  # The Android Gradle Plugin belongs to the app: Fita's plugin also runs on the oldest one the README promises,
+  # 8.13, on the Gradle it asks for. That version is not in verification-metadata.xml: the verification is
+  # lenient only in this step.
+  minimum-plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: the Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0" > /dev/null
+      - run: scripts/wrapper.sh
+      - run: ./gradlew --console=plain --dependency-verification lenient :gradle-plugin:test -PagpVersion=8.13.2 -PgradleUnderTest=9.5.0
+
+  # the code: a single JDK, because the answer is the same on all of them
+  quality:
+    name: analyzer and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: the Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - run: scripts/wrapper.sh
+      - name: the analyzer (Error Prone)
+        run: ./gradlew --console=plain -Panalysis compileReleaseJavaWithJavac :gradle-plugin:compileJava
+      # each package's floor is in build.gradle.kts. With nothing measured, Gradle silently skips the count: the
+      # report has to exist
+      - name: the coverage
+        run: |
+          ./gradlew --console=plain -Pcoverage coverage :gradle-plugin:coverage
+          test -s build/reports/jacoco/coverage/coverage.xml
+          test -s gradle-plugin/build/reports/jacoco/test/jacocoTestReport.xml
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: the Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - run: scripts/wrapper.sh
+      # no dependency, not even a test one or the Android Gradle Plugin, published less than 7 days ago
+      - name: the quarantine
+        run: scripts/quarantine.sh
+      - name: build the packages as they would go out to Maven Central
+        run: ./gradlew --console=plain publishToMavenLocal :gradle-plugin:publishToMavenLocal -Dmaven.repo.local="$RUNNER_TEMP/m2"
+      - name: what goes in each package
+        run: scripts/packages.py "$RUNNER_TEMP/m2/sh/fita"

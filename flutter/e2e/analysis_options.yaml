@@ -1,0 +1,5 @@
+include: ../fita_sh/analysis_options.yaml
+
+linter:
+  rules:
+    public_member_api_docs: false

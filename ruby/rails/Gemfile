@@ -1,0 +1,50 @@
+# frozen_string_literal: true
+
+# The Rails app for the Railtie tests: a real customer of fita-sh, with Rails as a dependency of this test only
+# (the gem does not ask for Rails). It has railties, actionpack, activejob and activerecord (with SQLite, which
+# comes compiled), without the whole `rails` (email, WebSocket), and the libraries Fita observes: Warden (Devise
+# is Warden underneath), semantic_logger and OpenTelemetry with the Net::HTTP instrumentation, which
+# `Fita::Tracing.start` turns on by itself. Everything is locked in Gemfile.lock, past the 7-day quarantine.
+source "https://rubygems.org"
+
+# Only fita-sh loads through Bundler.require, as in a Rails app (through `fita/sh`, which Bundler looks for with
+# the fita-sh gem); the app loads the rest by hand.
+gem "fita-sh", path: "../fita-sh"
+gem "fita-sh-tracing", path: "../fita-sh-tracing", require: false
+
+gem "actionpack", "8.1.4.1", require: false
+gem "activejob", "8.1.4.1", require: false
+gem "activerecord", "8.1.4.1", require: false
+gem "minitest", "5.27.0", require: false
+gem "opentelemetry-api", "1.12.0", require: false
+gem "opentelemetry-instrumentation-net_http", "0.30.0", require: false
+gem "opentelemetry-sdk", "1.14.0", require: false
+gem "railties", "8.1.4.1", require: false
+gem "semantic_logger", "5.4.0", require: false
+gem "sqlite3", "2.10.2", require: false
+gem "warden", "1.2.9", require: false
+
+# The gems with native extensions that Rails brings in stay at the versions already installed with Ruby 4.0.10
+# (default and bundled): Bundler uses the ones that are there, and nothing compiles on install. CI runs this app
+# in the ruby:4.0.10 image, the same version.
+gem "bigdecimal", "4.0.1", require: false
+gem "date", "3.5.1", require: false
+gem "erb", "6.0.7", require: false
+gem "io-console", "0.8.2", require: false
+gem "irb", "1.16.0", require: false
+# json is the exception: 2.18.3 from Ruby 4.0.10 has the GHSA advisory about the generator that writes to an IO
+# (heap overflow), fixed in 2.19.9 (June 2026); this one compiles its extension on CI, only here
+gem "json", "2.19.9", require: false
+gem "pp", "0.6.3", require: false
+gem "prettyprint", "0.2.0", require: false
+gem "prism", "1.8.2", require: false
+gem "psych", "5.3.1", require: false
+gem "racc", "1.8.1", require: false
+gem "rbs", "3.10.0", require: false
+gem "rdoc", "7.0.4", require: false
+gem "reline", "0.6.3", require: false
+gem "stringio", "3.2.0", require: false
+gem "uri", "1.1.1", require: false
+
+# The quarantine: the newest versions of these came out less than 7 days ago.
+gem "crass", "1.0.9", require: false

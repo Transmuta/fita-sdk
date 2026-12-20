@@ -1,0 +1,45 @@
+{
+    "name": "fita-sh/fita-tracing",
+    "description": "Traces for the Fita SDK for PHP, through OpenTelemetry.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["fita", "tracing", "opentelemetry", "observability"],
+    "homepage": "https://fita.sh/docs/sdk",
+    "authors": [
+        {"name": "Fita", "homepage": "https://fita.sh"}
+    ],
+    "support": {
+        "docs": "https://fita.sh/docs/sdk",
+        "source": "https://github.com/Transmuta/fita-sdk/tree/main/php/fita-tracing",
+        "security": "https://github.com/Transmuta/fita-sdk/blob/main/SECURITY.md"
+    },
+    "require": {
+        "php": ">=8.2",
+        "fita-sh/fita": "0.1.*",
+        "open-telemetry/api": "^1.8",
+        "open-telemetry/sdk": "^1.15"
+    },
+    "require-dev": {
+        "guzzlehttp/guzzle": "^7.9",
+        "phpstan/phpstan": "2.4.0",
+        "phpunit/phpunit": "^11.5"
+    },
+    "repositories": [
+        {"type": "path", "url": "../fita", "options": {"symlink": true, "versions": {"fita-sh/fita": "0.1.0"}}}
+    ],
+    "autoload": {
+        "psr-4": {"FitaSh\\Tracing\\": "src/"}
+    },
+    "autoload-dev": {
+        "psr-4": {"FitaSh\\Tracing\\Tests\\": "tests/", "FitaSh\\Tests\\": "../fita/tests/"}
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {"php-http/discovery": false, "tbachert/spi": false},
+        "platform": {"php": "8.2.0"},
+        "policy": {"cooldown": {"period": "7 days"}}
+    },
+    "extra": {
+        "laravel": {"providers": ["FitaSh\\Tracing\\Laravel\\TracingServiceProvider"]}
+    }
+}

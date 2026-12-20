@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The end-to-end test app. The test Fita is on the machine itself (127.0.0.1, through adb reverse), over
+     HTTP: only that address may go without TLS (res/xml/network.xml). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="Fita scenario"
+        android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network">
+        <activity android:name=".CheckoutActivity" android:exported="false" />
+    </application>
+    <instrumentation
+        android:name=".Steps"
+        android:targetPackage="sh.fita.scenario"
+        android:label="The end-to-end test steps" />
+</manifest>

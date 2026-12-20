@@ -1,0 +1,38 @@
+# Fita SDKs
+
+The packages that send logs, errors, traces, metrics and events to [Fita](https://fita.sh) and read feature flags. One contract, the same in every language, documented at https://fita.sh/docs/sdk.
+
+| Where | Package | Folder | Status |
+|---|---|---|---|
+| Node.js | `@fita-sh/node` and `@fita-sh/node-tracing` (traces) | `js/packages/node`, `js/packages/node-tracing` | ready, not published |
+| Browser | `@fita-sh/browser`, and `@fita-sh/browser-replay` (session replay) | `js/packages/browser`, `js/packages/browser-replay` | ready, not published |
+| Browser, without npm | the site tag, with the version and the integrity hash, copied from the connect data page (Conectar dados) in Fita: the two above in a single file | `js/packages/tag` | ready, served by Fita |
+| Python | `fita-sh` and the extra `fita-sh[tracing]` | `python` | published on PyPI (0.1.1) |
+| Elixir | `fita_sh`, and `fita_sh_tracing` (traces) | `elixir/fita_sh`, `elixir/fita_sh_tracing` | ready, not published |
+| PHP | `fita-sh/fita`, and `fita-sh/fita-tracing` (traces), through the mirrors `fita-php` and `fita-php-tracing` | `php/fita`, `php/fita-tracing` | ready, not published |
+| Ruby | `fita-sh`, and `fita-sh-tracing` (traces) | `ruby/fita-sh`, `ruby/fita-sh-tracing` | ready, not published |
+| Go | `fita.sh/go` (with `fitahttp` and `fitasql`), `fita.sh/go/tracing` (traces) and the integrations `fitazap`, `fitazerolog`, `fitagin` and `fitaecho`, through the mirror `fita-go` (one tag per module: `v0.1.0`, `tracing/v0.1.0`, `fitazap/v0.1.0`…) | `go`, `go/tracing`, `go/fita*` | ready, not published |
+| JVM (Java and Kotlin) | `sh.fita:fita`, and `sh.fita:fita-tracing` (traces), `fita-logback`, `fita-log4j2`, `fita-spring-boot-starter` and `fita-ktor` (integrations), on Maven Central | `java/fita`, `java/fita-tracing`, `java/fita-logback`, `java/fita-log4j2`, `java/fita-spring-boot-starter`, `java/fita-ktor` | ready, not published |
+| iOS (Swift) | `Fita`, and `FitaLogging` (the swift-log handler), through the mirrors `fita-swift` and `fita-swift-log` | `swift`, `swift/fita-swift-log` | ready, not published; compiles and passes its tests on the simulator in CI. The end-to-end test runs on Linux, and the one on the simulator (`e2e/IOS.md`) still has to run on a Mac |
+| .NET | `FitaSh`, `FitaSh.Extensions.Logging` (the `ILogger`), `FitaSh.AspNetCore` and `FitaSh.Tracing` (traces) | `dotnet/src/*` | ready, not published |
+| Android | `sh.fita:fita-android`, and `sh.fita:fita-android-timber` (Timber), `sh.fita:fita-android-okhttp` (the `traceparent` in OkHttp), `sh.fita:fita-android-ndk` (native code crashes) and the Gradle plugin `sh.fita.android` (the `mapping.txt` and the `.so` files), on Maven Central | `android/fita-android`, `android/fita-android-timber`, `android/fita-android-okhttp`, `android/fita-android-ndk`, `android/gradle-plugin` | ready, not published |
+| Flutter (Dart) | `fita_sh` (with the Android and iOS SDKs inside, for native crashes), and `fita_sh_logging` (the `logging` package), on pub.dev | `flutter/fita_sh`, `flutter/fita_sh_logging` | ready, not published; on iOS, the end-to-end test still has to run on a Mac (`flutter/e2e/IOS.md`) |
+| React Native | `@fita-sh/react-native` (with the Android and iOS SDKs inside, for native crashes), on npm | `js/packages/react-native` | ready, not published; on iOS, the end-to-end test still has to run on a Mac (`e2e/IOS.md`) |
+
+How a new language gets in, and when it is ready: `docs/new-language.md`.
+
+## How the repository works
+
+- **`contract/`**: the cases every SDK has to pass. `flags.json` is computed by Fita's API, and every SDK that decides flags on the server has to reach the same answer in all of them.
+- **One folder per language**, with that language's tools. PHP, Go and Swift need the package at the root of a repository, so they get read-only mirrors (`fita-php` and `fita-php-tracing`, `fita-go`, `fita-swift` and `fita-swift-log`), which CI updates.
+- **A package only goes out through CI**, with a person's approval, and never from someone's machine. See `SECURITY.md` and `docs/publishing.md`.
+
+## Running (JS)
+
+```sh
+cd js
+pnpm install
+pnpm test      # includes the flags contract
+pnpm check     # types
+pnpm build
+```

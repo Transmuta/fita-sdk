@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Serilog sink: Serilog belongs to the app, in a version range [minimum, 5.0), and the app moves up within
+       it whenever it wants. No other dependency besides FitaSh. -->
+  <PropertyGroup>
+    <PackageId>FitaSh.Serilog</PackageId>
+    <RootNamespace>FitaSh.Serilog</RootNamespace>
+    <Description>The Serilog sink for Fita: .WriteTo.Fita(), and what the app already writes also goes to Fita.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- the minimum tested in CI; CI also tests the newest one the range and the quarantine allow -->
+    <SerilogVersion Condition="'$(SerilogVersion)' == ''">[3.1.1, 5.0.0)</SerilogVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Serilog" Version="$(SerilogVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FitaSh/FitaSh.csproj" />
+  </ItemGroup>
+</Project>

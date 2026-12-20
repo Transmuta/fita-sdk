@@ -1,0 +1,320 @@
+package sh.fita.android;
+
+import java.io.File;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A Fita client in the app, with contract 1 and the public key. {@link Fita} exposes the functions of a
+ * single one; the tests create their own, with a fake {@link Platform} and {@link Transport}. Nothing here
+ * touches the Android framework: what belongs to the device comes through {@link Platform}, and the hooks
+ * (screens, the unhandled error, the ANR) call the methods here.
+ *
+ * <p>Here are the life cycle ({@code init}, foreground and background, {@code flush} and {@code close}) and
+ * the entry point of each call; the work is done by the parts {@code init} puts together ({@link Logs},
+ * {@link Capture}, {@link Analytics}, {@link Flags}, {@link Lanes}), with what is known about whoever is in
+ * the app ({@link Scope}, {@link Visit}).
+ *
+ * <p>The rules that hold for everything here, the same as in the browser:
+ *
+ * <ul>
+ *   <li><b>it never takes the app down.</b> Every public call swallows its own error ({@link Guard}), and an
+ *       internal error becomes a warning in Logcat, at most once a minute for each topic. Offline, the app
+ *       carries on as usual, and flags answer with the last saved response or the {@code fallback};
+ *   <li><b>the secret key is rejected</b>: it gives access to the project's data and cannot be in an APK,
+ *       which anyone can open;
+ *   <li><b>consent:</b> with {@code consent("pending")}, no Analytics and nothing that identifies the device
+ *       saved on it until {@code consent(true)}. Errors and logs always leave;
+ *   <li><b>nothing leaves without going through redaction</b> ({@link Redact}), which runs after
+ *       {@code beforeSend}.
+ * </ul>
+ */
+final class Client {
+    private final Device device;
+    private final Guard guard;
+    private final Transport transport;
+    // what to undo on close, from last to first; the lock is the object itself
+    private final Deque<Runnable> cleanups = new ArrayDeque<>();
+    private boolean initialized;
+    private volatile boolean closed;
+
+    // Null while the SDK is off. It is the last thing init writes and the first each call reads: whoever sees
+    // it also sees the parts.
+    private volatile Config config;
+    private File root;
+    private Scope scope;
+    private Visit visit;
+    private Outbox outbox;
+    private Logs logs;
+    private Capture capture;
+    private Analytics analytics;
+    private Lanes lanes;
+    // this one still works after close, with the last response that arrived: it does not depend on config
+    private volatile Flags flags;
+
+    Client(Platform platform, Transport transport) {
+        this.device = new Device(platform);
+        this.guard = new Guard(device);
+        this.transport = transport;
+    }
+
+    // ----- turning on and off -----
+
+    /** Turns the SDK on. {@code true} if it did, and then {@link Fita} installs the device hooks. */
+    boolean init(FitaOptions options) {
+        return guard.call("init", false, () -> start(options != null ? options : new FitaOptions()));
+    }
+
+    private synchronized boolean start(FitaOptions o) {
+        if (initialized || closed) {
+            guard.warn("init:twice", "Fita.init was called again; the first configuration stands.");
+            return false;
+        }
+        initialized = true;
+        Config c = Config.read(o, device, guard);
+        if (c == null) return false;
+        root = device.dir();
+        Store store = new Store(root);
+        scope = new Scope(c, device, guard);
+        visit = new Visit(store, c.consented);
+        outbox = new Outbox(c, guard);
+        lanes = new Lanes(c, root, transport, guard, device);
+        logs = new Logs(c, outbox, lanes.logs, scope);
+        capture = new Capture(c, outbox, lanes.errors, scope, device);
+        analytics = new Analytics(c, outbox, lanes.events, scope, visit);
+        flags = new Flags(c, transport, guard, device, store, visit, scope, analytics);
+        config = c;
+        device.onDisk(visit::load);
+        lanes.start();
+        if (!c.hybrid) flags.load(false);
+        return true;
+    }
+
+    /** What to turn off on {@code close} (the hooks {@link Fita} installed on the device). */
+    void onClose(Runnable cleanup) {
+        synchronized (cleanups) {
+            cleanups.push(cleanup);
+        }
+    }
+
+    boolean flush(long timeoutMs) {
+        return guard.call("flush", false, () -> config != null && lanes.flush(timeoutMs));
+    }
+
+    synchronized boolean close(long timeoutMs) {
+        if (closed) return true;
+        boolean done = flush(timeoutMs);
+        closed = true;
+        if (config != null) {
+            outbox.close();
+            quietly(lanes::close);
+            flags.close();
+        }
+        Runnable cleanup;
+        while ((cleanup = nextCleanup()) != null) quietly(cleanup);
+        config = null;
+        return done;
+    }
+
+    private Runnable nextCleanup() {
+        synchronized (cleanups) {
+            return cleanups.poll();
+        }
+    }
+
+    private static void quietly(Runnable step) {
+        try {
+            step.run();
+        } catch (Throwable e) {
+            // carry on turning off the rest
+        }
+    }
+
+    // ----- what the device reports (the hooks) -----
+
+    /** The app came to the foreground: the visit goes on (or another starts after 30 min) and the queue tries now. */
+    void foreground() {
+        run("foreground", () -> {
+            if (visit.resume(System.currentTimeMillis())) analytics.forgetScreen();
+            device.onDisk(visit::save);
+            lanes.wake();
+        });
+    }
+
+    /** The app went to the background: what is in memory goes to the device and is sent now, if possible. */
+    void background() {
+        run("background", () -> {
+            visit.touch();
+            device.onDisk(() -> {
+                visit.save();
+                lanes.persist();
+            });
+            lanes.wake();
+        });
+    }
+
+    /** The app launch: {@code startMs} is the start-up time, when known (negative otherwise). */
+    void appOpen(boolean cold, long startMs) {
+        run("appOpen", () -> analytics.appOpen(cold, startMs));
+    }
+
+    /**
+     * The error nobody handled, before the app closes: it goes to the queue, the queue goes to the device, and
+     * the SDK waits up to 2 s for the first attempt to send it. What did not leave goes on the next launch.
+     */
+    void uncaught(Throwable error) {
+        if (error == null) return;
+        run("uncaught", () -> {
+            capture.send(error, null, false, "UncaughtExceptionHandler");
+            device.onDisk(lanes::lastWords);
+        });
+    }
+
+    /** The main thread blocked (the ANR watchdog): sent as an unhandled error, without closing the app. */
+    void anr(Throwable error) {
+        run("anr", () -> capture.send(error, null, false, "ANR"));
+    }
+
+    // ----- the public calls -----
+
+    // Every call, only with the SDK on: before init and after close, it does nothing.
+    private void run(String name, Runnable body) {
+        if (config != null) guard.run(name, body);
+    }
+
+    void log(String level, String message, Map<String, ?> fields) {
+        run(level, () -> logs.write(level, message, fields));
+    }
+
+    String captureError(Throwable error, Map<String, ?> fields) {
+        if (config == null || error == null) return null;
+        return guard.call("captureError", null, () -> capture.send(error, fields, true, "generic"));
+    }
+
+    void identify(String id, Map<String, ?> traits) {
+        if (id == null || id.isEmpty()) return;
+        run("identify", () -> {
+            Object email = trait(traits, "email");
+            Object company = trait(traits, "company");
+            boolean another = scope.identify(new Scope.Person(id, email instanceof String ? (String) email : null,
+                    company instanceof String ? (String) company : null));
+            analytics.identify(email, company);
+            if (another) flags.load(true);
+        });
+    }
+
+    // the map belongs to the app, and may break: the user still counts, without what cannot be read
+    private static Object trait(Map<String, ?> traits, String name) {
+        try {
+            return traits != null ? traits.get(name) : null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    void track(String event, Map<String, ?> properties) {
+        if (event == null || event.isEmpty()) return;
+        run("track", () -> analytics.track(event, properties));
+    }
+
+    /** The screen that appeared. */
+    void screen(String name) {
+        if (name == null || name.isEmpty()) return;
+        run("screen", () -> {
+            String path = Scope.path(name);
+            scope.show(path);
+            analytics.screen(path);
+        });
+    }
+
+    boolean flag(String name, boolean fallback) {
+        Flags f = flags;
+        return f == null ? fallback : guard.call("flag", fallback, () -> f.on(name, fallback));
+    }
+
+    String variant(String name, String fallback) {
+        Flags f = flags;
+        return f == null ? fallback : guard.call("variant", fallback, () -> f.variant(name, fallback));
+    }
+
+    boolean ready(long timeoutMs) {
+        Flags f = flags;
+        return f != null && f.ready(timeoutMs);
+    }
+
+    void consent(boolean granted) {
+        Config c = config;
+        // in FitaBridge mode, Analytics belongs to the outer SDK
+        if (c == null || c.hybrid) return;
+        run("consent", () -> {
+            if (!granted) {
+                device.onDisk(() -> {
+                    visit.withdraw();
+                    flags.forget();
+                });
+                return;
+            }
+            boolean[] now = new boolean[1];
+            device.onDisk(() -> now[0] = visit.grant());
+            String screen = scope.screen();
+            if (!now[0] || screen == null) return;
+            // the screen the user is on counts: it appeared before the event was allowed to leave
+            analytics.forgetScreen();
+            analytics.screen(screen);
+        });
+    }
+
+    // ----- for the Fita packages that run on top of this one (FitaBridge) -----
+
+    /**
+     * Who the user is, the variants they saw and the screen, for the crash and the ANR to carry, without
+     * sending any event.
+     */
+    void scope(String userId, Map<String, String> seen, String screenName) {
+        run("scope", () -> scope.replace(userId, seen, screenName));
+    }
+
+    /** The folder of the crash records, or {@code null} with the SDK off or with nowhere to write. */
+    File crashDir() {
+        File dir = config != null ? Disk.sub(root, "native") : null;
+        return dir != null && Disk.make(dir) ? dir : null;
+    }
+
+    /** Whoever wants to know, now and on each change, what a crash needs to carry. {@code false} with the SDK off. */
+    boolean onScope(FitaBridge.ScopeListener listener) {
+        if (config == null || closed) return false;
+        onClose(() -> {
+            scope.unlisten();
+            listener.closed();
+        });
+        scope.listen(listener);
+        return true;
+    }
+
+    /**
+     * The crash from last time: it goes to the queue and to the device. {@code false} if the SDK is not on, and
+     * then the record stays for the next launch.
+     */
+    boolean sendCrash(String id, Map<String, Object> exception, List<Map<String, Object>> images, double time,
+            Map<String, Object> extra, String scopeJson) {
+        if (config == null || closed) return false;
+        guard.run("crash", () -> capture.sendNative(id, exception, images, time, extra, scopeJson));
+        return true;
+    }
+
+    // ----- only the tests ask -----
+
+    boolean isActive() {
+        return config != null;
+    }
+
+    String visitor() {
+        return visit.visitorId();
+    }
+
+    String session() {
+        return visit.sessionId();
+    }
+}

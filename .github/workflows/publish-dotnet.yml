@@ -1,0 +1,69 @@
+# The .NET SDK packages for NuGet (FitaSh and the integrations).
+#
+# Nothing is published here: this workflow builds and checks, and a person downloads the packages and uploads them
+# on the NuGet site (docs/publishing.md). The "Run workflow" button is the rehearsal. The dotnet-vX.Y.Z tag builds
+# the real ones, after the gate (scripts/publish/gate.sh) and all the checks.
+name: publish-dotnet
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['dotnet-v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-dotnet
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # to read whether the "publish" environment asks for approval
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/publish/gate.sh "dotnet" "${GITHUB_REF_NAME##*-v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  tests:
+    needs: gate
+    uses: ./.github/workflows/dotnet.yml
+
+  build:
+    needs: [tests]
+    # in the rehearsal the checks do not run (CI runs them every day); with the tag, it only goes on if they passed
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.tests.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: dotnet/global.json
+          cache: false
+      - name: build the packages
+        working-directory: dotnet
+        run: |
+          for project in src/*/*.csproj; do dotnet pack "$project" -c Release -o "$RUNNER_TEMP/packages"; done
+          scripts/packages.sh "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+      - name: what to do now
+        if: github.event_name == 'push'
+        run: |
+          echo "Download **packages**, right below, and upload each .nupkg at https://www.nuget.org/packages/manage/upload, with FitaSh first: the others ask for it." >> "$GITHUB_STEP_SUMMARY"

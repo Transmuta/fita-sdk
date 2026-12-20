@@ -1,0 +1,279 @@
+# The checks of the PHP SDK, on PRs and on main, when its folder or the contract changes: the tests and the
+# contract on the minimum PHP (8.2) and on the current ones, traces with OpenTelemetry at the lowest and the
+# newest version of the range, the real Laravel and Symfony (minimal apps, for tests only), and what goes in
+# each package. On the newest PHP of each one, also the static analyzer (each folder's phpstan.neon.dist) and
+# the coverage, with a floor (php/scripts/coverage.php).
+# PHP comes from the official Docker images (php:<version>-cli), with no third-party action; Composer, at the
+# version pinned here and checked by its hash. The token is read-only, and the checkout does not keep the
+# credential: nothing in here can push code or publish a package. The 7-day quarantine is in each folder's
+# composer.json (config.policy.cooldown, from Composer 2.11), and composer.lock pins the rest.
+name: php
+
+on:
+  # publishing runs these same checks before any package goes out
+  workflow_call:
+  # by hand, in Actions > Run workflow
+  workflow_dispatch:
+  pull_request:
+    paths: ['php/**', 'contract/**', 'e2e/php.sh', '.github/workflows/php.yml']
+  push:
+    branches: [main]
+    paths: ['php/**', 'contract/**', 'e2e/php.sh', '.github/workflows/php.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: php-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Composer 2.11.3 (November 24, 2026); the hash is the one from getcomposer.org, the same as the version on GitHub
+  COMPOSER_VERSION: 2.11.3
+  COMPOSER_SHA256: 04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
+  COMPOSER_NO_INTERACTION: '1'
+
+jobs:
+  tests:
+    name: php ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: php:${{ matrix.php }}-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+    defaults:
+      run:
+        working-directory: php/fita
+    steps:
+      # git before the checkout: without it, the checkout downloads GitHub's tarball, which respects the
+      # export-ignore in .gitattributes and arrives without the tests or phpunit.xml.dist
+      - name: git, so the checkout brings the whole repository
+        working-directory: /
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends unzip git > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Composer, checked by its hash, and pcntl (for the SIGTERM test)
+        run: |
+          curl -fsSL --retry 6 -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+          echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+          # PHPUnit asks for mbstring, which the 8.6 image does not include (the SDK does not use it)
+          php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
+          docker-php-ext-install pcntl > /dev/null
+      - run: composer update --no-progress
+      # the package's tests and the contract (contract/, read from the file), and sending through both paths
+      # (PHP streams and curl, which for a single request is only used without the openssl extension, and which
+      # sends the queues in parallel at the end of the request through curl_multi); the Monolog handler against
+      # the real Monolog (only from require-dev: the package does not depend on it)
+      - if: matrix.php != '8.6'
+        run: vendor/bin/phpunit
+      # the static analyzer, once: phpstan.neon.dist already looks at every PHP version
+      - if: matrix.php == '8.6'
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+      # the same tests as above, with line coverage measured: below the floor, it fails
+      - name: the tests with coverage
+        if: matrix.php == '8.6'
+        run: |
+          PCOV_SO="$(../scripts/pcov.sh /tmp/pcov)"
+          export PCOV_SO
+          php ../scripts/coverage.php fita 96
+      # and the handler on the oldest Monolog in the range it accepts (3.0)
+      - if: matrix.php == '8.2'
+        run: |
+          composer update --no-progress --prefer-lowest --with-dependencies monolog/monolog
+          composer show monolog/monolog | grep -E '^versions'
+          vendor/bin/phpunit --filter MessageTest
+
+  traces:
+    name: traces (php ${{ matrix.php }}, OpenTelemetry ${{ matrix.otel }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: php:${{ matrix.php }}-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.6']
+        otel: [lowest, newest]
+    defaults:
+      run:
+        working-directory: php/fita-tracing
+    steps:
+      # git before the checkout: without it, the checkout downloads GitHub's tarball, which respects the
+      # export-ignore in .gitattributes and arrives without the tests or phpunit.xml.dist
+      - name: git, so the checkout brings the whole repository
+        working-directory: /
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends unzip git > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Composer, checked by its hash
+        run: |
+          curl -fsSL --retry 6 -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+          echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+          # PHPUnit asks for mbstring, which the 8.6 image does not include (the SDK does not use it)
+          php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
+      # The same as for Laravel, below, until December 24, 2026: guzzle is only used in the tests, its versions out of
+      # quarantine have a security advisory, and the one with the fix leaves it on that day. Then, remove this step.
+      - name: without blocking on advisories, until the version with the fix leaves quarantine
+        run: composer config policy.advisories.block false
+      - run: composer update --no-progress
+      # the lowest version in the range (the bottom of the ^1.x in composer.json)
+      - if: matrix.otel == 'lowest'
+        run: composer update --no-progress --prefer-lowest --with-dependencies open-telemetry/api open-telemetry/sdk open-telemetry/context open-telemetry/sem-conv
+      # and the newest one the range allows, published at least 7 days ago (the cooldown in composer.json)
+      - if: matrix.otel == 'newest'
+        run: composer update --no-progress --with-dependencies 'open-telemetry/*'
+      - run: composer show 'open-telemetry/*'
+      - if: matrix.php != '8.6' || matrix.otel != 'newest'
+        run: vendor/bin/phpunit
+      # the static analyzer, once: phpstan.neon.dist already looks at every PHP version
+      - if: matrix.php == '8.6' && matrix.otel == 'newest'
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+      # the same tests as above, with line coverage measured: below the floor, it fails
+      - name: the tests with coverage
+        if: matrix.php == '8.6' && matrix.otel == 'newest'
+        run: |
+          PCOV_SO="$(../scripts/pcov.sh /tmp/pcov)"
+          export PCOV_SO
+          php ../scripts/coverage.php fita-tracing 92
+
+  laravel:
+    name: laravel ${{ matrix.laravel }} (php ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: php:${{ matrix.php }}-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        # the Laravel versions with support: 12 (security until February 2027), on the minimum PHP, and
+        # 13, which asks for PHP 8.3, on the newest one (12 does not run clean on 8.6: Laravel itself
+        # uses functions that 8.6 deprecated)
+        include:
+          - {php: '8.2', laravel: '12'}
+          - {php: '8.6', laravel: '13'}
+    defaults:
+      run:
+        working-directory: php/laravel
+    steps:
+      - name: git, so the checkout brings the whole repository
+        working-directory: /
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends unzip git > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Composer, checked by its hash, and mbstring (Laravel asks for it)
+        run: |
+          curl -fsSL --retry 6 -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+          echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+          php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
+      # a minimal, real Laravel app (php/laravel), with fita-sh/fita and fita-sh/fita-tracing by path and the
+      # quarantine from composer.json; Laravel is not in the packages' require
+      # Until December 23, 2026: every 12.x up to 12.76 has a security advisory (12.77.0 leaves quarantine on
+      # December 17), and so do the Symfony components that Laravel uses (the versions with the fix leave
+      # quarantine on December 23). In this test app (nothing from it goes in a package) the advisory does not
+      # block the resolution; the quarantine still applies (--no-security-blocking would turn both off, which is
+      # why it cannot be used). On December 23, remove this step.
+      - name: without blocking on advisories, until the versions with the fix leave quarantine
+        run: composer config policy.advisories.block false
+      - run: composer update --no-progress --with "laravel/framework:^${{ matrix.laravel }}.0"
+      - run: composer show laravel/framework | grep -E '^versions'
+      - if: matrix.php != '8.6'
+        run: vendor/bin/phpunit
+      # the static analyzer, once: phpstan.neon.dist already looks at every PHP version
+      - if: matrix.php == '8.6'
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+      # the same tests as above, with line coverage measured: below the floor, it fails
+      - name: the tests with coverage
+        if: matrix.php == '8.6'
+        run: |
+          PCOV_SO="$(../scripts/pcov.sh /tmp/pcov)"
+          export PCOV_SO
+          php ../scripts/coverage.php laravel 93
+
+  symfony:
+    name: symfony ${{ matrix.symfony }} (php ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: php:${{ matrix.php }}-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        # 6.4 (the oldest LTS with support), on the minimum PHP, and the newest one, which asks for PHP 8.4,
+        # on the newest PHP
+        include:
+          - {php: '8.2', symfony: '6.4'}
+          - {php: '8.6', symfony: '8'}
+    defaults:
+      run:
+        working-directory: php/symfony
+    steps:
+      - name: git, so the checkout brings the whole repository
+        working-directory: /
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends unzip git > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Composer, checked by its hash, and mbstring
+        run: |
+          curl -fsSL --retry 6 -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+          echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+          php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
+      # a minimal, real Symfony app (php/symfony): Monolog, Security and Console, with the FitaBundle
+      # registered; Symfony is not in the package's require
+      # Until December 23, 2026: the Symfony versions out of quarantine have a security advisory, and the ones
+      # with the fix leave it on that day. In this test app the advisory does not block the resolution; the
+      # quarantine still applies. On December 23, remove this step.
+      - name: without blocking on advisories, until the versions with the fix leave quarantine
+        run: composer config policy.advisories.block false
+      - run: composer update --no-progress --with "symfony/framework-bundle:^${{ matrix.symfony }}" --with "symfony/security-bundle:^${{ matrix.symfony }}" --with "symfony/console:^${{ matrix.symfony }}"
+      - run: composer show symfony/framework-bundle | grep -E '^versions'
+      - if: matrix.php != '8.6'
+        run: vendor/bin/phpunit
+      # the static analyzer, once: phpstan.neon.dist already looks at every PHP version
+      - if: matrix.php == '8.6'
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+      # the same tests as above, with line coverage measured: below the floor, it fails
+      - name: the tests with coverage
+        if: matrix.php == '8.6'
+        run: |
+          PCOV_SO="$(../scripts/pcov.sh /tmp/pcov)"
+          export PCOV_SO
+          php ../scripts/coverage.php symfony 94
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    container: php:8.6-cli
+    steps:
+      # git before the checkout: without it, the checkout downloads GitHub's tarball, which respects the
+      # export-ignore in .gitattributes and arrives without the tests or phpunit.xml.dist
+      - name: git, so the checkout brings the whole repository
+        working-directory: /
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends unzip git > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Composer, checked by its hash
+        run: |
+          curl -fsSL --retry 6 -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+          echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+          # PHPUnit asks for mbstring, which the 8.6 image does not include (the SDK does not use it)
+          php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
+      # Each package carries only the code, composer.json, the README and the license (the archive respects
+      # export-ignore, like the mirror's zip). The main one depends on nothing beyond PHP; the tracing one, only
+      # on the main one and on OpenTelemetry, with a minimum and a cap (^1.x). Neither is a Composer plugin, and
+      # neither has an install script.
+      - name: what goes in each package
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          for dir in php/fita php/fita-tracing; do
+            (cd "$dir" && composer validate --strict --no-check-lock && composer archive --format=tar --dir=/tmp/package --file="$(basename "$dir")" > /dev/null)
+          done
+          php php/scripts/package.php /tmp/package

@@ -1,0 +1,12 @@
+# frozen_string_literal: true
+
+# For development only: the gem has no dependencies at all. minitest and logger come with Ruby, but as
+# "bundled" gems (logger since Ruby 4), which is why they are locked here, in Gemfile.lock, which respects the
+# 7-day quarantine. minitest stays on 5.27, which has no dependencies; 6 brings in prism, which compiles native
+# code on install. logger stands for the app's own in the Logger tests: the gem never loads it.
+source "https://rubygems.org"
+
+gemspec
+
+gem "logger", "1.7.0"
+gem "minitest", "5.27.0"

@@ -1,0 +1,113 @@
+# Publishing PHP, Go and Swift, which are downloaded straight from git: each version becomes a commit and a
+# tag in the mirror (Transmuta/fita-php, fita-php-tracing, fita-go, fita-swift and fita-swift-log).
+# Packagist reads the new tag by itself.
+#
+# Two doors, and only one publishes (docs/publishing.md):
+#   - the "Run workflow" button is the rehearsal: it builds and checks the packages, and keeps the result. It
+#     never publishes;
+#   - the tag php-vX.Y.Z, go-vX.Y.Z or swift-vX.Y.Z publishes: it goes through the gate
+#     (scripts/publish/gate.sh), runs the whole verification, builds, and waits for a person to approve in the
+#     "publish" environment.
+# Only the last job has the mirrors' keys, and it pushes the folder from the tag's commit, the same one the
+# previous job built for checking.
+name: publish-mirrors
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['php-v[0-9]+.[0-9]+.[0-9]+', 'go-v[0-9]+.[0-9]+.[0-9]+', 'swift-v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-mirrors
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # to read whether the "publish" environment requires approval
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/publish/gate.sh "${GITHUB_REF_NAME%%-v*}" "${GITHUB_REF_NAME##*-v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  tests-php:
+    needs: gate
+    if: startsWith(github.ref_name, 'php-v')
+    uses: ./.github/workflows/php.yml
+
+  tests-go:
+    needs: gate
+    if: startsWith(github.ref_name, 'go-v')
+    uses: ./.github/workflows/go.yml
+
+  tests-swift:
+    needs: gate
+    if: startsWith(github.ref_name, 'swift-v')
+    uses: ./.github/workflows/swift.yml
+
+  build:
+    needs: [tests-php, tests-go, tests-swift]
+    # in the rehearsal the verification does not run (it is the everyday CI one); with the tag, this only runs if it passed
+    if: ${{ !cancelled() && (github.event_name != 'push' || (needs.tests-php.result == 'success' || needs.tests-go.result == 'success' || needs.tests-swift.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build each mirror
+        run: |
+          for m in fita-php fita-php-tracing fita-go fita-swift fita-swift-log; do
+            scripts/publish/mirror.sh build "$m" "$RUNNER_TEMP/packages/$m"
+            (cd "$RUNNER_TEMP/packages" && find "$m" -type f | sort)
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          include-hidden-files: true
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # each key only writes to its own mirror
+      - if: startsWith(github.ref_name, 'php-v')
+        run: scripts/publish/mirror.sh push fita-php "${GITHUB_REF_NAME##*-v}"
+        env:
+          MIRROR_KEY: ${{ secrets.MIRROR_FITA_PHP }}
+      - if: startsWith(github.ref_name, 'php-v')
+        run: scripts/publish/mirror.sh push fita-php-tracing "${GITHUB_REF_NAME##*-v}"
+        env:
+          MIRROR_KEY: ${{ secrets.MIRROR_FITA_PHP_TRACING }}
+      - if: startsWith(github.ref_name, 'go-v')
+        run: scripts/publish/mirror.sh push fita-go "${GITHUB_REF_NAME##*-v}"
+        env:
+          MIRROR_KEY: ${{ secrets.MIRROR_FITA_GO }}
+      - if: startsWith(github.ref_name, 'swift-v')
+        run: scripts/publish/mirror.sh push fita-swift "${GITHUB_REF_NAME##*-v}"
+        env:
+          MIRROR_KEY: ${{ secrets.MIRROR_FITA_SWIFT }}
+      - if: startsWith(github.ref_name, 'swift-v')
+        run: scripts/publish/mirror.sh push fita-swift-log "${GITHUB_REF_NAME##*-v}"
+        env:
+          MIRROR_KEY: ${{ secrets.MIRROR_FITA_SWIFT_LOG }}

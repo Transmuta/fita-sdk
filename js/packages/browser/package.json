@@ -1,0 +1,31 @@
+{
+	"name": "@fita-sh/browser",
+	"version": "0.1.0",
+	"description": "The Fita SDK for the browser: product analytics, errors, logs and feature flags, with the public key.",
+	"license": "MIT",
+	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Transmuta/fita-sdk.git",
+		"directory": "js/packages/browser"
+	},
+	"homepage": "https://fita.sh/docs/sdk",
+	"sideEffects": false,
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsdown"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

@@ -1,0 +1,229 @@
+# frozen_string_literal: true
+
+require "socket"
+
+module Fita
+  # The configuration already read and validated, which the parts of the SDK use.
+  Config = Struct.new(:key, :host, :service, :env, :release, :min_level, :dry_run, :before_send, :policy,
+                      :flags_interval, :server_name, :sample_rate, :capture_user, :capture_uncaught, :flush_on_exit,
+                      :logger, :batch, :buffer_bytes, :metrics, keyword_init: true)
+
+  # The options of `Fita.init` and the environment variables, which win over them, become the `Config`. What came
+  # wrong becomes a warning and the default; only without a key or a safe address does the SDK stay off.
+  class Options
+    LEVELS = { "debug" => 0, "info" => 1, "warn" => 2, "error" => 3 }.freeze
+    LEVEL_NAMES = { "warning" => "warn", "fatal" => "error" }.freeze
+    REGIONS = %w[br us de].freeze
+    # where each hosting provider and each CI tells which commit is live
+    RELEASE_VARS = %w[
+      RENDER_GIT_COMMIT RAILWAY_GIT_COMMIT_SHA HEROKU_SLUG_COMMIT SOURCE_VERSION VERCEL_GIT_COMMIT_SHA
+      GITHUB_SHA CI_COMMIT_SHA K_REVISION
+    ].freeze
+    KNOWN = %i[
+      key service env release region host log_level logger capture_uncaught capture_user flush_on_exit redact
+      before_send enabled metrics buffer_bytes flags_interval batch sample_rate
+    ].freeze
+
+    # The batch that goes out at once: whichever comes first.
+    Batch = Struct.new(:interval, :max_items, :max_bytes)
+    # The maximum number of items and bytes cannot exceed the default, and the interval stays between 0.1 s and 60 s.
+    DEFAULT_BATCH = Batch.new(1.0, 500, 1024 * 1024).freeze
+    BUFFER_BYTES = 10 * 1024 * 1024
+    FLAGS_INTERVAL = 30.0
+
+    # `given` is the hash from `Fita.init`; warnings go out through `guard`.
+    def initialize(given, guard)
+      @given = given.transform_keys(&:to_sym)
+      @guard = guard
+    end
+
+    # The `Config`, or `nil` when the SDK does not turn on (turned off by the app, no key, no safe address).
+    def config
+      warn_unknown
+      return nil if @given[:enabled] == false || env("FITA_ENABLED")&.downcase == "false"
+
+      key = read_key
+      return nil if key.nil?
+
+      check_region(env("FITA_REGION") || @given[:region], key)
+      host = read_host(key)
+      return nil if host.nil?
+
+      environment = env("FITA_ENV") || @given[:env]&.to_s || "production"
+      Config.new(
+        key: key, host: host, service: service, env: environment, release: release,
+        server_name: server_name, dry_run: environment == "development",
+        min_level: LEVELS.fetch(log_level(environment)), logger: @given[:logger] != false,
+        policy: policy, before_send: @given[:before_send].respond_to?(:call) ? @given[:before_send] : nil,
+        capture_user: @given[:capture_user] != false, capture_uncaught: @given[:capture_uncaught] != false,
+        flush_on_exit: @given[:flush_on_exit] != false,
+        flags_interval: positive(:flags_interval, Numeric, FLAGS_INTERVAL).to_f,
+        buffer_bytes: positive(:buffer_bytes, Integer, BUFFER_BYTES), batch: batch,
+        sample_rate: sample_rate, metrics: metrics(key)
+      )
+    end
+
+    private
+
+    # The environment variable without leading and trailing spaces, or `nil` if empty.
+    def env(name)
+      value = Redact.utf8(ENV.fetch(name, "")).strip
+      value.empty? ? nil : value
+    end
+
+    def warn_unknown
+      unknown = @given.keys - KNOWN
+      return if unknown.empty?
+
+      @guard.notify("init:unknown", "unknown option in Fita.init, ignored: #{names(unknown)}")
+    end
+
+    def names(keys) = keys.map(&:to_s).sort.join(", ")
+
+    def positive(name, kind, default)
+      value = @given[name]
+      value.is_a?(kind) && value.positive? ? value : default
+    end
+
+    def read_key
+      key = Keys.parse_key(env("FITA_KEY") || @given[:key])
+      if key.is_a?(String)
+        @guard.notify("init:key", "#{key}: the SDK stays off. Set FITA_KEY to the project's secret key.")
+        return nil
+      end
+      if key.kind == "public"
+        @guard.notify("init:public",
+                      "on the server, use the secret key (fita_…_sec_…): the public key can only send events and read " \
+                      "flags, so logs and errors will be rejected.")
+      end
+      key
+    end
+
+    # The region comes from the key (data does not move between regions): the option is only a check.
+    def check_region(region, key)
+      return if region.nil? || region.to_s.strip.empty?
+
+      name = region.to_s.strip.downcase
+      if !REGIONS.include?(name)
+        @guard.notify("init:region", "region #{name.inspect} does not exist (br, us or de); using the key's, #{key.region}.")
+      elsif name != key.region
+        @guard.notify("init:region", "the key belongs to region #{key.region}, not #{name}: using the key's (data " \
+                                     "stays in its region).")
+      end
+    end
+
+    def read_host(key)
+      raw = env("FITA_HOST") || @given[:host]
+      host = raw ? Keys.safe_host(raw) : Keys.region_host(key.region)
+      unless host
+        @guard.notify("init:host",
+                      "the host must use HTTPS (HTTP only for localhost): the key cannot cross the network " \
+                      "unencrypted. The SDK stays off.")
+      end
+      host
+    end
+
+    # The minimum log level: `info` in `production` and `debug` elsewhere; an unknown one warns.
+    def log_level(environment)
+      raw = env("FITA_LOG_LEVEL") || @given[:log_level]
+      default = environment == "production" ? "info" : "debug"
+      return default if raw.nil? || raw.to_s.strip.empty?
+
+      name = raw.to_s.strip.downcase
+      name = LEVEL_NAMES.fetch(name, name)
+      return name if LEVELS.key?(name)
+
+      @guard.notify("init:log_level",
+                    "log_level #{raw.to_s.inspect} does not exist (debug, info, warn or error); using #{default}.")
+      default
+    end
+
+    def policy
+      made = Redact.make_policy(@given[:redact])
+      unless made.refused.empty?
+        @guard.notify("init:allow",
+                      "redact.allow cannot release #{made.refused.join(", ")}: passwords, tokens, keys, authorization " \
+                      "and cookies never leave the app.")
+      end
+      made
+    end
+
+    # The service: the option or `FITA_SERVICE`, `OTEL_SERVICE_NAME`, the app's name and only then `ruby`.
+    def service
+      given = @given[:service].nil? ? "" : Redact.utf8(@given[:service]).strip
+      env("FITA_SERVICE") || (given.empty? ? nil : given) || env("OTEL_SERVICE_NAME") || Service.discover || "ruby"
+    end
+
+    def release
+      env("FITA_RELEASE") || (@given[:release] && Redact.utf8(@given[:release])) ||
+        RELEASE_VARS.lazy.filter_map { |name| env(name) }.first
+    end
+
+    def server_name
+      Socket.gethostname
+    rescue StandardError
+      ""
+    end
+
+    # The fraction of requests that become traces: `FITA_SAMPLE_RATE` wins over the code. `nil` when neither of
+    # them says (then the one from `Fita::Tracing.start` applies, or 1).
+    def sample_rate
+      value = env("FITA_SAMPLE_RATE") || @given[:sample_rate]
+      return nil if value.nil?
+
+      rate = value.is_a?(Numeric) || value.is_a?(String) ? Float(value, exception: false) : nil
+      if rate.nil? || !rate.finite?
+        @guard.notify("init:sample_rate", "sample_rate #{value.inspect} is not a number between 0 and 1; using 1.")
+        return 1.0
+      end
+      bound = rate.clamp(0.0, 1.0)
+      @guard.notify("init:sample_rate", "sample_rate #{rate} is outside 0 to 1; using #{bound}.") if bound != rate
+      bound
+    end
+
+    def metrics(key)
+      Metrics.mode(@given[:metrics], env("FITA_METRICS"), key.kind == "public") do |message|
+        @guard.notify("init:metrics", message)
+      end
+    end
+
+    # The batch: `{ interval: s, max_items: n, max_bytes: n }`. Anything outside becomes the limit, with a warning.
+    def batch
+      given = @given[:batch]
+      return DEFAULT_BATCH if given.nil?
+
+      unless given.is_a?(Hash)
+        @guard.notify("init:batch", "batch must be a Hash (interval, max_items, max_bytes); using the default.")
+        return DEFAULT_BATCH
+      end
+
+      given = given.transform_keys { |k| k.to_s.to_sym }
+      notes = []
+      unknown = given.keys - Batch.members
+      notes << "ignored: #{names(unknown)}" unless unknown.empty?
+      made = Batch.new(
+        within(given, :interval, 0.1, 60.0, notes).to_f,
+        within(given, :max_items, 1, DEFAULT_BATCH.max_items, notes).to_i,
+        within(given, :max_bytes, 1024, DEFAULT_BATCH.max_bytes, notes).to_i
+      )
+      @guard.notify("init:batch", "batch: #{notes.join("; ")}.") unless notes.empty?
+      made
+    end
+
+    # The number `name` of the batch between `low` and `high`, and in `notes` whatever could not be used.
+    def within(given, name, low, high, notes)
+      value = given[name]
+      default = DEFAULT_BATCH[name]
+      return default if value.nil?
+
+      unless value.is_a?(Numeric) && value.to_f.finite?
+        notes << "#{name} is not a number, using #{default}"
+        return default
+      end
+
+      bound = value.clamp(low, high)
+      notes << "#{name} #{value} is outside #{low} to #{high}, using #{bound}" if bound != value
+      bound
+    end
+  end
+end

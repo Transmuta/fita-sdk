@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FitaSh/FitaSh.csproj" />
+    <Project Path="src/FitaSh.Extensions.Logging/FitaSh.Extensions.Logging.csproj" />
+    <Project Path="src/FitaSh.AspNetCore/FitaSh.AspNetCore.csproj" />
+    <Project Path="src/FitaSh.Tracing/FitaSh.Tracing.csproj" />
+    <Project Path="src/FitaSh.Serilog/FitaSh.Serilog.csproj" />
+    <Project Path="src/FitaSh.NLog/FitaSh.NLog.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FitaSh.Tests/FitaSh.Tests.csproj" />
+    <Project Path="tests/FitaSh.Tracing.Tests/FitaSh.Tracing.Tests.csproj" />
+    <Project Path="tests/FitaSh.Logging.Tests/FitaSh.Logging.Tests.csproj" />
+    <Project Path="tests/fixtures/ProcessApp/ProcessApp.csproj" />
+  </Folder>
+  <Folder Name="/e2e/">
+    <Project Path="e2e/Scenario/Scenario.csproj" />
+  </Folder>
+</Solution>

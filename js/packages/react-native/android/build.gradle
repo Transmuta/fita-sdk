@@ -1,0 +1,37 @@
+// The native module of @fita-sh/react-native on Android: storage and sending for the JavaScript SDK, and
+// Fita's Android SDK (sh.fita:fita-android) inside, for crashes in native code. A TurboModule of the New
+// Architecture: React Native's codegen reads src/NativeFitaReactNative.ts and generates the
+// NativeFitaReactNativeSpec class that FitaModule extends. The Android Gradle Plugin and React Native's
+// plugin come from the app, and so does react-android, at the app's React Native version.
+apply plugin: "com.android.library"
+apply plugin: "com.facebook.react"
+
+def safeExtGet(prop, fallback) {
+    rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+}
+
+android {
+    namespace "sh.fita.reactnative"
+    compileSdk safeExtGet("compileSdkVersion", 36)
+    defaultConfig {
+        // the minimum of React Native 0.76, the oldest one the package accepts
+        minSdk safeExtGet("minSdkVersion", 24)
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+react {
+    jsRootDir = file("../src/")
+    libraryName = "FitaReactNativeSpec"
+    codegenJavaPackageName = "sh.fita.reactnative"
+}
+
+dependencies {
+    implementation "com.facebook.react:react-android"
+    // Fita's Android SDK, with no dependencies: from Maven Central (until it is there, from a local
+    // repository built from the android/ folder of fita-sdk, see the README)
+    implementation "sh.fita:fita-android:0.1.0"
+}

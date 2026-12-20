@@ -1,0 +1,8 @@
+# The end-to-end test app is a project apart from the js/ workspace: React Native and its tools do not go into
+# the packages' lockfile. The same rules: the 7-day quarantine and no install scripts.
+# node_modules is flat (hoisted), as React Native and its Gradle expect to find it.
+packages: []
+nodeLinker: hoisted
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude: []
+strictDepBuilds: true

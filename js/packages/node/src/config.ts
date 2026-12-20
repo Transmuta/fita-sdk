@@ -1,0 +1,123 @@
+/**
+ * The `init` options, read and checked: the environment wins over the code, a value that won't do becomes the default
+ * with a warning, and without a safe key and host there is no configuration at all (the SDK doesn't turn on).
+ */
+
+import { parseKey, regionHost, safeHost, type Key } from '../../shared/src/keys.ts';
+import {
+	batchOptions,
+	checkRegion,
+	fraction,
+	LEVELS,
+	readLevel,
+	type Batch
+} from '../../shared/src/options.ts';
+import { makePolicy, type Policy } from '../../shared/src/redact.ts';
+import { discoverRelease, discoverService, env } from './discover.ts';
+import type { Guard } from './guard.ts';
+import { metricsMode, type MetricsMode } from './metrics.ts';
+import type { Options } from './types.ts';
+
+export type Config = {
+	key: Key;
+	host: string;
+	service: string;
+	env: string;
+	release: string | undefined;
+	/** The weight (`LEVELS`) of the minimum log level. */
+	minLevel: number;
+	/** In `development`: writes to the console, and nothing goes out. */
+	dryRun: boolean;
+	beforeSend: Options['beforeSend'];
+	policy: Policy;
+	sampleRate: number | undefined;
+	batch: Batch;
+	bufferBytes: number;
+	metrics: MetricsMode;
+	flagsIntervalMs: number;
+	console: boolean;
+	captureUncaught: boolean;
+	flushOnExit: boolean;
+};
+
+const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
+const BUFFER_BYTES = 10 * 1024 * 1024;
+const FLAGS_INTERVAL_MS = 30_000;
+
+function readKey(o: Options, warn: Guard['warn']): Key | undefined {
+	const key = parseKey(env('FITA_KEY') ?? o.key);
+	if ('error' in key) {
+		warn('init:key', `${key.error}: the SDK stays off. Set FITA_KEY to the project's secret key.`);
+		return undefined;
+	}
+	if (key.kind === 'public')
+		warn(
+			'init:public',
+			'on the server, use the secret key (fita_…_sec_…): the public key can only send events and read flags, so logs and errors will be rejected.'
+		);
+	return key;
+}
+
+function readHost(o: Options, key: Key, warn: Guard['warn']): string | undefined {
+	const raw = env('FITA_HOST') ?? o.host;
+	const host = raw ? safeHost(raw) : regionHost(key.region);
+	if (host) return host;
+	warn(
+		'init:host',
+		'the host must use HTTPS (HTTP only for localhost): the key cannot cross the network unencrypted. The SDK stays off.'
+	);
+	return undefined;
+}
+
+function readSampleRate(o: Options, warn: Guard['warn']): number | undefined {
+	const raw = env('FITA_SAMPLE_RATE') ?? o.sampleRate;
+	const rate = fraction(raw);
+	if (raw !== undefined && rate === undefined)
+		warn('init:sampleRate', 'sampleRate must be a number from 0 to 1: using the default.');
+	return rate;
+}
+
+function readPolicy(o: Options, warn: Guard['warn']): Policy {
+	const policy = makePolicy(o.redact);
+	if (policy.refused.length > 0)
+		warn(
+			'init:allow',
+			`redact.allow cannot release ${policy.refused.join(', ')}: passwords, tokens, keys, authorization and cookies never leave the app.`
+		);
+	return policy;
+}
+
+/** The configuration, or `undefined` when the SDK can't turn on (the warning is already out). */
+export function readConfig(o: Options, warn: Guard['warn']): Config | undefined {
+	const key = readKey(o, warn);
+	if (!key) return undefined;
+	checkRegion(env('FITA_REGION') ?? o.region, key.region, (m) => warn('init:region', m));
+	const host = readHost(o, key, warn);
+	if (!host) return undefined;
+	const environment = env('FITA_ENV') ?? o.env ?? 'production';
+	return {
+		key,
+		host,
+		env: environment,
+		dryRun: environment === 'development',
+		minLevel:
+			LEVELS[
+				readLevel(env('FITA_LOG_LEVEL') ?? o.logLevel, environment, (m) => warn('init:logLevel', m))
+			],
+		sampleRate: readSampleRate(o, warn),
+		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m)),
+		policy: readPolicy(o, warn),
+		service: env('FITA_SERVICE') ?? o.service ?? discoverService(),
+		release: env('FITA_RELEASE') ?? o.release ?? discoverRelease(),
+		beforeSend: typeof o.beforeSend === 'function' ? o.beforeSend : undefined,
+		bufferBytes:
+			typeof o.bufferBytes === 'number' && o.bufferBytes > 0 ? o.bufferBytes : BUFFER_BYTES,
+		metrics: metricsMode(o.metrics, env('FITA_METRICS'), key.kind === 'public', (m) =>
+			warn('init:metrics', m)
+		),
+		flagsIntervalMs: o.flagsIntervalMs ?? FLAGS_INTERVAL_MS,
+		console: o.console !== false,
+		captureUncaught: o.captureUncaught !== false,
+		flushOnExit: o.flushOnExit !== false
+	};
+}

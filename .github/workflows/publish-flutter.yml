@@ -1,0 +1,95 @@
+# Publishing the Flutter SDK to pub.dev (fita_sh and fita_sh_logging). pub.dev asks for one tag per package, and
+# only accepts from here a package that already exists: the first version of each one goes out by hand.
+#
+# Two ways in, and only one publishes (docs/publishing.md):
+#   - the "Run workflow" button is the rehearsal: it builds and checks the packages, and keeps the result. It
+#     never publishes;
+#   - the fita_sh-vX.Y.Z or fita_sh_logging-vX.Y.Z tag publishes: it checks the gate (scripts/publish/gate.sh), runs
+#     all the checks, builds, and waits for a person to approve in the "publish" environment.
+# Only the last job has the identity pub.dev accepts. pub does not take a ready-made file: it sends the folder of
+# the tag's commit, the same one the previous job checked.
+name: publish-flutter
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['fita_sh-v[0-9]+.[0-9]+.[0-9]+', 'fita_sh_logging-v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-flutter
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # to read whether the "publish" environment asks for approval
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/publish/gate.sh "flutter" "${GITHUB_REF_NAME##*-v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # fita_sh brings the Android SDK and the iOS one
+      - run: scripts/publish/requires.sh flutter
+
+  tests:
+    needs: gate
+    uses: ./.github/workflows/flutter.yml
+
+  build:
+    needs: [tests]
+    # in the rehearsal the checks do not run (CI runs them every day); with the tag, it only goes on if they passed
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.tests.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, checked by its hash
+        working-directory: flutter
+        run: |
+          scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: checks it as pub.dev would receive it
+        working-directory: flutter
+        run: |
+          for p in fita_sh fita_sh_logging; do (cd "$p" && flutter pub get); done
+          scripts/packages.py
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, checked by its hash
+        working-directory: flutter
+        run: |
+          scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: sends it to pub.dev
+        run: |
+          cd "flutter/${GITHUB_REF_NAME%-v*}"
+          flutter pub get
+          PUB_TOKEN="$(../../scripts/publish/identity.sh https://pub.dev)"
+          export PUB_TOKEN
+          dart pub token add https://pub.dev --env-var PUB_TOKEN
+          flutter pub publish --force

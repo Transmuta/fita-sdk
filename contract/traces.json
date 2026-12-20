@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "about": "Trace sampling by trace_id. It applies to a trace with no parent and to one that arrives from outside with traceparent (the outside sampled flag does not decide); the child of a span from the same process follows its parent. The last 13 hexadecimal digits of the trace_id (52 bits) become the number n, and the trace is sampled if n < rate × 2^52. A rate of 1 or more samples everything; 0 or less, nothing. With the same cutoff in every language, two services with the same rate decide alike, and the one with the higher rate samples everything the one with the lower rate sampled. In names, the span name, the event name and the status message: they are text from the app or from the instrumentation, which often puts the URL in them, and they go through the same redaction as the attributes (redact.json, with the default policy). Each case applies to all three.",
+  "names": [
+    {
+      "name": "the secret in the URL that the instrumentation put in the name",
+      "input": "GET /cb?token=abc123&page=2",
+      "expected": "GET /cb?token=[redacted]&page=2"
+    },
+    {
+      "name": "Bearer",
+      "input": "recusou Bearer abc123def456",
+      "expected": "recusou Bearer [redacted]"
+    },
+    {
+      "name": "a bare JWT",
+      "input": "validates eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1XzQ5MzIifQ.c2lnbmF0dXJhLWRlLW1lbnRpcmE",
+      "expected": "validates [redacted]"
+    },
+    {
+      "name": "CPF",
+      "input": "consulta 529.982.247-25",
+      "expected": "consulta [redacted]"
+    },
+    {
+      "name": "the route template stays",
+      "input": "GET /pedidos/:id",
+      "expected": "GET /pedidos/:id"
+    },
+    {
+      "name": "the secret word with no value stays",
+      "input": "renews the bank token",
+      "expected": "renews the bank token"
+    }
+  ],
+  "cases": [
+    {
+      "trace_id": "00000000000000000000000000000000",
+      "rate": 0,
+      "expected": false,
+      "note": "rate 0 never samples, not even the lowest id"
+    },
+    {
+      "trace_id": "ffffffffffffffffffffffffffffffff",
+      "rate": 1,
+      "expected": true,
+      "note": "rate 1 always samples, even the highest id"
+    },
+    {
+      "trace_id": "00000000000000000000000000000000",
+      "rate": 0.000001,
+      "expected": true,
+      "note": "the lowest id is in at any rate above 0"
+    },
+    {
+      "trace_id": "00000000000000000007ffffffffffff",
+      "rate": 0.5,
+      "expected": true,
+      "note": "just below the 0.5 cutoff"
+    },
+    {
+      "trace_id": "00000000000000000008000000000000",
+      "rate": 0.5,
+      "expected": false,
+      "note": "exactly at the 0.5 cutoff: left out"
+    },
+    {
+      "trace_id": "fffffffffffffffffff7ffffffffffff",
+      "rate": 0.5,
+      "expected": true,
+      "note": "the first 19 digits do not count"
+    },
+    {
+      "trace_id": "00000000000000000001999999999999",
+      "rate": 0.1,
+      "expected": true,
+      "note": "just below the 0.1 cutoff (0.1 × 2^52 = 450359962737049.6)"
+    },
+    {
+      "trace_id": "0000000000000000000199999999999a",
+      "rate": 0.1,
+      "expected": false,
+      "note": "just above the 0.1 cutoff"
+    },
+    {
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "rate": 0.25,
+      "expected": false
+    },
+    {
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "rate": 0.75,
+      "expected": false
+    },
+    {
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "rate": 0.5,
+      "expected": false
+    },
+    {
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "rate": 0.6,
+      "expected": true
+    },
+    {
+      "trace_id": "724284bfc4492d1f728b7ee52015b21a",
+      "rate": 0.01,
+      "expected": false
+    },
+    {
+      "trace_id": "975b5abf3d8333102f98f413f5ca0e47",
+      "rate": 0.01,
+      "expected": false
+    },
+    {
+      "trace_id": "ade06cdd34198f19bd8b6b9867e14034",
+      "rate": 0.01,
+      "expected": false
+    },
+    {
+      "trace_id": "93acfcf98df948d745b4c8ae6e04806c",
+      "rate": 0.01,
+      "expected": false
+    },
+    {
+      "trace_id": "ba412c3340be272897c98ef8b7f401b1",
+      "rate": 0.1,
+      "expected": false
+    },
+    {
+      "trace_id": "84797bcc3d1b0e4ebe8f9ebe124dfe28",
+      "rate": 0.1,
+      "expected": false
+    },
+    {
+      "trace_id": "5701af0a13839911c9c015b3cf5acaae",
+      "rate": 0.1,
+      "expected": true
+    },
+    {
+      "trace_id": "035842d2b2e0d4ff60534b5020fee085",
+      "rate": 0.1,
+      "expected": false
+    },
+    {
+      "trace_id": "ed0814983ad3904ab1594eaea0744ab6",
+      "rate": 0.3,
+      "expected": false
+    },
+    {
+      "trace_id": "2116599ed9e7e336239ad23b160ed9ca",
+      "rate": 0.3,
+      "expected": false
+    },
+    {
+      "trace_id": "51e2a8a41402af90f6aa86d89eae43f7",
+      "rate": 0.3,
+      "expected": false
+    },
+    {
+      "trace_id": "d0beb1c23b0878a0df15dd9b4c2af0e1",
+      "rate": 0.3,
+      "expected": false
+    },
+    {
+      "trace_id": "0d790b94a1899094f38cc1536ae8a60b",
+      "rate": 0.5,
+      "expected": false
+    },
+    {
+      "trace_id": "e67076da7b17cc90febd751e2b05d942",
+      "rate": 0.5,
+      "expected": false
+    },
+    {
+      "trace_id": "131695d102169091abc0964eb3579b37",
+      "rate": 0.5,
+      "expected": true
+    },
+    {
+      "trace_id": "e37e4934c3139e1b043d5273eb5a8ad7",
+      "rate": 0.5,
+      "expected": false
+    },
+    {
+      "trace_id": "c8bf2a3d9b0feb01ebcb2d109c845657",
+      "rate": 0.9,
+      "expected": true
+    },
+    {
+      "trace_id": "cc3e5105c9967f2099a0437bd0920b2e",
+      "rate": 0.9,
+      "expected": true
+    },
+    {
+      "trace_id": "78f58f277b9af3bcb46a3c3235bc092c",
+      "rate": 0.9,
+      "expected": true
+    },
+    {
+      "trace_id": "d5ad778290961bfec5a4152e7072814b",
+      "rate": 0.9,
+      "expected": true
+    },
+    {
+      "trace_id": "9d115334ee81365172a8df4f07b273ab",
+      "rate": 0.99,
+      "expected": true
+    },
+    {
+      "trace_id": "5b7a74edc8bb8475b113f4c88d77edc9",
+      "rate": 0.99,
+      "expected": true
+    },
+    {
+      "trace_id": "c636537b8209c65287609d667655d977",
+      "rate": 0.99,
+      "expected": true
+    },
+    {
+      "trace_id": "9b608da8ab62b820b3668aebb4ad45f9",
+      "rate": 0.99,
+      "expected": true
+    }
+  ]
+}

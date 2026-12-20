@@ -1,0 +1,144 @@
+# The Fita SDK for Python. The main package only uses the standard library; traces are in the `tracing`
+# extra, through the app's OpenTelemetry, within a version range.
+[project]
+name = "fita-sh"
+version = "0.1.1"
+description = "The Fita SDK for Python: logs, errors, metrics, traces, analytics and feature flags. No dependencies."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = [
+    "fita",
+    "logs",
+    "errors",
+    "error-tracking",
+    "metrics",
+    "tracing",
+    "feature-flags",
+    "analytics",
+    "observability",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: System :: Logging",
+    "Topic :: System :: Monitoring",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# Traces: only OpenTelemetry's api and sdk (the WSGI, ASGI and urllib instrumentation is ours, in
+# `fita/_otel*.py`). OpenTelemetry belongs to the app: a version range, and whoever uses it updates it in
+# their normal flow. CI tests the minimum (the one in the lock) and the newest the range and the
+# quarantine allow.
+tracing = [
+    "opentelemetry-api>=1.46.1,<2",
+    "opentelemetry-sdk>=1.46.1,<2",
+]
+
+[project.scripts]
+# `fita-run python app.py` (or `fita-run gunicorn app:app`): turns the SDK on from the environment, without
+# touching the app's code, like `opentelemetry-instrument`
+fita-run = "fita.run:main"
+
+[project.urls]
+Homepage = "https://fita.sh/docs/sdk"
+Documentation = "https://fita.sh/docs/sdk"
+Repository = "https://github.com/Transmuta/fita-sdk"
+
+[dependency-groups]
+# The integrations, tested against the real libraries. Nothing here goes in the package: each integration
+# (`fita.django`, `fita.flask`…) only imports the library the app itself already has. Each supported Django
+# version lives in its own group, which does not mix with the others; everything else uses the newest one
+# (Flask, FastAPI and Starlette only support the latest).
+test = [
+    "flask>=3.1,<3.2",
+    "flask-login>=0.6,<0.7",
+    "fastapi>=0.165,<0.166; python_version >= '3.11'",
+    # the newest FastAPI needs Python 3.11; on 3.10, the last one that still runs on it
+    "fastapi>=0.161,<0.162; python_version < '3.11'",
+    "httpx>=0.29,<0.30",
+    "celery>=5.7,<5.8",
+    "rq>=3.0,<3.2",
+    "fakeredis>=2.41,<2.42",
+    "structlog>=26.1,<27",
+    "loguru>=0.8,<0.9",
+    "requests>=2.34,<3",
+    "urllib3>=2.8,<3",
+    "sqlalchemy>=2.1,<2.2; python_version >= '3.11'",
+    "opentelemetry-instrumentation-requests>=0.67b1,<0.68",
+    "opentelemetry-instrumentation-httpx>=0.67b1,<0.68",
+    "opentelemetry-instrumentation-urllib3>=0.67b1,<0.68",
+    "opentelemetry-instrumentation-redis>=0.67b1,<0.68",
+    "opentelemetry-instrumentation-sqlalchemy>=0.67b1,<0.68; python_version >= '3.11'",
+]
+django-5-2 = ["django>=5.2,<5.3"]
+django-6-0 = ["django>=6.0,<6.1; python_version >= '3.12'"]
+django-6-1 = ["django>=6.1,<6.2; python_version >= '3.12'"]
+# The tools for working on the SDK: the formatter and linter (ruff), types (mypy, because the package
+# publishes its own, `py.typed`) and test coverage
+dev = ["coverage==7.18.0; python_version >= '3.11'", "mypy==2.4.1", "ruff==0.17.7"]
+
+[build-system]
+requires = ["uv_build==0.13.15"]
+build-backend = "uv_build"
+
+[tool.uv]
+# The quarantine: nothing published less than 7 days ago gets into the lock. When you bump a version, move
+# this date along, always to one week before the day of the change.
+exclude-newer = "2026-12-13T00:00:00Z"
+default-groups = []
+conflicts = [[{ group = "django-5-2" }, { group = "django-6-0" }, { group = "django-6-1" }]]
+
+[tool.uv.build-backend]
+module-name = "fita"
+
+# The formatter and linter: `uv run ruff format` and `uv run ruff check`
+[tool.ruff]
+line-length = 120
+src = ["src"]
+# ruff also formats code inside Markdown, and the README is written by hand
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "C4", "PIE", "RUF"]
+allowed-confusables = ["×"]
+
+[tool.ruff.lint.per-file-ignores]
+# each test class's options are attributes of the class, and nobody changes them
+"tests/*" = ["RUF012"]
+
+# The package's types, which users get through `py.typed`: `uv run mypy`
+[tool.mypy]
+packages = ["fita"]
+strict = true
+python_version = "3.10"
+
+[[tool.mypy.overrides]]
+# Django does not publish types, and tomllib only exists from Python 3.11 on
+module = ["django.*", "tomllib"]
+ignore_missing_imports = true
+
+# Coverage: `uv run coverage run -m unittest discover -s tests -t .`, `coverage combine` and
+# `coverage report`. What runs in a subprocess (`fita-run`, the end of the process, the worker) counts too.
+[tool.coverage.run]
+source_pkgs = ["fita"]
+branch = true
+parallel = true
+patch = ["subprocess", "execv", "_exit"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+# the floor, with branches: the measurement of 2026-12-19, rounded down
+fail_under = 97

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ASP.NET Core: the shared framework (Microsoft.AspNetCore.App), which the web app already has, and
+       the two Fita packages. No third-party packages. -->
+  <PropertyGroup>
+    <PackageId>FitaSh.AspNetCore</PackageId>
+    <RootNamespace>FitaSh.AspNetCore</RootNamespace>
+    <Description>Fita in ASP.NET Core: builder.Services.AddFita() and app.UseFita().</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FitaSh/FitaSh.csproj" />
+    <ProjectReference Include="../FitaSh.Extensions.Logging/FitaSh.Extensions.Logging.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The app of the process tests: the unhandled error, the normal end and SIGTERM, in a real process. -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <UseMicrosoftTestingPlatformRunner>false</UseMicrosoftTestingPlatformRunner>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/FitaSh/FitaSh.csproj" />
+  </ItemGroup>
+</Project>

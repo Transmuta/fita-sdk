@@ -1,0 +1,17 @@
+# The app of the end-to-end test (e2e/flutter.sh, at the root of the repository): a real app, built in release and
+# installed on the emulator, which turns the SDK on the way a customer's app would and runs the steps of the
+# scenario with only what the test passes to it. It is not published.
+name: fita_scenario
+description: The app of the end-to-end test of Fita's Flutter SDK.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.44.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  fita_sh:
+    path: ../fita_sh

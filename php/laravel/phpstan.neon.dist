@@ -1,0 +1,11 @@
+# The static analyzer (development only) over what the packages have for Laravel, which is only installed
+# here: vendor/bin/phpstan
+parameters:
+    level: 8
+    paths:
+        - ../fita/src/Laravel
+        - ../fita-tracing/src/Laravel
+    phpVersion:
+        min: 80200
+        max: 80600
+    treatPhpDocTypesAsCertain: false

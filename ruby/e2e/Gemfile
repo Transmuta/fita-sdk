@@ -1,0 +1,14 @@
+# frozen_string_literal: true
+
+# The end-to-end test app (e2e/README.md at the root): a real customer of the SDK, with both Fita gems and the
+# app's own OpenTelemetry, which it sets up with Fita's processor and the Net::HTTP instrumentation. The HTTP
+# server is the scenario's own, on `socket`, from the standard library. Everything is locked in Gemfile.lock,
+# past the 7-day quarantine.
+source "https://rubygems.org"
+
+gem "fita-sh", path: "../fita-sh"
+gem "fita-sh-tracing", path: "../fita-sh-tracing"
+gem "logger", "1.7.0"
+gem "opentelemetry-api", "1.11.1"
+gem "opentelemetry-instrumentation-net_http", "0.30.0"
+gem "opentelemetry-sdk", "1.13.1"

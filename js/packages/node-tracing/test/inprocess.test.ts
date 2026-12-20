@@ -1,0 +1,315 @@
+// Tracing without another process: what comes out of the exporter and of the link with the main package when
+// something around them fails. The whole path, with `--import` and the libraries, is in tracing.test.ts.
+import { SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
+import type { Instrumentation } from '@opentelemetry/instrumentation';
+import type { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { makePolicy, redact } from '../../shared/src/redact.ts';
+import { registry, SINK, TRACING, type SpanSink } from '../../shared/src/tracing-link.ts';
+import { FitaExporter } from '../src/exporter.ts';
+import {
+	fitaSpanProcessor,
+	installedInstrumentations,
+	KNOWN_INSTRUMENTATIONS,
+	startTracing,
+	type Tracing
+} from '../src/index.ts';
+import { TraceBuffer } from '../src/sampling.ts';
+import { sampleRate, warn } from '../src/sink.ts';
+
+type Sent = {
+	resource: { attributes: { key: string }[] };
+	scopeSpans: { scope: { name: string }; spans: Record<string, unknown>[] }[];
+};
+let sent: Sent[];
+let warnings: string[];
+let tracing: Tracing | undefined;
+
+function publishSink(o: Partial<SpanSink> = {}): void {
+	registry[SINK] = {
+		sendSpans: (spans) => void sent.push(spans as Sent),
+		clean: (attributes) => attributes,
+		resource: () => ({ service: 'shop', env: 'production', release: 'v1' }),
+		sampleRate: () => undefined,
+		warn: (_topic, message) => warnings.push(message),
+		...o
+	};
+}
+const spansSent = () => sent.flatMap((s) => s.scopeSpans.flatMap((scope) => scope.spans));
+const tracer = () => trace.getTracer('test', '1.0');
+
+beforeEach(() => {
+	sent = [];
+	warnings = [];
+	vi.stubEnv('FITA_SAMPLE_RATE', undefined);
+});
+afterEach(async () => {
+	await tracing?.shutdown();
+	tracing = undefined;
+	delete registry[SINK];
+	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
+});
+
+test('the password of an object that became text does not go out in the name, the status, the event or the attribute', async () => {
+	publishSink({ clean: (a) => redact(a, makePolicy()) as Record<string, unknown> });
+	tracing = startTracing({ instrumentations: [] });
+	const json = '{"password":"must-not-leak"}';
+	const span = tracer().startSpan(`POST ${json}`, { attributes: { body: json } });
+	span.addEvent(json, { body: json });
+	span.setStatus({ code: 2, message: json });
+	span.recordException(new Error(json));
+	span.end();
+	await registry[TRACING]!.flush!();
+	const all = JSON.stringify(spansSent());
+	expect(all).not.toContain('must-not-leak');
+	expect(all.split('[redacted]').length).toBeGreaterThanOrEqual(7);
+});
+
+describe('the span linked to the main package', () => {
+	beforeEach(() => {
+		publishSink();
+		tracing = startTracing({ instrumentations: [] });
+	});
+
+	test("the user and the flag go on the current span and on the request's, and go out with the service", async () => {
+		tracer().startActiveSpan('GET /order', { kind: SpanKind.SERVER }, (root) => {
+			tracer().startActiveSpan('charge', (child) => {
+				registry[TRACING]!.onUser('u1');
+				registry[TRACING]!.onFlag('checkout', 'new');
+				child.end();
+			});
+			root.end();
+		});
+		await registry[TRACING]!.flush!();
+		const spans = spansSent();
+		expect(spans.map((s) => s['name'])).toEqual(['charge', 'GET /order']);
+		for (const span of spans)
+			expect(span['attributes']).toEqual(
+				expect.arrayContaining([
+					{ key: 'enduser.id', value: { stringValue: 'u1' } },
+					{ key: 'flag.checkout', value: { stringValue: 'new' } }
+				])
+			);
+		expect(spans[0]!['parentSpanId']).toBe(spans[1]!['spanId']);
+		expect(sent[0]!.resource.attributes.map((a) => a.key)).toContain('service.version');
+	});
+
+	test('outside a span, nothing to note and nothing to refer to', () => {
+		const bridge = registry[TRACING]!;
+		expect(bridge.current()).toBeUndefined();
+		expect(() => {
+			bridge.onUser('u1');
+			bridge.onFlag('a', 'b');
+			bridge.onError(new Error('x'));
+		}).not.toThrow();
+	});
+
+	test.each<[string, () => unknown, string]>([
+		['an error', () => new Error('gateway down'), 'gateway down'],
+		['a text', () => 'gateway down', 'gateway down'],
+		['what does not become text', () => Object.create(null) as unknown, '[unreadable]'],
+		[
+			'an error that throws when read',
+			() =>
+				Object.defineProperty(new Error(), 'message', {
+					get() {
+						throw new Error('unreadable');
+					}
+				}),
+			'[unreadable]'
+		]
+	])('%s marks the span with an error, and the span closes', async (_name, make, message) => {
+		tracer().startActiveSpan('charge', (span) => {
+			registry[TRACING]!.onError(make());
+			span.end();
+		});
+		await registry[TRACING]!.flush!();
+		expect(spansSent()[0]!['status']).toEqual({ code: SpanStatusCode.ERROR, message });
+	});
+
+	test("the SDK's own request does not become a span", async () => {
+		registry[TRACING]!.suppress(() => tracer().startSpan('POST /v1/logs').end());
+		await registry[TRACING]!.flush!();
+		expect(spansSent()).toEqual([]);
+	});
+
+	test('turning it on again returns the one already on', () => {
+		expect(startTracing()).toBe(tracing);
+	});
+});
+
+describe('an instrumentation that breaks', () => {
+	test('when turning on is left out with a warning, and tracing turns on with the rest', async () => {
+		publishSink();
+		const broken = {
+			instrumentationName: 'broken',
+			setTracerProvider() {
+				throw new Error('defect');
+			}
+		} as unknown as Instrumentation;
+		tracing = startTracing({ instrumentations: [broken, null as unknown as Instrumentation] });
+		expect(warnings.join()).toContain(
+			'the instrumentation broken did not turn on, and is left out: defect'
+		);
+		tracer().startSpan('carries on').end();
+		await registry[TRACING]!.flush!();
+		expect(spansSent()).toHaveLength(1);
+	});
+
+	test('one that is not installed, one that does not export the class and one that does not load', () => {
+		publishSink();
+		expect(
+			installedInstrumentations([
+				['package-that-does-not-exist', 'X'],
+				['node:path', 'NotThere'],
+				// the class exists, and its constructor throws without the arguments
+				['node:fs', 'ReadStream'],
+				// the file exists and isn't a module
+				['@opentelemetry/api/package.json', 'X']
+			])
+		).toEqual([]);
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]).toContain('the instrumentation node:fs did not turn on');
+		const express = installedInstrumentations(KNOWN_INSTRUMENTATIONS.slice(0, 1));
+		expect(express.map((i) => i.instrumentationName)).toEqual([
+			'@opentelemetry/instrumentation-express'
+		]);
+	});
+});
+
+describe('the exporter', () => {
+	const span = (name: string, o: object = {}) =>
+		({
+			name,
+			kind: SpanKind.INTERNAL,
+			spanContext: () => ({ traceId: 'a'.repeat(32), spanId: 'b'.repeat(16), traceFlags: 1 }),
+			startTime: [1, 0],
+			endTime: [2, 5],
+			status: { code: 0 },
+			attributes: {
+				text: 'a',
+				truth: true,
+				integer: 7,
+				fraction: 0.5,
+				list: ['a', {}],
+				nothing: null
+			},
+			events: [],
+			instrumentationScope: { name: 'test' },
+			...o
+		}) as unknown as ReadableSpan;
+
+	test('before fita.init it keeps up to 2,000, the newest, and then delivers them', () => {
+		const exporter = new FitaExporter();
+		const done = vi.fn();
+		exporter.export(
+			Array.from({ length: 2100 }, (_, i) => span(`${i}`)),
+			done
+		);
+		publishSink();
+		exporter.export([span('new')], done);
+		const names = spansSent().map((s) => s['name']);
+		expect([names.length, names[0], names.at(-1)]).toEqual([2001, '100', 'new']);
+		exporter.export([span('other')], done);
+		expect(spansSent()).toHaveLength(2002);
+		expect(done.mock.calls).toEqual([[{ code: 0 }], [{ code: 0 }], [{ code: 0 }]]);
+	});
+
+	test('a span that cannot be converted is left out, and the others in the batch go', () => {
+		publishSink();
+		new FitaExporter().export([span('good'), span('no time', { startTime: [NaN, 0] })], () => {});
+		expect(spansSent().map((s) => s['name'])).toEqual(['good']);
+		expect(spansSent()[0]!['attributes']).toEqual([
+			{ key: 'text', value: { stringValue: 'a' } },
+			{ key: 'truth', value: { boolValue: true } },
+			{ key: 'integer', value: { intValue: '7' } },
+			{ key: 'fraction', value: { doubleValue: 0.5 } },
+			{ key: 'list', value: { arrayValue: { values: [{ stringValue: 'a' }] } } }
+		]);
+	});
+
+	test('a main package that breaks takes nothing down, and the next batch goes', () => {
+		publishSink({
+			resource: () => {
+				throw new Error('defect');
+			}
+		});
+		const exporter = new FitaExporter();
+		const done = vi.fn();
+		exporter.export([span('lost')], done);
+		publishSink();
+		exporter.export([span('next')], done);
+		expect(done).toHaveBeenCalledTimes(2);
+		expect(spansSent().map((s) => s['name'])).toEqual(['next']);
+	});
+});
+
+test('a defect in the next processor does not reach the app, nor leaves the trace stuck', () => {
+	const next = {
+		onStart() {},
+		onEnd() {
+			throw new Error('defect');
+		},
+		forceFlush: () => Promise.resolve(),
+		shutdown: () => Promise.resolve()
+	} as unknown as SpanProcessor;
+	const buffer = new TraceBuffer(next, () => {});
+	const span = {
+		spanContext: () => ({ traceId: 't', spanId: 'r', traceFlags: 0 }),
+		status: { code: SpanStatusCode.ERROR },
+		attributes: {},
+		events: []
+	} as unknown as ReadableSpan & Parameters<SpanProcessor['onStart']>[0];
+	expect(() => {
+		buffer.onStart(span, {} as never);
+		buffer.onEnd(span);
+	}).not.toThrow();
+	expect(buffer.size).toBe(0);
+});
+
+test('an extra processor gives back, when turned off, the link that was there before', async () => {
+	const first = fitaSpanProcessor();
+	const bridge = registry[TRACING];
+	const second = fitaSpanProcessor();
+	expect(registry[TRACING]).not.toBe(bridge);
+	await second.forceFlush();
+	await second.shutdown();
+	expect(registry[TRACING]).toBe(bridge);
+	await first.shutdown();
+	expect(registry[TRACING]).toBeUndefined();
+});
+
+describe('the sampled fraction', () => {
+	test('FITA_SAMPLE_RATE, then init, then the option, and 1 with none', () => {
+		expect(sampleRate(undefined)).toBe(1);
+		expect(sampleRate(0.3)).toBe(0.3);
+		publishSink({ sampleRate: () => 0.2 });
+		expect(sampleRate(0.3)).toBe(0.2);
+		vi.stubEnv('FITA_SAMPLE_RATE', '0.1');
+		expect(sampleRate(0.3)).toBe(0.1);
+	});
+
+	test('a main package of another version, without the function or with it broken, does not get in the way', () => {
+		publishSink({
+			sampleRate: () => {
+				throw new Error('defect');
+			}
+		});
+		expect(sampleRate(0.3)).toBe(0.3);
+		delete registry[SINK]!.sampleRate;
+		expect(sampleRate(0.3)).toBe(0.3);
+	});
+});
+
+test('before init, the warning goes to stderr, once a minute per topic', () => {
+	const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+	warn('a-topic', 'wait');
+	warn('a-topic', 'wait');
+	expect(write.mock.calls).toEqual([['[fita] wait\n']]);
+	write.mockImplementation(() => {
+		throw new Error('no stderr');
+	});
+	expect(() => warn('another-topic', 'x')).not.toThrow();
+});

@@ -1,0 +1,27 @@
+{
+	"name": "fita-sdk-js",
+	"private": true,
+	"type": "module",
+	"packageManager": "pnpm@12.9.1",
+	"engines": {
+		"node": ">=22.18"
+	},
+	"scripts": {
+		"build": "pnpm -r --filter ./packages/node --filter ./packages/node-tracing --filter ./packages/browser --filter ./packages/browser-replay --filter ./packages/tag --filter ./packages/react-native build",
+		"test": "vitest run",
+		"check": "tsc -p tsconfig.json --noEmit",
+		"format": "prettier --write .",
+		"lint": "prettier --check . && node packages/lint/node_modules/eslint/bin/eslint.js .",
+		"test:coverage": "vitest run --coverage"
+	},
+	"devDependencies": {
+		"@types/node": "22.20.8",
+		"@vitest/coverage-v8": "5.1.2",
+		"happy-dom": "21.0.4",
+		"playwright-core": "1.66.0",
+		"prettier": "3.10.2",
+		"tsdown": "0.23.10",
+		"typescript": "7.0.2",
+		"vitest": "5.1.2"
+	}
+}

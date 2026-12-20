@@ -1,0 +1,1305 @@
+{
+  "version": 1,
+  "about": "The SDK's metrics: fita.metric(name, value, labels?, { type?, unit? }) and the automatic ones go through the same aggregator. In aggregate, each case is a list of calls in a new process and what goes out in each send ({ \"send\": true } closes a period; the end of the case closes one too): one point per series, never one per call. gauge keeps the last value; counter sums (only from zero up); histogram counts per bucket, with the upper bound included (buckets is { bucket index: count }, and bounds gives the bounds by unit). Without type, the one the metric already has applies; the first time, gauge. A type different from the first is ignored, and the first applies. A value that is not a finite number, and a negative one in counter and histogram, is left out. The series is the name plus the labels, already redacted by redact.json and truncated. Numbers and booleans become text before redaction: a CPF given as a number is removed like a written one. The label name is redacted like a field name. After a send, the period starts over from zero: a series with no calls does not go out. In limits, the caps: a new series beyond series_per_metric or series is added to the metric's { \"otel.metric.overflow\": \"true\" } series (counter and histogram) or left out (gauge); the series without labels always fits; a new name beyond names is left out. The count of known series starts over every forget_hours. A case may bring smaller limits. In mode, what the metrics option and the FITA_METRICS variable turn on. In requests, the labels of the http.server.request.duration point. The order of the points does not matter.",
+  "interval_seconds": 60,
+  "limits": {
+    "names": 1000,
+    "series_per_metric": 500,
+    "series": 2000,
+    "forget_hours": 24,
+    "labels": 20,
+    "name_length": 200,
+    "label_name_length": 100,
+    "label_value_length": 200
+  },
+  "bounds": {
+    "s": [
+      0.005,
+      0.01,
+      0.025,
+      0.05,
+      0.075,
+      0.1,
+      0.25,
+      0.5,
+      0.75,
+      1,
+      2.5,
+      5,
+      7.5,
+      10
+    ],
+    "By": [
+      1024,
+      4096,
+      16384,
+      65536,
+      262144,
+      1048576,
+      4194304,
+      16777216,
+      67108864,
+      268435456,
+      1073741824
+    ],
+    "default": [
+      0,
+      5,
+      10,
+      25,
+      50,
+      75,
+      100,
+      250,
+      500,
+      750,
+      1000,
+      2500,
+      5000,
+      7500,
+      10000
+    ]
+  },
+  "mode": [
+    {
+      "expected": "all",
+      "note": "with no option and no variable, on"
+    },
+    {
+      "option": "app",
+      "expected": "app",
+      "note": "only the ones from fita.metric"
+    },
+    {
+      "option": "off",
+      "expected": "off"
+    },
+    {
+      "option": false,
+      "expected": "off"
+    },
+    {
+      "option": true,
+      "expected": "all"
+    },
+    {
+      "option": "off",
+      "env": "all",
+      "expected": "all",
+      "note": "the variable wins over the code"
+    },
+    {
+      "env": "false",
+      "expected": "off"
+    },
+    {
+      "env": "true",
+      "expected": "all"
+    },
+    {
+      "env": "APP",
+      "expected": "app",
+      "note": "case insensitive"
+    },
+    {
+      "env": "talvez",
+      "expected": "all",
+      "note": "unknown value: the default, with a warning"
+    },
+    {
+      "option": "app",
+      "env": "talvez",
+      "expected": "app",
+      "note": "unknown variable value: the option applies, with a warning"
+    },
+    {
+      "public_key": true,
+      "expected": "off",
+      "note": "the public key does not send metrics"
+    },
+    {
+      "public_key": true,
+      "env": "all",
+      "expected": "off"
+    }
+  ],
+  "aggregate": [
+    {
+      "name": "without type, the gauge keeps the last value",
+      "calls": [
+        {
+          "name": "fila",
+          "value": 3
+        },
+        {
+          "name": "fila",
+          "value": 9
+        },
+        {
+          "name": "fila",
+          "value": 7
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 7
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the counter sums the calls into a single point",
+      "calls": [
+        {
+          "name": "pedidos",
+          "value": 1,
+          "type": "counter"
+        },
+        {
+          "name": "pedidos",
+          "value": 1,
+          "type": "counter"
+        },
+        {
+          "name": "pedidos",
+          "value": 3,
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "pedidos",
+            "type": "counter",
+            "unit": "",
+            "labels": {},
+            "value": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "without type, the one the metric already has applies",
+      "calls": [
+        {
+          "name": "pedidos",
+          "value": 1,
+          "type": "counter"
+        },
+        {
+          "name": "pedidos",
+          "value": 1
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "pedidos",
+            "type": "counter",
+            "unit": "",
+            "labels": {},
+            "value": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a type different from the first is ignored",
+      "calls": [
+        {
+          "name": "fila",
+          "value": 4
+        },
+        {
+          "name": "fila",
+          "value": 5,
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 5
+          }
+        ]
+      ]
+    },
+    {
+      "name": "an unknown type counts as if it were missing",
+      "calls": [
+        {
+          "name": "fila",
+          "value": 4,
+          "type": "summary"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 4
+          }
+        ]
+      ]
+    },
+    {
+      "name": "each combination of labels is a series, regardless of order",
+      "calls": [
+        {
+          "name": "pedidos",
+          "value": 1,
+          "labels": {
+            "gateway": "pix",
+            "shop": "a"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "pedidos",
+          "value": 1,
+          "labels": {
+            "shop": "a",
+            "gateway": "pix"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "pedidos",
+          "value": 1,
+          "labels": {
+            "gateway": "boleto",
+            "shop": "a"
+          },
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "pedidos",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "gateway": "pix",
+              "shop": "a"
+            },
+            "value": 2
+          },
+          {
+            "name": "pedidos",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "gateway": "boleto",
+              "shop": "a"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the histogram counts per bucket, with the upper bound included",
+      "calls": [
+        {
+          "name": "cobranca",
+          "value": 5,
+          "type": "histogram",
+          "unit": "ms"
+        },
+        {
+          "name": "cobranca",
+          "value": 5.5,
+          "type": "histogram",
+          "unit": "ms"
+        },
+        {
+          "name": "cobranca",
+          "value": 20000,
+          "type": "histogram",
+          "unit": "ms"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "cobranca",
+            "type": "histogram",
+            "unit": "ms",
+            "labels": {},
+            "count": 3,
+            "sum": 20010.5,
+            "buckets": {
+              "1": 1,
+              "2": 1,
+              "15": 1
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "in seconds, the buckets are the ones for requests",
+      "calls": [
+        {
+          "name": "cobranca",
+          "value": 0.005,
+          "type": "histogram",
+          "unit": "s"
+        },
+        {
+          "name": "cobranca",
+          "value": 0.25,
+          "type": "histogram",
+          "unit": "s"
+        },
+        {
+          "name": "cobranca",
+          "value": 12,
+          "type": "histogram",
+          "unit": "s"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "cobranca",
+            "type": "histogram",
+            "unit": "s",
+            "labels": {},
+            "count": 3,
+            "sum": 12.255,
+            "buckets": {
+              "0": 1,
+              "6": 1,
+              "14": 1
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "in bytes, the buckets go from 1 KB to 1 GB",
+      "calls": [
+        {
+          "name": "anexo",
+          "value": 2048,
+          "type": "histogram",
+          "unit": "By"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "anexo",
+            "type": "histogram",
+            "unit": "By",
+            "labels": {},
+            "count": 1,
+            "sum": 2048,
+            "buckets": {
+              "1": 1
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the unit comes from the first call that gives it",
+      "calls": [
+        {
+          "name": "fila",
+          "value": 1
+        },
+        {
+          "name": "fila",
+          "value": 2,
+          "unit": "itens"
+        },
+        {
+          "name": "fila",
+          "value": 3,
+          "unit": "outra"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "itens",
+            "labels": {},
+            "value": 3
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a negative value goes into the gauge, and not into the counter or the histogram",
+      "calls": [
+        {
+          "name": "saldo",
+          "value": -2
+        },
+        {
+          "name": "pedidos",
+          "value": 1,
+          "type": "counter"
+        },
+        {
+          "name": "pedidos",
+          "value": -1,
+          "type": "counter"
+        },
+        {
+          "name": "tempo",
+          "value": -1,
+          "type": "histogram"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "saldo",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": -2
+          },
+          {
+            "name": "pedidos",
+            "type": "counter",
+            "unit": "",
+            "labels": {},
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a value that is not a number and an empty name are left out",
+      "calls": [
+        {
+          "name": "fila",
+          "value": "7"
+        },
+        {
+          "name": "fila",
+          "value": null
+        },
+        {
+          "name": "",
+          "value": 1
+        },
+        {
+          "name": "   ",
+          "value": 1
+        },
+        {
+          "name": "ok",
+          "value": 1
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "ok",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the name loses its leading and trailing spaces",
+      "calls": [
+        {
+          "name": "  fila ",
+          "value": 1
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a number or boolean label becomes text; null, lists and objects are left out",
+      "calls": [
+        {
+          "name": "fila",
+          "value": 1,
+          "labels": {
+            "tentativa": 3,
+            "pago": true,
+            "nada": null,
+            "lista": [
+              1
+            ],
+            "objeto": {
+              "a": 1
+            }
+          }
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "",
+            "labels": {
+              "tentativa": "3",
+              "pago": "true"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a label named after a secret or a document goes out redacted, and merges the series",
+      "calls": [
+        {
+          "name": "logins",
+          "value": 1,
+          "labels": {
+            "token": "a"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "logins",
+          "value": 1,
+          "labels": {
+            "token": "b"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "logins",
+          "value": 1,
+          "labels": {
+            "cpf": "1"
+          },
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "logins",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "token": "[redacted]"
+            },
+            "value": 2
+          },
+          {
+            "name": "logins",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "cpf": "[redacted]"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a CPF in the label value and in the metric name goes out redacted",
+      "calls": [
+        {
+          "name": "compras 529.982.247-25",
+          "value": 1,
+          "labels": {
+            "quem": "529.982.247-25"
+          }
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "compras [redacted]",
+            "type": "gauge",
+            "unit": "",
+            "labels": {
+              "quem": "[redacted]"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a number label is redacted after becoming text, and merges the series",
+      "calls": [
+        {
+          "name": "consultas",
+          "value": 1,
+          "labels": {
+            "quem": 52998224725
+          },
+          "type": "counter"
+        },
+        {
+          "name": "consultas",
+          "value": 1,
+          "labels": {
+            "quem": 11144477735
+          },
+          "type": "counter"
+        },
+        {
+          "name": "consultas",
+          "value": 1,
+          "labels": {
+            "quem": 88231
+          },
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "consultas",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "quem": "[redacted]"
+            },
+            "value": 2
+          },
+          {
+            "name": "consultas",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "quem": "88231"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the label name goes through the same redaction",
+      "calls": [
+        {
+          "name": "consultas",
+          "value": 1,
+          "labels": {
+            "529.982.247-25": "a"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "consultas",
+          "value": 1,
+          "labels": {
+            "with Bearer abc123def456": "a"
+          },
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "consultas",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "[redacted]": "a"
+            },
+            "value": 1
+          },
+          {
+            "name": "consultas",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "with Bearer [redacted]": "a"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a credential in the label value goes out redacted",
+      "calls": [
+        {
+          "name": "consultas",
+          "value": 1,
+          "labels": {
+            "auth": "Bearer abc123def456"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "consultas",
+          "value": 1,
+          "labels": {
+            "auth": "Bearer 9f8e7d6c5b4a"
+          },
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "consultas",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "auth": "Bearer [redacted]"
+            },
+            "value": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "up to 20 labels, in name order",
+      "calls": [
+        {
+          "name": "fila",
+          "value": 1,
+          "labels": {
+            "l00": "x",
+            "l01": "x",
+            "l02": "x",
+            "l03": "x",
+            "l04": "x",
+            "l05": "x",
+            "l06": "x",
+            "l07": "x",
+            "l08": "x",
+            "l09": "x",
+            "l10": "x",
+            "l11": "x",
+            "l12": "x",
+            "l13": "x",
+            "l14": "x",
+            "l15": "x",
+            "l16": "x",
+            "l17": "x",
+            "l18": "x",
+            "l19": "x",
+            "l20": "x",
+            "l21": "x",
+            "l22": "x",
+            "l23": "x",
+            "l24": "x"
+          }
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "",
+            "labels": {
+              "l00": "x",
+              "l01": "x",
+              "l02": "x",
+              "l03": "x",
+              "l04": "x",
+              "l05": "x",
+              "l06": "x",
+              "l07": "x",
+              "l08": "x",
+              "l09": "x",
+              "l10": "x",
+              "l11": "x",
+              "l12": "x",
+              "l13": "x",
+              "l14": "x",
+              "l15": "x",
+              "l16": "x",
+              "l17": "x",
+              "l18": "x",
+              "l19": "x"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the name and the label value have a limit",
+      "calls": [
+        {
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "value": 1,
+          "labels": {
+            "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+          }
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "type": "gauge",
+            "unit": "",
+            "labels": {
+              "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a send starts the period over: the sum goes back to zero and an idle series does not go out",
+      "calls": [
+        {
+          "name": "pedidos",
+          "value": 2,
+          "type": "counter"
+        },
+        {
+          "name": "fila",
+          "value": 1
+        },
+        {
+          "send": true
+        },
+        {
+          "name": "pedidos",
+          "value": 3,
+          "type": "counter"
+        },
+        {
+          "send": true
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "pedidos",
+            "type": "counter",
+            "unit": "",
+            "labels": {},
+            "value": 2
+          },
+          {
+            "name": "fila",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 1
+          }
+        ],
+        [
+          {
+            "name": "pedidos",
+            "type": "counter",
+            "unit": "",
+            "labels": {},
+            "value": 3
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "beyond the metric's limit, the counter adds to the overflow series",
+      "limits": {
+        "series_per_metric": 2
+      },
+      "calls": [
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "1"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "2"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "3"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "4"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "1"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "p",
+          "value": 1,
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "p",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "u": "1"
+            },
+            "value": 2
+          },
+          {
+            "name": "p",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "u": "2"
+            },
+            "value": 1
+          },
+          {
+            "name": "p",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "otel.metric.overflow": "true"
+            },
+            "value": 2
+          },
+          {
+            "name": "p",
+            "type": "counter",
+            "unit": "",
+            "labels": {},
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "beyond the limit, the gauge is left out",
+      "limits": {
+        "series_per_metric": 1
+      },
+      "calls": [
+        {
+          "name": "m",
+          "value": 1,
+          "labels": {
+            "u": "1"
+          }
+        },
+        {
+          "name": "m",
+          "value": 2,
+          "labels": {
+            "u": "2"
+          }
+        },
+        {
+          "name": "m",
+          "value": 3
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "m",
+            "type": "gauge",
+            "unit": "",
+            "labels": {
+              "u": "1"
+            },
+            "value": 1
+          },
+          {
+            "name": "m",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 3
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the limit holds across sends: a known series comes back, a new one does not get in",
+      "limits": {
+        "series_per_metric": 1
+      },
+      "calls": [
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "1"
+          },
+          "type": "counter"
+        },
+        {
+          "send": true
+        },
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "2"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "p",
+          "value": 1,
+          "labels": {
+            "u": "1"
+          },
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "p",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "u": "1"
+            },
+            "value": 1
+          }
+        ],
+        [
+          {
+            "name": "p",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "otel.metric.overflow": "true"
+            },
+            "value": 1
+          },
+          {
+            "name": "p",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "u": "1"
+            },
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "the process limit adds up the labeled series of every metric",
+      "limits": {
+        "series": 2
+      },
+      "calls": [
+        {
+          "name": "a",
+          "value": 1,
+          "labels": {
+            "x": "1"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "b",
+          "value": 1,
+          "labels": {
+            "x": "1"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "c",
+          "value": 1,
+          "labels": {
+            "x": "1"
+          },
+          "type": "counter"
+        },
+        {
+          "name": "d",
+          "value": 1,
+          "type": "counter"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "a",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "x": "1"
+            },
+            "value": 1
+          },
+          {
+            "name": "b",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "x": "1"
+            },
+            "value": 1
+          },
+          {
+            "name": "c",
+            "type": "counter",
+            "unit": "",
+            "labels": {
+              "otel.metric.overflow": "true"
+            },
+            "value": 1
+          },
+          {
+            "name": "d",
+            "type": "counter",
+            "unit": "",
+            "labels": {},
+            "value": 1
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a new name beyond the name limit is left out",
+      "limits": {
+        "names": 1
+      },
+      "calls": [
+        {
+          "name": "a",
+          "value": 1
+        },
+        {
+          "name": "b",
+          "value": 1
+        },
+        {
+          "name": "a",
+          "value": 2
+        }
+      ],
+      "expected": [
+        [
+          {
+            "name": "a",
+            "type": "gauge",
+            "unit": "",
+            "labels": {},
+            "value": 2
+          }
+        ]
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "name": "the route is the template, not the URL",
+      "request": {
+        "method": "GET",
+        "route": "/pedidos/:id",
+        "status": 200
+      },
+      "expected": {
+        "http.request.method": "GET",
+        "http.route": "/pedidos/:id",
+        "http.response.status_code": "200"
+      }
+    },
+    {
+      "name": "with no known route, the label is not sent (never the URL)",
+      "request": {
+        "method": "GET",
+        "path": "/pedidos/88231",
+        "status": 404
+      },
+      "expected": {
+        "http.request.method": "GET",
+        "http.response.status_code": "404"
+      }
+    },
+    {
+      "name": "the method in uppercase",
+      "request": {
+        "method": "post",
+        "route": "/v1/checkout",
+        "status": 502
+      },
+      "expected": {
+        "http.request.method": "POST",
+        "http.route": "/v1/checkout",
+        "http.response.status_code": "502"
+      }
+    },
+    {
+      "name": "the unknown method",
+      "request": {
+        "method": "FOO",
+        "status": 405
+      },
+      "expected": {
+        "http.request.method": "_OTHER",
+        "http.response.status_code": "405"
+      }
+    },
+    {
+      "name": "the client gave up before the response: no status",
+      "request": {
+        "method": "GET",
+        "route": "/lento"
+      },
+      "expected": {
+        "http.request.method": "GET",
+        "http.route": "/lento"
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The NLog target: NLog belongs to the app, in a version range [minimum, 7.0), and the app moves up within
+       it whenever it wants. No other dependency besides FitaSh. -->
+  <PropertyGroup>
+    <PackageId>FitaSh.NLog</PackageId>
+    <RootNamespace>FitaSh.NLog</RootNamespace>
+    <Description>The NLog target for Fita: what the app already writes through NLog also goes to Fita.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- the minimum tested in CI; CI also tests the newest one the range and the quarantine allow -->
+    <NLogVersion Condition="'$(NLogVersion)' == ''">[5.0.0, 7.0.0)</NLogVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NLog" Version="$(NLogVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FitaSh/FitaSh.csproj" />
+  </ItemGroup>
+</Project>
