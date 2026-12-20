@@ -1,6 +1,6 @@
 {
 	"name": "@fita-sh/browser",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "The Fita SDK for the browser: product analytics, errors, logs and feature flags, with the public key.",
 	"license": "MIT",
 	"type": "module",
