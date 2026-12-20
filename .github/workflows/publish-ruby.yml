@@ -84,10 +84,13 @@ jobs:
           path: ${{ runner.temp }}/packages
       # the main one first: the tracing one asks for fita-sh
       - name: send to RubyGems
+        env:
+          # the RubyGems account that owns the gems, by its public id: creating a new gem requires saying whose it is
+          OWNER: '258792'
         run: |
           for gem in fita-sh fita-sh-tracing; do
             identity="$(scripts/publish/identity.sh rubygems.org)"
-            key="$(jq -n --arg jwt "$identity" '{jwt: $jwt}' | curl -fsS --json @- https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token | jq -er .rubygems_api_key)"
+            key="$(jq -n --arg jwt "$identity" --arg owner "$OWNER" '{jwt: $jwt, owner: $owner}' | curl -fsS --json @- https://rubygems.org/api/v1/oidc/trusted_publisher/exchange_token | jq -er .rubygems_api_key)"
             echo "::add-mask::$key"
             curl -sS --fail-with-body -H "Authorization: $key" -H 'Content-Type: application/octet-stream' \
               --data-binary "@$RUNNER_TEMP/packages/$gem.gem" https://rubygems.org/api/v1/gems

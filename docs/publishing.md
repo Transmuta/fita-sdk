@@ -62,7 +62,7 @@ In the ones that accept GitHub's identity, the data is always this: owner `Trans
 | Registry | Before the first version | After it |
 |---|---|---|
 | PyPI | the identity, as a *pending publisher* for `fita-sh` | |
-| RubyGems | the identity, as a *pending trusted publisher* for `fita-sh` and for `fita-sh-tracing` | |
+| RubyGems | the identity, as a *pending trusted publisher* for `fita-sh` and for `fita-sh-tracing`; the workflow says which account owns them (`OWNER`) | |
 | NuGet | nothing: the upload is through the site | ask for the `FitaSh` prefix to be reserved |
 | npm | a token valid for a few days in the environment, `NPM_TOKEN`: the identity can only be turned on for a package that exists | turn on the identity for each package, with the *stage* permission only, and **delete the token** here and there |
 | Hex | a key valid for a few days in the environment, `HEX_API_KEY`: the identity does not create a package | turn on the identity and **Staged publishing** for both packages, and **delete the key** here and there |
