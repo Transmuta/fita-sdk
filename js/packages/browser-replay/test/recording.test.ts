@@ -180,6 +180,75 @@ describe("the visit's timeline", () => {
 		]);
 	});
 
+	it('a page that is not recorded keeps nothing, not even its error, and the next one skips its view', async () => {
+		document.body.innerHTML = '<button id="buy">Buy</button>';
+		const handle = site.record({ ignorePages: ['/account/*'] })!;
+		await wait(50);
+		history.pushState({}, '', '/account/orders');
+		document.title = 'Orders';
+		handle.navigate();
+		document.body.innerHTML = '<p>card ending 4242</p>';
+		click(document.body, 10, 10);
+		handle.error('on the account page');
+		console.error('from the account page');
+		await wait(50);
+		history.pushState({}, '', '/payment');
+		document.title = 'Payment';
+		handle.navigate();
+		await site.sentAfter(20);
+		const chunks = await site.chunks();
+		expect(chunks.map((c) => [c.view, c['path']])).toEqual([
+			[0, '/cart'],
+			[2, '/payment']
+		]);
+		const sent = JSON.stringify(chunks);
+		for (const leak of ['account', '4242', 'Orders']) expect(sent).not.toContain(leak);
+	});
+
+	it('waiting for an error, an error on a page that is not recorded does not start recording', async () => {
+		openPage('https://shop.example/account/orders');
+		const handle = site.record({ sampleRate: 0, onError: 1, ignorePages: ['/account/*'] })!;
+		handle.error('on the account page');
+		handle.flush();
+		await wait(50);
+		expect(site.sent).toEqual([]);
+		// the next page that is recorded starts again, and an error there sends it
+		history.pushState({}, '', '/cart');
+		handle.navigate();
+		handle.error('on the cart');
+		handle.flush();
+		await vi.waitFor(() => expect(site.sent.length).toBeGreaterThan(0));
+		const chunks = await site.chunks();
+		expect(chunks.every((c) => c['path'] === '/cart')).toBe(true);
+		expect(JSON.stringify(chunks)).not.toContain('on the account page');
+	});
+
+	it('only record: the list from Fita wins over the code, and never record from both sides adds up', async () => {
+		const handle = site.record(
+			{ pages: ['/cart'], ignorePages: ['/payment'] },
+			{
+				settings: {
+					enabled: true,
+					sampleRate: undefined,
+					onError: undefined,
+					pages: ['/checkout/*', '/payment'],
+					ignorePages: ['/checkout/card']
+				}
+			}
+		)!;
+		for (const path of ['/checkout/address', '/checkout/card', '/payment', '/checkout/review']) {
+			await wait(20);
+			history.pushState({}, '', path);
+			handle.navigate();
+		}
+		await site.sentAfter(20);
+		// the cart, from the code's list, lost to Fita's; the card and the payment never record
+		expect((await site.chunks()).map((c) => [c.view, c['path']])).toEqual([
+			[1, '/checkout/address'],
+			[4, '/checkout/review']
+		]);
+	});
+
 	it("the site's request, with the URL redacted, and a failing one still fails for the site", async () => {
 		const real = window.fetch;
 		window.fetch = async (input, init) => {

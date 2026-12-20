@@ -27,6 +27,8 @@ Once loaded, `window.fita` is the whole client, as in the package: `fita.track`,
 | `data-replay-on-error`                                                   | the fraction of the others that start recording at the first error | `1`                          |
 | `data-mask-text`                                                         | `false` shows the page's text (form fields never leave)            | hidden                       |
 | `data-block-media`                                                       | `false` shows images and video                                     | hidden                       |
+| `data-replay-pages`                                                      | the only pages recorded, by path with `*`, comma separated         | all of them                  |
+| `data-replay-ignore-pages`                                               | the pages never recorded, likewise                                 | none                         |
 | `data-region`                                                            | the region (`br`, `us`, `de`); the key's is the one used           | the key's                    |
 | `data-service`                                                           | the site's name in logs and errors                                 | `browser`                    |
 | `data-log-level`                                                         | the minimum log level (`debug`, `info`, `warn`, `error`)           | `info` in production         |
@@ -36,7 +38,7 @@ Once loaded, `window.fita` is the whole client, as in the package: `fita.track`,
 | `data-breadcrumbs`                                                       | `off` sends errors without the page's last steps                   | with the steps               |
 | `data-batch-interval-ms`, `data-batch-max-items`, `data-batch-max-bytes` | the batch                                                          | `1000`, `100`, `61440`       |
 
-How much to record and how many traces to send is chosen in the Fita dashboard, on the connect data page (Conectar dados), under Analytics, without touching the tag: the choice made there wins over `data-replay-sample-rate` and `data-replay-on-error`. An `off` in the tag always applies.
+How much to record and how many traces to send is chosen in the Fita dashboard, on the connect data page (Conectar dados), under Analytics, without touching the tag: the choice made there wins over `data-replay-sample-rate`, `data-replay-on-error` and `data-replay-pages`, and the pages never recorded chosen there add up with `data-replay-ignore-pages`. An `off` in the tag always applies.
 
 ## The browser checks the file
 
