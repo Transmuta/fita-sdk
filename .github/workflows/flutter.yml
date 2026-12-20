@@ -5,8 +5,8 @@
 # the quarantine and what goes in each package.
 # There is no official Flutter image: the SDK is Google's archive, checked by the hash pinned in
 # flutter/scripts/flutter.sh. The actions are GitHub's own, pinned by commit hash, the token is read-only, the
-# checkout does not keep the credential and nothing uses a cache. The end-to-end test runs on an emulator,
-# outside CI (e2e/flutter.sh); iOS, on a Mac (flutter/e2e/IOS.md).
+# checkout does not keep the credential and nothing uses a cache. The end-to-end test runs on an Android
+# emulator, outside CI (e2e/flutter.sh); on the iOS simulator, here, against a stand-in for Fita (e2e/flutter-ios.sh).
 name: flutter
 
 on:
@@ -15,10 +15,10 @@ on:
   # by hand, in Actions > Run workflow
   workflow_dispatch:
   pull_request:
-    paths: ['flutter/**', 'android/fita-android/**', 'android/gradle/**', 'swift/Sources/**', 'contract/**', 'e2e/flutter.sh', '.github/workflows/flutter.yml']
+    paths: ['flutter/**', 'android/fita-android/**', 'android/gradle/**', 'swift/Sources/**', 'contract/**', 'e2e/flutter.sh', 'e2e/flutter-ios.sh', 'e2e/fake_fita.py', '.github/workflows/flutter.yml']
   push:
     branches: [main]
-    paths: ['flutter/**', 'android/fita-android/**', 'android/gradle/**', 'swift/Sources/**', 'contract/**', 'e2e/flutter.sh', '.github/workflows/flutter.yml']
+    paths: ['flutter/**', 'android/fita-android/**', 'android/gradle/**', 'swift/Sources/**', 'contract/**', 'e2e/flutter.sh', 'e2e/flutter-ios.sh', 'e2e/fake_fita.py', '.github/workflows/flutter.yml']
 
 permissions:
   contents: read
@@ -178,3 +178,27 @@ jobs:
         run: scripts/quarantine.py fita_sh/pubspec.lock fita_sh_logging/pubspec.lock e2e/pubspec.lock
       - name: what goes in each package, as it would go to pub.dev
         run: scripts/packages.py
+
+  ios:
+    name: the end-to-end test on the iOS simulator
+    runs-on: macos-latest
+    timeout-minutes: 40
+    # the iOS SDK is the published one, as a customer's app gets it: Flutter copies the plugin elsewhere, and the
+    # relative path to swift/ (FITA_SWIFT_LOCAL) does not reach it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, checked by its hash
+        run: |
+          flutter/scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: the scenario, the crash and the next launch, against a stand-in for Fita (e2e/fake_fita.py)
+        run: |
+          export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_RELEASE="run$GITHUB_RUN_ID"
+          e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" &
+          FITA_HOST=http://127.0.0.1:8480 e2e/flutter-ios.sh scenario
+          # nobody answers on this port: the errors stay on the device
+          FITA_HOST=http://127.0.0.1:8481 e2e/flutter-ios.sh crash
+          FITA_HOST=http://127.0.0.1:8480 e2e/flutter-ios.sh reopen
+          e2e/fake_fita.py check "$RUNNER_TEMP/fita" "$FITA_RELEASE" - "native crash $FITA_RELEASE"

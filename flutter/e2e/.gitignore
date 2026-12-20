@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# generated on the Mac by e2e/flutter-ios.sh (flutter create), with ios_runner/AppDelegate.swift
+/ios/

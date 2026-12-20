@@ -6,7 +6,7 @@ redaction, both errors, the user, the screen, the event and the exposure. What o
 errors, the screens, the symbols) stays for the real test.
 
     e2e/fake_fita.py serve <port> <folder>          # until it is stopped
-    e2e/fake_fita.py check <folder> <release> [crash type]
+    e2e/fake_fita.py check <folder> <release> [crash type, or -] [another error the app had to send...]
 """
 
 import gzip
@@ -55,7 +55,7 @@ def serve(port, folder):
     http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
-def check(folder, release, crash_type=None):
+def check(folder, release, crash_type=None, *also):
     sent = [json.loads(line) for line in (pathlib.Path(folder) / "sent.jsonl").read_text("utf-8").splitlines()]
     problems = []
 
@@ -94,11 +94,13 @@ def check(folder, release, crash_type=None):
     handled = error(f"gateway down {release}")
     expect("with its cause", any("database timeout" in str(v.get("value")) for v in handled["exception"]["values"]))
     crash = error(f"unhandled crash {release}")
-    if crash_type:
+    if crash_type and crash_type != "-":
         types = [v.get("type") for v in crash["exception"]["values"]]
         expect(f"of type {crash_type}", crash_type in types, types)
     expect("with a stack", any(v.get("stacktrace", {}).get("frames") for v in crash["exception"]["values"]))
     expect("with the release", crash.get("release") == release, crash.get("release"))
+    for message in also:
+        error(message)
 
     def event(**want):
         return [e for e in events if all(e.get(k) == v for k, v in want.items())]
@@ -120,7 +122,7 @@ if __name__ == "__main__":
     command, *rest = sys.argv[1:] or [""]
     if command == "serve" and len(rest) == 2:
         serve(int(rest[0]), rest[1])
-    elif command == "check" and len(rest) in (2, 3):
+    elif command == "check" and len(rest) >= 2:
         sys.exit(check(*rest))
     else:
         sys.exit(__doc__)
