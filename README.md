@@ -10,7 +10,7 @@ The packages that send logs, errors, traces, metrics and events to [Fita](https:
 | Python | `fita-sh` and the extra `fita-sh[tracing]` | `python` | published on PyPI (0.1.1) |
 | Elixir | `fita_sh`, and `fita_sh_tracing` (traces) | `elixir/fita_sh`, `elixir/fita_sh_tracing` | ready, not published |
 | PHP | `fita-sh/fita`, and `fita-sh/fita-tracing` (traces), through the mirrors `fita-php` and `fita-php-tracing` | `php/fita`, `php/fita-tracing` | ready, not published |
-| Ruby | `fita-sh`, and `fita-sh-tracing` (traces) | `ruby/fita-sh`, `ruby/fita-sh-tracing` | ready, not published |
+| Ruby | `fita-sh`, and `fita-sh-tracing` (traces) | `ruby/fita-sh`, `ruby/fita-sh-tracing` | published on RubyGems (0.1.0) |
 | Go | `fita.sh/go` (with `fitahttp` and `fitasql`), `fita.sh/go/tracing` (traces) and the integrations `fitazap`, `fitazerolog`, `fitagin` and `fitaecho`, through the mirror `fita-go` (one tag per module: `v0.1.0`, `tracing/v0.1.0`, `fitazap/v0.1.0`…) | `go`, `go/tracing`, `go/fita*` | ready, not published |
 | JVM (Java and Kotlin) | `sh.fita:fita`, and `sh.fita:fita-tracing` (traces), `fita-logback`, `fita-log4j2`, `fita-spring-boot-starter` and `fita-ktor` (integrations), on Maven Central | `java/fita`, `java/fita-tracing`, `java/fita-logback`, `java/fita-log4j2`, `java/fita-spring-boot-starter`, `java/fita-ktor` | ready, not published |
 | iOS (Swift) | `Fita`, and `FitaLogging` (the swift-log handler), through the mirrors `fita-swift` and `fita-swift-log` | `swift`, `swift/fita-swift-log` | ready, not published; compiles and passes its tests on the simulator in CI. The end-to-end test runs on Linux, and the one on the simulator (`e2e/IOS.md`) still has to run on a Mac |
