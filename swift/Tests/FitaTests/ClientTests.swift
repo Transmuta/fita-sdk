@@ -236,6 +236,22 @@ final class ClientTests: XCTestCase {
         _ = await second.close(timeout: 0.2)
     }
 
+    /// Whoever waited for the flags and turned the SDK off right away finds them on the next launch. With many flags,
+    /// because what can go wrong is the write entering the disk's queue only after it is ready.
+    func testCloseRightAfterTheFlagsKeepsThem() async {
+        for _ in 0..<5 {
+            let folder = temporaryFolder()
+            let transport = FakeTransport()
+            for i in 0..<3000 { transport.flags["flag-\(i)"] = ("on", "true") }
+            let client = started(transport, folder: folder)
+            let ready = await client.ready(timeout: 20)
+            XCTAssertTrue(ready)
+            _ = await client.close(timeout: 5)
+            let saved = FileManager.default.fileExists(atPath: folder.appendingPathComponent("flags.json").path)
+            XCTAssertTrue(saved, "the flags were not saved")
+        }
+    }
+
     func testReadyIsFalseWhenFlagsDoNotArrive() async {
         let transport = FakeTransport()
         transport.answer("/v1/flags", .retry(after: nil))

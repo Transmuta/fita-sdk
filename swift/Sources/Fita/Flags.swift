@@ -132,9 +132,7 @@ struct Flags {
         case .ok(let data):
             guard let body = JSON.parse(data), let flags = body["flags"] else { return false }
             let answers = Flags.parse(flags)
-            if accept(answers, generation: generation), scope.withLock({ $0.consent == .granted }) {
-                save(answers, key: key)
-            }
+            _ = accept(answers, generation: generation, saving: key)
         case .retry:
             return false
         case .refused(let status, _) where status == 401 || status == 403:
@@ -149,10 +147,13 @@ struct Flags {
     }
 
     /// Replaces the answers and wakes whoever is waiting. `false` if the user changed in the middle (the new fetch
-    /// applies) or if the SDK has already turned off.
-    private func accept(_ answers: [String: Answer], generation: Int) -> Bool {
+    /// applies) or if the SDK has already turned off. With `key`, they also go to disk, and the write enters the
+    /// queue before anyone knows they arrived: whoever turns the SDK off right away waits for it.
+    private func accept(_ answers: [String: Answer], generation: Int, saving key: String? = nil) -> Bool {
+        let saved = key.map { document(answers, key: $0) }
         let waiting = scope.withLock { scope -> [CheckedContinuation<Bool, Never>]? in
             guard generation == scope.flags.generation, !scope.flags.closed else { return nil }
+            if let saved, scope.consent == .granted { disk.write(saved, to: file) }
             return scope.flags.arrived(answers)
         }
         guard let waiting else { return false }
@@ -179,13 +180,11 @@ struct Flags {
         return saved["flags"].map(Flags.parse)
     }
 
-    private func save(_ answers: [String: Answer], key: String) {
+    private func document(_ answers: [String: Answer], key: String) -> JSON {
         let flags = answers.sorted { $0.key < $1.key }.map { name, answer -> (String, JSON) in
             (name, .object([("variant", .string(answer.variant)), ("value", .string(answer.value))]))
         }
-        disk.write(
-            .object([("key", .string(key)), ("at", .double(now().timeIntervalSince1970)), ("flags", .object(flags))]),
-            to: file)
+        return .object([("key", .string(key)), ("at", .double(now().timeIntervalSince1970)), ("flags", .object(flags))])
     }
 
     /// Deletes the ones saved on the device. The ones in memory still apply.
