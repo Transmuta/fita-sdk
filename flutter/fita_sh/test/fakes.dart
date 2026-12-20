@@ -136,3 +136,17 @@ bool deepEquals(Object? a, Object? b) {
   if (a is num && b is num) return a == b;
   return a == b;
 }
+
+/// Deletes a test's folder. The SDK may still be finishing a write when the test ends (a close with no wait does
+/// not wait for the disk): it tries again for up to 2 s.
+Future<void> deleteFolder(Directory dir) async {
+  for (var i = 0; ; i++) {
+    try {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException {
+      if (i >= 40) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+}

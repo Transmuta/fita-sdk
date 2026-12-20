@@ -28,7 +28,7 @@ void main() {
       await c.close(Duration.zero);
     }
     clients.clear();
-    tmp.deleteSync(recursive: true);
+    await deleteFolder(tmp);
   });
 
   Future<Client> start({

@@ -31,7 +31,7 @@ void main() {
   tearDown(() async {
     await Fita.close(Duration.zero);
     Fita.debugReset();
-    tmp.deleteSync(recursive: true);
+    await deleteFolder(tmp);
   });
 
   test('the error nobody handled goes out, and whoever was already there still decides', () async {

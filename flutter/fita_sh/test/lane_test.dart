@@ -34,7 +34,7 @@ void main() {
       await lane.close();
     }
     lanes.clear();
-    tmp.deleteSync(recursive: true);
+    await deleteFolder(tmp);
   });
 
   Lane lane({
