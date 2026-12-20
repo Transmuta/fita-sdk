@@ -5,8 +5,8 @@
 # with its official template). Gradle runs through the wrapper, checked against the official hash; the actions
 # are GitHub's own (and pnpm/action-setup, the same as in js.yml), pinned by commit hash, the token is
 # read-only, checkout does not keep the credential and nothing uses a cache. The end-to-end test runs on an
-# emulator, against a real Fita, outside CI (e2e/react-native.sh). iOS does not run here: the steps for the
-# simulator are in e2e/IOS.md.
+# emulator, against a real Fita, outside CI (e2e/react-native.sh); on the iOS simulator, here, against a stand-in
+# for Fita (e2e/react-native-ios.sh).
 name: react-native
 
 on:
@@ -22,6 +22,9 @@ on:
       - 'android/gradle/**'
       - 'contract/**'
       - 'e2e/react-native.sh'
+      - 'e2e/react-native-ios.sh'
+      - 'e2e/fake_fita.py'
+      - 'swift/Sources/**'
       - '.github/workflows/react-native.yml'
   push:
     branches: [main]
@@ -32,6 +35,9 @@ on:
       - 'android/gradle/**'
       - 'contract/**'
       - 'e2e/react-native.sh'
+      - 'e2e/react-native-ios.sh'
+      - 'e2e/fake_fita.py'
+      - 'swift/Sources/**'
       - '.github/workflows/react-native.yml'
 
 permissions:
@@ -103,3 +109,35 @@ jobs:
       - name: minimum version template, in release
         if: matrix.rn != 'current'
         run: js/packages/react-native/e2e/minimum.sh "${{ matrix.rn }}"
+
+  ios:
+    name: the end-to-end test on the iOS simulator (${{ matrix.linkage }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # the two ways React Native builds an app's pods: static libraries (the template's) and frameworks
+        linkage: [static, dynamic]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: js/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: the scenario, the crash and the next launch, against a stand-in for Fita (e2e/fake_fita.py)
+        run: |
+          export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:8480 FITA_RELEASE="run$GITHUB_RUN_ID"
+          if [ "${{ matrix.linkage }}" = dynamic ]; then export USE_FRAMEWORKS=dynamic; fi
+          e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" &
+          e2e/react-native-ios.sh scenario
+          # Fita out of reach (the stand-in answers 503 and keeps nothing): the error stays on the device
+          touch "$RUNNER_TEMP/fita/offline"
+          e2e/react-native-ios.sh crash
+          rm "$RUNNER_TEMP/fita/offline"
+          e2e/react-native-ios.sh reopen
+          e2e/fake_fita.py check "$RUNNER_TEMP/fita" "$FITA_RELEASE"

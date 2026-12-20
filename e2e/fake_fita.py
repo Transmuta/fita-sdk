@@ -5,7 +5,7 @@ It answers what the apps ask, keeps everything they send and then checks the lis
 redaction, both errors, the user, the screen, the event and the exposure. What only Fita knows (the grouping of the
 errors, the screens, the symbols) stays for the real test.
 
-    e2e/fake_fita.py serve <port> <folder>          # until it is stopped
+    e2e/fake_fita.py serve <port> <folder>          # until it is stopped; with <folder>/offline, it answers 503
     e2e/fake_fita.py check <folder> <release> [crash type, or -] [another error the app had to send...]
 """
 
@@ -31,6 +31,12 @@ def serve(port, folder):
 
         def answer(self, body):
             data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            # Fita out of reach, for a step that has to keep what it sends: nothing is kept here
+            if (folder / "offline").exists():
+                self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if self.headers.get("Content-Encoding") == "gzip":
                 data = gzip.decompress(data)
             sent = {"method": self.command, "path": self.path, "headers": dict(self.headers), "body": data.decode("utf-8")}

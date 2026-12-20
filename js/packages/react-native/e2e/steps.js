@@ -101,5 +101,9 @@ export async function run(step) {
 	} catch (e) {
 		check(`the step ran without an error: ${e}`, false);
 	}
-	console.log(`FITA_E2E ${JSON.stringify({ step, ok, lines })}`);
+	const result = JSON.stringify({ step, ok, lines });
+	console.log(`FITA_E2E ${result}`);
+	// on the iOS simulator the device log is out of the script's reach: the result also goes to the fake shop,
+	// when there is one (e2e/react-native-ios.sh)
+	await fetch(`${config.shop}/result`, { method: 'POST', body: result }).catch(() => {});
 }

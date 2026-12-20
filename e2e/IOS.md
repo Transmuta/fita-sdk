@@ -109,7 +109,7 @@ cd js/packages/react-native/e2e
 pnpm install --frozen-lockfile
 mkdir -p generated && node -e 'console.log(JSON.stringify({ key: process.env.FITA_PUBLIC_KEY, host: process.env.FITA_HOST, release: process.env.FITA_RELEASE }))' > generated/config.json
 # the iOS SDK from the swift/ folder, until the Swift package is out (React Native 0.84 or newer)
-(cd ios && FITA_SWIFT_PATH="$(cd ../../../../../swift && pwd)" USE_FRAMEWORKS=dynamic pod install)
+(cd ios && FITA_SWIFT_PATH="$(cd ../../../../../swift && pwd)" pod install)
 xcodebuild -workspace ios/FitaScenario.xcworkspace -scheme FitaScenario -configuration Release \
   -sdk iphonesimulator -destination "platform=iOS Simulator,name=${FITA_SIMULATOR:-iPhone 17}" -derivedDataPath ios/build
 xcrun simctl install booted ios/build/Build/Products/Release-iphonesimulator/FitaScenario.app
