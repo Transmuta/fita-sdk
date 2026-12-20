@@ -28,7 +28,7 @@ CI builds and checks, and a person publishes, with the last click. Nothing goes 
    |---|---|
    | npm | approve on GitHub, and then on npmjs.com, **Staged Packages** > **Approve**, with 2FA |
    | Maven Central | approve on GitHub, and then on central.sonatype.com, **Deployments** > **Publish** |
-   | Hex | approve on GitHub, and then on hex.pm, **Staged releases** (from the second version on) |
+   | Hex | approve on GitHub, and then on hex.pm, **Staged releases**. The very first time, `fita_sh_tracing` is refused until `fita_sh` is approved there: approve it and run the failed job again |
    | NuGet | download **packages** on GitHub and upload each `.nupkg` on nuget.org, **Upload**, with `FitaSh` first |
    | PyPI and RubyGems | the approval on GitHub: the sites have no upload button |
    | pub.dev | the approval on GitHub: the site has no upload button. The first version goes out by hand |

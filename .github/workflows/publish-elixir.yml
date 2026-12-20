@@ -95,6 +95,14 @@ jobs:
           HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
         run: |
           for p in fita_sh fita_sh_tracing; do
+            # what is already out is skipped, if it is this very file: a new fita_sh waits for approval on Hex, and
+            # fita_sh_tracing is only accepted after it, in a second run of this job
+            if curl -fsS -H 'Accept: application/json' -o "$RUNNER_TEMP/release" "https://hex.pm/api/packages/$p/releases/${GITHUB_REF_NAME##*-v}" 2>/dev/null; then
+              [ "$(jq -r .checksum "$RUNNER_TEMP/release")" = "$(sha256sum "$RUNNER_TEMP/packages/$p.tar" | cut -d' ' -f1)" ] ||
+                { echo "::error::$p is already on Hex with other content"; exit 1; }
+              echo "already on Hex: $p"
+              continue
+            fi
             if [ -n "$HEX_API_KEY" ]; then
               access="$HEX_API_KEY"
             else
@@ -107,5 +115,5 @@ jobs:
             curl -sS --fail-with-body -o "$RUNNER_TEMP/response" -H "Authorization: $access" -H 'Accept: application/json' \
               -H 'Content-Type: application/octet-stream' --data-binary "@$RUNNER_TEMP/packages/$p.tar" \
               "https://hex.pm/api/packages/$p/releases?replace=false" || { cat "$RUNNER_TEMP/response"; exit 1; }
-            echo "published: $p"
+            echo "sent: $p (if it is new, it waits under Staged releases on hex.pm)"
           done
