@@ -16,4 +16,5 @@ let platform = Scenario.Platform(
         abort()
     }
 )
+Scenario.begin(command)
 exit(await Scenario.main(command, platform))

@@ -29,6 +29,8 @@ final class CheckoutViewController: UIViewController {
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
     @MainActor static var navigation: UINavigationController?
+    @MainActor private static var active = false
+    @MainActor private static var waiting: [CheckedContinuation<Void, Never>] = []
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -50,13 +52,34 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 Thread.sleep(forTimeInterval: 30)
             }
         )
+        Scenario.begin(command)
         Task.detached {
+            // the steps end by turning the SDK off, and iOS can say the app opened only after the screen appears
+            await AppDelegate.opened()
             let code = await Scenario.main(command, platform)
             print("FITA_E2E_RESULT \(code)")
             fflush(stdout)
+            // simctl loses the last line of an app that exits right after writing it
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
             exit(code)
         }
         return true
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        // in the next turn: whoever listens to the same notification, like the SDK, has already heard it
+        DispatchQueue.main.async {
+            AppDelegate.active = true
+            for continuation in AppDelegate.waiting { continuation.resume() }
+            AppDelegate.waiting = []
+        }
+    }
+
+    /// Returns once iOS has said the app is open.
+    @MainActor
+    static func opened() async {
+        if active { return }
+        await withCheckedContinuation { waiting.append($0) }
     }
 
     @MainActor

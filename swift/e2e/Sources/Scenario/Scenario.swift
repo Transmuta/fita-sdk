@@ -50,7 +50,32 @@ public enum Scenario {
         }
     }
 
-    /// Runs a step of the test (`e2e/README.md`) and returns the exit code.
+    /// What each step does before the app is on the screen, as a customer's app does: turning the SDK on. iOS says
+    /// the app opened right after the launch ends, and an SDK turned on later does not hear it.
+    public static func begin(_ command: String) {
+        switch command {
+        case "scenario":
+            try? FileManager.default.removeItem(at: directory)
+            // the log the app already has: swift-log, with Fita's handler
+            LoggingSystem.bootstrap(Fita.logHandler)
+            start()
+            problems.expect("flag before the flags arrive", Fita.flag("new-checkout", fallback: false), false)
+        case "crash":
+            start()
+        case "reopen":
+            let crash = directory.appendingPathComponent("crash")
+            let saved = ["exception.json", "signal.txt"].contains {
+                ((try? FileManager.default.attributesOfItem(atPath: crash.appendingPathComponent($0).path))?[.size] as? NSNumber)?.intValue
+                    ?? 0 > 0
+            }
+            problems.expect("the crash was kept on the device", saved, true)
+            start()
+        default:
+            break
+        }
+    }
+
+    /// Runs the rest of a step of the test (`e2e/README.md`), after `begin`, and returns the exit code.
     public static func main(_ command: String, _ platform: Platform) async -> Int32 {
         switch command {
         case "scenario": return await scenario(platform)
@@ -80,21 +105,16 @@ public enum Scenario {
         }
     }
 
-    static func finish(_ problems: Problems) -> Int32 {
+    static let problems = Problems()
+
+    static func finish() -> Int32 {
         if problems.all.isEmpty { return 0 }
         FileHandle.standardError.write(Data(("the scenario failed:\n" + problems.all.map { "  \($0)\n" }.joined()).utf8))
         return 2
     }
 
     static func scenario(_ platform: Platform) async -> Int32 {
-        try? FileManager.default.removeItem(at: directory)
-        let problems = Problems()
-        // the log the app already has: swift-log, with Fita's handler
-        LoggingSystem.bootstrap(Fita.logHandler)
         let logger = Logger(label: "shop")
-
-        start()
-        problems.expect("flag before the flags arrive", Fita.flag("new-checkout", fallback: false), false)
         problems.expect("ready", await Fita.ready(timeout: 5), true)
         Fita.identify("u_4932", email: "ana@example.com", company: "Shop X")
         problems.expect("ready after identify", await Fita.ready(timeout: 5), true)
@@ -121,28 +141,19 @@ public enum Scenario {
         problems.expect("the traceparent with the device's mark", marked, true)
 
         problems.expect("close", await Fita.close(timeout: 10), true)
-        return finish(problems)
+        return finish()
     }
 
     static func crash(_ platform: Platform) -> Int32 {
-        start()
         platform.crash("unhandled crash \(run)")
         return 70
     }
 
     static func reopen() async -> Int32 {
-        let problems = Problems()
-        let crash = directory.appendingPathComponent("crash")
-        let saved = ["exception.json", "signal.txt"].contains {
-            ((try? FileManager.default.attributesOfItem(atPath: crash.appendingPathComponent($0).path))?[.size] as? NSNumber)?.intValue ?? 0
-                > 0
-        }
-        problems.expect("the crash was kept on the device", saved, true)
-        start()
         problems.expect("close", await Fita.close(timeout: 10), true)
         let queue = directory.appendingPathComponent("queue/errors")
         let left = (try? FileManager.default.contentsOfDirectory(atPath: queue.path)) ?? []
         problems.expect("the errors queue emptied", left, [])
-        return finish(problems)
+        return finish()
     }
 }

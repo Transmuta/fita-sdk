@@ -145,7 +145,13 @@ final class HangTests: XCTestCase {
     func testReportsOnceWhenTheTargetStops() {
         let target = DispatchQueue(label: "fake-main")
         let reports = Reports()
-        let watchdog = HangWatchdog(threshold: 0.2, interval: 0.05, target: target, readStack: { [1, 2, 3] }, ignore: { false }) {
+        // the target stays stopped until the watchdog notices: how long that takes depends on the machine
+        let noticed = DispatchSemaphore(value: 0)
+        let readStack: @Sendable () -> [UInt] = {
+            noticed.signal()
+            return [1, 2, 3]
+        }
+        let watchdog = HangWatchdog(threshold: 0.2, interval: 0.05, target: target, readStack: readStack, ignore: { false }) {
             duration, stack in
             XCTAssertEqual(stack, [1, 2, 3])
             reports.lock.lock()
@@ -154,9 +160,13 @@ final class HangTests: XCTestCase {
         }
         watchdog.start()
         Thread.sleep(forTimeInterval: 0.3)
-        target.sync { Thread.sleep(forTimeInterval: 0.6) }
+        target.sync {
+            XCTAssertEqual(noticed.wait(timeout: .now() + 60), .success)
+            // and a while longer: it still counts once
+            Thread.sleep(forTimeInterval: 0.5)
+        }
         XCTAssertTrue(
-            eventually(3) {
+            eventually {
                 reports.lock.lock()
                 defer { reports.lock.unlock() }
                 return reports.durations.count == 1
