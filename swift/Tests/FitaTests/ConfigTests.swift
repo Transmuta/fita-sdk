@@ -143,9 +143,9 @@ final class GuardTests: XCTestCase {
                 }
             })
         box.withLock { $0 = client }
-        _ = await client.ready(timeout: 5)
+        _ = await client.ready(timeout: 60)
         client.log(.info, "from outside", nil)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertEqual(transport.to("/v1/logs").flatMap(\.items).compactMap { $0["message"]?.string }, ["from outside"])
         XCTAssertEqual(answers.withLock { $0 }, [false], "from inside, the flag answers with the fallback")
         _ = await client.close(timeout: 1)

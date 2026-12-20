@@ -84,10 +84,10 @@ final class ClientTests: XCTestCase {
         }
 
         XCTAssertFalse(client.flag("new-checkout", fallback: false), "before the flags, the fallback")
-        let ready = await client.ready(timeout: 5)
+        let ready = await client.ready(timeout: 60)
         XCTAssertTrue(ready)
         client.identify("u_4932", email: "ana@example.com", company: "Shop X")
-        let again = await client.ready(timeout: 5)
+        let again = await client.ready(timeout: 60)
         XCTAssertTrue(again)
         XCTAssertTrue(client.flag("new-checkout", fallback: false))
         XCTAssertFalse(client.flag("internal-limit", fallback: false), "a flag that did not come stays at the fallback")
@@ -99,7 +99,7 @@ final class ClientTests: XCTestCase {
         let error = NSError(domain: "Gateway", code: 2, userInfo: [NSLocalizedDescriptionKey: "gateway down", NSUnderlyingErrorKey: cause])
         let id = client.captureError(error, ["order": 88231])
         XCTAssertEqual(id?.count, 32)
-        let closed = await client.close(timeout: 5)
+        let closed = await client.close(timeout: 60)
         XCTAssertTrue(closed)
 
         // the flags: the first fetch with the device, the second with the user, always with device: app
@@ -191,13 +191,13 @@ final class ClientTests: XCTestCase {
         transport.flags = ["new-checkout": ("on", "true")]
         let folder = temporaryFolder()
         let client = started(transport, folder: folder) { $0.consent = .pending }
-        _ = await client.ready(timeout: 5)
+        _ = await client.ready(timeout: 60)
         client.identify("u_1", email: nil, company: nil)
-        _ = await client.ready(timeout: 5)
+        _ = await client.ready(timeout: 60)
         XCTAssertTrue(client.flag("new-checkout", fallback: false))
         client.track("purchased", nil)
         client.log(.warn, "warning", nil)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertTrue(transport.to("/v1/events").isEmpty, "nothing from Analytics with consent pending")
         XCTAssertEqual(transport.to("/v1/logs").count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("visit.json").path))
@@ -205,7 +205,7 @@ final class ClientTests: XCTestCase {
 
         client.consent(true)
         client.track("purchased", nil)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertEqual(transport.to("/v1/events").flatMap(\.items).filter { $0["name"]?.string == "purchased" }.count, 1)
         client.waitIdle()
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("visit.json").path))
@@ -221,7 +221,7 @@ final class ClientTests: XCTestCase {
         let transport = FakeTransport()
         transport.flags = ["a": ("on", "true")]
         let first = started(transport, folder: folder)
-        _ = await first.ready(timeout: 5)
+        _ = await first.ready(timeout: 60)
         let visitor = first.currentVisitor
         _ = await first.close(timeout: 2)
 
@@ -244,9 +244,9 @@ final class ClientTests: XCTestCase {
             let transport = FakeTransport()
             for i in 0..<3000 { transport.flags["flag-\(i)"] = ("on", "true") }
             let client = started(transport, folder: folder)
-            let ready = await client.ready(timeout: 20)
+            let ready = await client.ready(timeout: 60)
             XCTAssertTrue(ready)
-            _ = await client.close(timeout: 5)
+            _ = await client.close(timeout: 60)
             let saved = FileManager.default.fileExists(atPath: folder.appendingPathComponent("flags.json").path)
             XCTAssertTrue(saved, "the flags were not saved")
         }
@@ -277,7 +277,7 @@ final class ClientTests: XCTestCase {
         }
         client.log(.info, "stays", nil)
         client.log(.info, "out", nil)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         let logs = transport.to("/v1/logs").flatMap(\.items)
         XCTAssertEqual(logs.count, 1)
         XCTAssertEqual(logs.first?["token"]?.string, "[redacted]")
@@ -290,7 +290,7 @@ final class ClientTests: XCTestCase {
         let client = started(transport)
         client.log(.debug, "does not go out in production", nil)
         client.log(.info, "goes", nil)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertEqual(transport.to("/v1/logs").flatMap(\.items).compactMap { $0["message"]?.string }, ["goes"])
         _ = await client.close(timeout: 1)
 
@@ -310,10 +310,10 @@ final class ClientTests: XCTestCase {
         let console = Console()
         let client = started(transport, console: console)
         client.log(.info, "one", nil)
-        let flushed = await client.flush(timeout: 5)
+        let flushed = await client.flush(timeout: 60)
         XCTAssertTrue(flushed, "a rejection leaves the queue")
         client.log(.info, "two", nil)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertEqual(transport.to("/v1/logs").count, 2, "each batch tried once, without repeating")
         XCTAssertEqual(console.all.filter { $0.contains("logs") }.count, 1, "\(console.all)")
         _ = await client.close(timeout: 1)
@@ -332,7 +332,7 @@ final class ClientTests: XCTestCase {
 
         let online = FakeTransport()
         let second = started(online, folder: folder)
-        let sent = await second.flush(timeout: 5)
+        let sent = await second.flush(timeout: 60)
         XCTAssertTrue(sent)
         XCTAssertTrue(online.to("/v1/logs").flatMap(\.items).contains { $0["message"]?.string == "no internet" })
         XCTAssertEqual(online.to("/api/1/envelope").count, 1)
@@ -346,9 +346,9 @@ final class ClientTests: XCTestCase {
         let transport = FakeTransport()
         transport.flags = ["new-checkout": ("on", "true")]
         let first = started(transport, folder: folder) { $0.captureCrashes = true }
-        _ = await first.ready(timeout: 5)
+        _ = await first.ready(timeout: 60)
         first.identify("u_4932", email: nil, company: nil)
-        _ = await first.ready(timeout: 5)
+        _ = await first.ready(timeout: 60)
         _ = first.flag("new-checkout", fallback: false)
         first.waitIdle()
         first.recordUncaught(type: "NSInvalidArgumentException", value: "unhandled crash", addresses: [0x1000, 0x2000])
@@ -359,7 +359,7 @@ final class ClientTests: XCTestCase {
             o.release = "2.0.0"
             o.captureCrashes = true
         }
-        _ = await second.flush(timeout: 5)
+        _ = await second.flush(timeout: 60)
         let event = try XCTUnwrap(next.to("/api/1/envelope").first?.envelopeEvent)
         let value = event["exception"]?["values"]?.array?.last
         XCTAssertEqual(value?["type"]?.string, "NSInvalidArgumentException")

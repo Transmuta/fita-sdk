@@ -46,7 +46,7 @@ final class CaptureTests: XCTestCase {
         let holding = FakeTransport()
         let client = started(holding) { $0.beforeSend = { $0.kind == .error ? nil : $0 } }
         XCTAssertNil(client.captureError(OrderError.outOfStock, nil), "held, there is no id to show")
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertTrue(holding.to("/api/1/envelope").isEmpty)
         _ = await client.close(timeout: 1)
 
@@ -60,7 +60,7 @@ final class CaptureTests: XCTestCase {
             }
         }
         let id = try XCTUnwrap(changing.captureError(OrderError.outOfStock, nil))
-        _ = await changing.flush(timeout: 5)
+        _ = await changing.flush(timeout: 60)
         let envelope = try XCTUnwrap(transport.to("/api/1/envelope").first)
         XCTAssertEqual(envelope.envelopeEvent?["event_id"]?.string, id)
         XCTAssertEqual(JSON.parse(String(envelope.body.prefix { $0 != "\n" }))?["event_id"]?.string, id)

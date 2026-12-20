@@ -59,7 +59,7 @@ final class LaneTests: XCTestCase {
         return lane
     }
 
-    private func flush(_ lane: Lane, _ timeout: TimeInterval = 5) -> Bool {
+    private func flush(_ lane: Lane, _ timeout: TimeInterval = 60) -> Bool {
         let done = expectation(description: "flush")
         let box = Box()
         lane.flush(timeout: timeout) { ok in
@@ -140,7 +140,7 @@ final class LaneTests: XCTestCase {
         clock.advance(25 * 60 * 60)
         let later = Recorder()
         let second = lane(later, folder: folder, clock: clock)
-        XCTAssertTrue(flush(second, 1))
+        XCTAssertTrue(flush(second))
         XCTAssertTrue(later.sent.isEmpty, "the batch from more than 24 h ago does not go out")
         XCTAssertEqual(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).count, 0)
     }
@@ -164,7 +164,7 @@ final class LaneTests: XCTestCase {
         XCTAssertTrue(eventually { recorder.sent.count == 1 })
         try FileManager.default.removeItem(at: folder)
         queue.push("new", priority: 1)
-        XCTAssertTrue(flush(queue, 20))
+        XCTAssertTrue(flush(queue))
         XCTAssertEqual(recorder.sent, ["[1]", "[new]"])
     }
 

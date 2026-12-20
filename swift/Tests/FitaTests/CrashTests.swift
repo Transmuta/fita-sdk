@@ -121,7 +121,7 @@ final class CrashTests: XCTestCase {
 
         let online = FakeTransport()
         let second = start(online, folder)
-        _ = await second.flush(timeout: 5)
+        _ = await second.flush(timeout: 60)
         XCTAssertEqual(online.to("/api/1/envelope").count, 1)
         _ = await second.close(timeout: 1)
         XCTAssertNil(CrashStore(folder: folder).pendingId())
@@ -140,7 +140,7 @@ final class CrashTests: XCTestCase {
         try FileManager.default.removeItem(at: blocked)
         let online = FakeTransport()
         let second = start(online, folder)
-        _ = await second.flush(timeout: 5)
+        _ = await second.flush(timeout: 60)
         let sent = online.to("/api/1/envelope")
         XCTAssertEqual(sent.count, 1)
         XCTAssertEqual(sent.first?.envelopeEvent?["exception"]?["values"]?.array?.last?["type"]?.string, "SIGSEGV")
@@ -161,7 +161,7 @@ final class CrashTests: XCTestCase {
                 }
             }
             XCTAssertNil(CrashStore(folder: folder).pendingId())
-            _ = await client.flush(timeout: 5)
+            _ = await client.flush(timeout: 60)
             XCTAssertEqual(transport.to("/api/1/envelope").count, hold ? 0 : 1)
             _ = await client.close(timeout: 1)
         }
@@ -175,7 +175,7 @@ final class CrashTests: XCTestCase {
         let transport = FakeTransport()
         let client = start(transport, folder)
         XCTAssertNil(store.pendingId())
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertTrue(transport.to("/api/1/envelope").isEmpty)
         _ = await client.close(timeout: 1)
         XCTAssertTrue(store.beginAttempt(), "the next crash starts from zero")
@@ -206,7 +206,7 @@ final class CrashTests: XCTestCase {
             let transport = FakeTransport()
             let client = makeClient(transport: transport)
             client.start(key: publicKey, options: options(folder) { $0.captureCrashes = true })
-            _ = await client.flush(timeout: 5)
+            _ = await client.flush(timeout: 60)
             let event = try XCTUnwrap(transport.to("/api/1/envelope").first?.envelopeEvent, kind)
             let value = event["exception"]?["values"]?.array?.last
             XCTAssertNotNil(

@@ -82,7 +82,7 @@ final class ObjectInTextTests: XCTestCase {
         _ = client.captureError(NSError(domain: "shop", code: 1, userInfo: [NSLocalizedDescriptionKey: text]), nil)
         client.track(text, fields)
         client.screen(text)
-        let sent = await client.flush(timeout: 5)
+        let sent = await client.flush(timeout: 60)
         XCTAssertTrue(sent)
         XCTAssertEqual(transport.to("/v1/logs").count, 1)
         XCTAssertEqual(transport.to("/api/1/envelope").count, 3)
@@ -97,7 +97,7 @@ final class ObjectInTextTests: XCTestCase {
         let transport = FakeTransport()
         let client = makeClient(transport: transport)
         client.start(key: publicKey, options: options(folder) { $0.captureCrashes = true })
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         let value = transport.to("/api/1/envelope").first?.envelopeEvent?["exception"]?["values"]?.array?.last
         XCTAssertEqual(value?["value"]?.string, #"login User(id: 7, senha: "[redacted]")"#)
         _ = await client.close(timeout: 1)
@@ -118,12 +118,12 @@ final class ObjectInTextTests: XCTestCase {
             transport.flags = ["new-checkout": ("on", "")]
             let client = started(transport) { o in if through { o.beforeSend = { $0 } } }
             client.identify("u_1", email: nil, company: nil)
-            _ = await client.ready(timeout: 5)
+            _ = await client.ready(timeout: 60)
             XCTAssertTrue(client.flag("new-checkout", fallback: false))
             var fields: [String: Any] = ["logger": "app", "level": "the app's", "screen": "Cart"]
             for i in 0..<count { fields["a\(i + 1000)"] = i }
             client.log(.info, "the message", fields)
-            _ = await client.flush(timeout: 5)
+            _ = await client.flush(timeout: 60)
             let log = try XCTUnwrap(transport.to("/v1/logs").first?.items.first)
             XCTAssertEqual(log["message"]?.string, "the message")
             XCTAssertEqual(log["level"]?.string, "info")

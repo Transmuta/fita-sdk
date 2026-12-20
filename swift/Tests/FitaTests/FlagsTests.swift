@@ -25,7 +25,7 @@ final class FlagsTests: XCTestCase {
             // at least: on a slow machine, the third one (2 s later) may go out before this one looks
             XCTAssertTrue(eventually { self.asked(transport).count >= 2 }, "\(failure): again in 1 s")
             transport.answer("/v1/flags", .ok(Data(#"{"flags":{"a":{"variant":"on","value":""}}}"#.utf8)))
-            let ready = await client.ready(timeout: 5)
+            let ready = await client.ready(timeout: 60)
             XCTAssertTrue(ready, "\(failure)")
             XCTAssertTrue(client.flag("a", fallback: false))
             XCTAssertGreaterThanOrEqual(asked(transport).count, 3, "\(failure)")

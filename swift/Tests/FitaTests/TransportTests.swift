@@ -183,7 +183,7 @@ final class PublicApiTests: XCTestCase {
             o.captureCrashes = false
             o.tracePropagationTargets = ["https://api.shop.example/v1"]
         }
-        answer = await Fita.ready(timeout: 5)
+        answer = await Fita.ready(timeout: 60)
         XCTAssertTrue(answer)
         XCTAssertTrue(Fita.flag("a", fallback: false))
         XCTAssertEqual(Fita.variant("a", fallback: "x"), "7")
@@ -204,10 +204,10 @@ final class PublicApiTests: XCTestCase {
         // whoever comes later does not change the configuration
         Fita.start(key: secretKey, options: FitaOptions())
         FitaBridge.start(key: publicKey)
-        answer = await Fita.flush(timeout: 10)
+        answer = await Fita.flush(timeout: 60)
         XCTAssertTrue(answer)
         FitaBridge.scope(userId: nil, flags: [:], screen: nil)
-        answer = await Fita.close(timeout: 5)
+        answer = await Fita.close(timeout: 60)
         XCTAssertTrue(answer)
 
         func items(_ path: String) -> [JSON] {

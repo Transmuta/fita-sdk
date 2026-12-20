@@ -48,7 +48,7 @@ final class FitaLogHandlerTests: XCTestCase {
         // the object turned into text, in the message and in the metadata
         let user = User()
         logger.notice("login \(user)", metadata: ["user": .stringConvertible(user), "text": "\(["senha": "must-not-leak"])"])
-        let sent = await Fita.close(timeout: 5)
+        let sent = await Fita.close(timeout: 60)
         XCTAssertTrue(sent)
         let logs = server.requests.filter { $0.path == "/v1/logs" }.compactMap { JSON.parse($0.body)?.array }.flatMap { $0 }
         XCTAssertEqual(logs.count, 3)

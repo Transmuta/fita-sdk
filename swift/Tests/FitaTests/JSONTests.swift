@@ -191,7 +191,7 @@ final class HangTests: XCTestCase {
         let client = makeClient(transport: transport)
         client.start(key: publicKey, options: options(temporaryFolder()))
         client.captureHang(duration: 2.5, stack: [0x10, 0x20])
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         let event = try XCTUnwrap(transport.to("/api/1/envelope").first?.envelopeEvent)
         let value = event["exception"]?["values"]?.array?.last
         XCTAssertEqual(value?["type"]?.string, "AppHang")

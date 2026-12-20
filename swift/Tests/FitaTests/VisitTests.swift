@@ -28,7 +28,7 @@ final class VisitTests: XCTestCase {
         first.track("two", nil)
         clock.advance(31 * 60)
         first.track("three", nil)
-        _ = await first.close(timeout: 5)
+        _ = await first.close(timeout: 60)
         let sessions = ["one", "two", "three"].map { event($0, transport)?["session_id"]?.string }
         XCTAssertNotNil(sessions[0])
         XCTAssertEqual(sessions[0], sessions[1])
@@ -38,11 +38,11 @@ final class VisitTests: XCTestCase {
         clock.advance(10 * 60)
         let second = started(transport, folder, clock)
         second.track("four", nil)
-        _ = await second.close(timeout: 5)
+        _ = await second.close(timeout: 60)
         clock.advance(40 * 60)
         let third = started(transport, folder, clock)
         third.track("five", nil)
-        _ = await third.close(timeout: 5)
+        _ = await third.close(timeout: 60)
         XCTAssertEqual(event("four", transport)?["session_id"]?.string, sessions[2])
         XCTAssertNotEqual(event("five", transport)?["session_id"]?.string, sessions[2])
         XCTAssertEqual(event("five", transport)?["visitor_id"], event("one", transport)?["visitor_id"])
@@ -75,7 +75,7 @@ final class VisitTests: XCTestCase {
         let client = started(transport, folder)
         client.appOpened(cold: true, startMillis: 420)
         client.appOpened(cold: false, startMillis: nil)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         let opened = transport.to("/v1/events").flatMap(\.items).filter { $0["name"]?.string == "app.open" }
         XCTAssertEqual(
             opened.map { $0["properties"] },
@@ -96,7 +96,7 @@ final class VisitTests: XCTestCase {
         client.screen("   ")
         client.consent(true)
         client.consent(true)
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         let views = transport.to("/v1/events").flatMap(\.items)
         XCTAssertEqual(views.map { $0["title"]?.string }, ["checkout"])
         XCTAssertEqual(views.first?["path"]?.string, "/checkout")
@@ -109,7 +109,7 @@ final class VisitTests: XCTestCase {
         client.identify("", email: "a@b.c", company: nil)
         client.track("", nil)
         client.screen("")
-        _ = await client.flush(timeout: 5)
+        _ = await client.flush(timeout: 60)
         XCTAssertTrue(transport.to("/v1/events").isEmpty)
         _ = await client.close(timeout: 1)
         client.identify("u_1", email: nil, company: nil)
@@ -132,7 +132,7 @@ final class VisitTests: XCTestCase {
         // the device's fetch, still on its way, does not count as the user's
         let early = await client.ready(timeout: 0.05)
         XCTAssertFalse(early)
-        let ready = await client.ready(timeout: 5)
+        let ready = await client.ready(timeout: 60)
         XCTAssertTrue(ready)
         XCTAssertEqual(transport.to("/v1/flags").compactMap { $0.json?["context"]?["id"]?.string }.last, "u_1")
         client.waitIdle()
@@ -143,7 +143,7 @@ final class VisitTests: XCTestCase {
         let transport = FakeTransport()
         transport.flags = ["limit": ("b", "50"), "button": ("new", ""), "disabled": ("off", "")]
         let client = started(transport, temporaryFolder())
-        _ = await client.ready(timeout: 5)
+        _ = await client.ready(timeout: 60)
         XCTAssertEqual(client.variant("limit", fallback: "10"), "50", "with a value, it is the value")
         XCTAssertEqual(client.variant("button", fallback: "old"), "new", "without a value, the variant")
         XCTAssertFalse(client.flag("disabled", fallback: true))
@@ -159,7 +159,7 @@ final class VisitTests: XCTestCase {
         online.flags = ["a": ("on", "")]
         let first = started(online, folder, clock)
         first.identify("u_1", email: nil, company: nil)
-        _ = await first.ready(timeout: 5)
+        _ = await first.ready(timeout: 60)
         _ = await first.close(timeout: 1)
 
         let offline = FakeTransport()

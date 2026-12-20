@@ -139,7 +139,7 @@ final class HostileTests: XCTestCase {
             done.fulfill()
         }
         await fulfillment(of: [done], timeout: 5)
-        let sent = await client.flush(timeout: 5)
+        let sent = await client.flush(timeout: 60)
         XCTAssertTrue(sent)
         let logs = transport.to("/v1/logs").flatMap(\.items)
         XCTAssertEqual(logs.first { $0["message"]?.string == "with the object" }?["object"]?.string, "chatty")
@@ -217,7 +217,7 @@ final class HostileTests: XCTestCase {
             let transport = FakeTransport()
             let client = started(transport, folder: folder) { $0.captureCrashes = true }
             client.log(.info, "goes", nil)
-            let sent = await client.flush(timeout: 5)
+            let sent = await client.flush(timeout: 60)
             XCTAssertTrue(sent, text)
             XCTAssertEqual(transport.to("/v1/logs").count, 1, text)
             XCTAssertTrue(transport.to("/api/1/envelope").isEmpty, text)

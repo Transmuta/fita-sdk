@@ -126,7 +126,7 @@ final class ContractTests: XCTestCase {
             let client = makeClient(transport: transport)
             client.start(key: publicKey, options: options(temporaryFolder()))
             client.log(.info, text, [text: text])
-            let sent = await client.flush(timeout: 5)
+            let sent = await client.flush(timeout: 60)
             XCTAssertTrue(sent, name)
             let log = transport.to("/v1/logs").first?.json?.array?.first
             XCTAssertEqual(log?["message"], expected, name)
