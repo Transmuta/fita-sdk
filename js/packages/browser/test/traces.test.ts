@@ -441,11 +441,20 @@ describe('session replay and Fita', () => {
 	};
 
 	test('gets what was chosen', async () => {
-		settings = { replay: { enabled: true, sample_rate: 0.25, on_error: 0 }, traces: {} };
+		settings = {
+			replay: { enabled: true, sample_rate: 0.25, on_error: 0, ignore_pages: ['/account/*'] },
+			traces: {}
+		};
 		const { contexts, integration } = replay();
 		start({ replay: integration });
 		await settled();
-		expect(contexts[0]!.settings).toEqual({ enabled: true, sampleRate: 0.25, onError: 0 });
+		expect(contexts[0]!.settings).toEqual({
+			enabled: true,
+			sampleRate: 0.25,
+			onError: 0,
+			pages: [],
+			ignorePages: ['/account/*']
+		});
 	});
 
 	test('with Fita down, it starts with the code', async () => {

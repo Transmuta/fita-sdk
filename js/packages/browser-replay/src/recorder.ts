@@ -7,6 +7,10 @@
  * In `on_error` mode, nothing is sent: the last minute stays in memory (rrweb takes a full snapshot every
  * 30 s, and what comes before the second to last is dropped), and the first error sends that part and starts
  * recording the visit.
+ *
+ * On a page outside where to record (`./pages.ts`), rrweb does not run at all: nothing of the page stays in memory, an
+ * error there does not start recording, and the page still counts, so the next chunk's `view` skips it and the
+ * player shows the gap. The next page that is recorded starts again with a full snapshot.
  */
 
 import { record } from '@rrweb/record';
@@ -21,6 +25,7 @@ import { Actions, type Fact } from './actions.ts';
 import type { RrwebEvent } from './chunks.ts';
 import { safeUrl } from './clicks.ts';
 import type { ReplayConfig, ReplayHandle } from './config.ts';
+import { recorded } from './pages.ts';
 import { cleaner, maskTextFn, privacyOptions } from './privacy.ts';
 import { createSender, type Sender } from './sender.ts';
 import {
@@ -64,6 +69,8 @@ export class Recorder implements ReplayHandle {
 	/** The current page: each chunk belongs to only one. */
 	private page = { view: 0, path: '', title: '', url: '' };
 	private personId: string | null = null;
+	/** It claimed the visit and listens to the page, even while rrweb is off on a page that is not recorded. */
+	private started = false;
 
 	private readonly o: Options;
 	private readonly actions: Actions;
@@ -86,29 +93,32 @@ export class Recorder implements ReplayHandle {
 
 	start(): void {
 		if (!this.claim() || this.isOver()) return;
+		this.started = true;
 		this.readPage();
-		this.stopRrweb = record({
-			emit: (event: RrwebEvent, checkout?: boolean) => this.collect(event, checkout),
-			...privacyOptions(this.o.config),
-			// an error inside rrweb, or in the redaction, loses only the event: it does not become an error of the site
-			errorHandler: () => true,
-			recordCanvas: false,
-			collectFonts: false,
-			inlineImages: false,
-			sampling: { mousemove: 50, scroll: 150, media: 800, input: 'last' },
-			...(this.o.mode === 'on_error' ? { checkoutEveryNms: ERROR_WINDOW_MS } : {})
-		});
-		this.openPage();
+		if (this.here()) {
+			this.startRrweb();
+			this.openPage();
+		}
 		this.listen();
 	}
 
-	/** The page changed (SPA): closes the chunk of the page that ended and opens the new one with a full snapshot. */
+	/**
+	 * The page changed (SPA): closes the chunk of the page that ended and opens the new one with a full snapshot. Into a
+	 * page that is not recorded, rrweb stops, and what it kept in memory is thrown away.
+	 */
 	navigate(): void {
-		if (!this.stopRrweb) return;
-		this.leave();
+		if (!this.started) return;
+		if (this.stopRrweb) this.leave();
 		this.actions.newPage();
 		this.readPage();
-		record.takeFullSnapshot(true);
+		if (!this.here()) {
+			this.stopRrweb?.();
+			this.stopRrweb = undefined;
+			this.take();
+			return;
+		}
+		if (this.stopRrweb) record.takeFullSnapshot(true);
+		else this.startRrweb();
 		this.openPage();
 	}
 
@@ -121,6 +131,8 @@ export class Recorder implements ReplayHandle {
 	 * the visit.
 	 */
 	error(message: string, where = ''): void {
+		// on a page that is not recorded, nothing of it goes, not even the error
+		if (!this.stopRrweb) return;
 		this.fact({
 			kind: 'error',
 			message: cut(redactText(message, this.o.config.policy), TEXT_MAX),
@@ -169,6 +181,25 @@ export class Recorder implements ReplayHandle {
 	}
 
 	// ── the page ────────────────────────────────────────────────────────────
+
+	/** Is the current page recorded? */
+	private here(): boolean {
+		return recorded(this.page.path, this.o.config);
+	}
+
+	private startRrweb(): void {
+		this.stopRrweb = record({
+			emit: (event: RrwebEvent, checkout?: boolean) => this.collect(event, checkout),
+			...privacyOptions(this.o.config),
+			// an error inside rrweb, or in the redaction, loses only the event: it does not become an error of the site
+			errorHandler: () => true,
+			recordCanvas: false,
+			collectFonts: false,
+			inlineImages: false,
+			sampling: { mousemove: 50, scroll: 150, media: 800, input: 'last' },
+			...(this.o.mode === 'on_error' ? { checkoutEveryNms: ERROR_WINDOW_MS } : {})
+		});
+	}
 
 	private readPage(): void {
 		const { title } = document;
@@ -278,6 +309,8 @@ export class Recorder implements ReplayHandle {
 	}
 
 	private tick(): void {
+		// on a page that is not recorded nothing is sent: the visit stays with this tab all the same
+		if (!this.stopRrweb) this.claim();
 		this.actions.endRage();
 		if (this.isOver()) {
 			this.send();
@@ -312,6 +345,7 @@ export class Recorder implements ReplayHandle {
 		undoAll(this.cleanups);
 		this.stopRrweb?.();
 		this.stopRrweb = undefined;
+		this.started = false;
 		this.release();
 	}
 }

@@ -14,12 +14,25 @@ import type { Config } from './config.ts';
 const WAIT_MS = 3000;
 
 export type Settings = {
-	replay: { enabled: boolean; sampleRate: number | undefined; onError: number | undefined };
+	replay: {
+		enabled: boolean;
+		sampleRate: number | undefined;
+		onError: number | undefined;
+		/** Where to record, chosen in Fita (`contract/browser.json`, `replay_pages`): read by the recording. */
+		pages: string[];
+		ignorePages: string[];
+	};
 	traces: number;
 };
 
 const rate = (value: unknown): number | undefined =>
 	typeof value === 'number' && value >= 0 && value <= 1 ? value : undefined;
+
+/** The paths as they came: `@fita-sh/browser-replay` reads them with care. */
+const strings = (value: unknown): string[] =>
+	Array.isArray(value)
+		? value.filter((item): item is string => typeof item === 'string').slice(0, 20)
+		: [];
 
 const object = (value: unknown): Record<string, unknown> =>
 	value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -31,7 +44,9 @@ export function readSettings(body: unknown): Settings {
 		replay: {
 			enabled: replay['enabled'] !== false,
 			sampleRate: rate(replay['sample_rate']),
-			onError: rate(replay['on_error'])
+			onError: rate(replay['on_error']),
+			pages: strings(replay['pages']),
+			ignorePages: strings(replay['ignore_pages'])
 		},
 		traces: rate(object(object(body)['traces'])['sample_rate']) ?? 0
 	};

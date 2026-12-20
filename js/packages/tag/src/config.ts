@@ -18,6 +18,8 @@
  * | `data-replay-on-error` | the fraction of the others that start recording at the first error, likewise | 1 |
  * | `data-mask-text` | `false` shows the page's text (form fields never leave) | hidden |
  * | `data-block-media` | `false` shows images and video | hidden |
+ * | `data-replay-pages` | the only pages recorded, by path, with `*`, separated by commas | all of them |
+ * | `data-replay-ignore-pages` | the pages never recorded, likewise; they add up with the ones chosen in Fita | none |
  * | `data-region` | the region (`br`, `us`, `de`); the key's is the one used | the key's |
  * | `data-service` | the site's name in logs and errors | `browser` |
  * | `data-log-level` | the minimum log level (`debug`, `info`, `warn`, `error`) | `info` in production |
@@ -49,6 +51,10 @@ function number(value: string | undefined): number | undefined {
 	const n = Number(value);
 	return Number.isFinite(n) ? n : undefined;
 }
+
+/** A list of paths in an attribute: separated by commas or spaces. */
+const paths = (value: string | undefined): string[] | undefined =>
+	value === undefined ? undefined : value.split(/[\s,]+/).filter(Boolean);
 
 function consoleMode(value: string | null): Options['console'] {
 	if (value === 'all') return 'all';
@@ -98,7 +104,9 @@ export function readTag(script: Attributes | null): TagConfig | null {
 						sampleRate: fraction(read('data-replay-sample-rate')) ?? DEFAULT_SAMPLE_RATE,
 						onError: fraction(read('data-replay-on-error')) ?? DEFAULT_ON_ERROR,
 						maskAllText: read('data-mask-text') !== 'false',
-						blockAllMedia: read('data-block-media') !== 'false'
+						blockAllMedia: read('data-block-media') !== 'false',
+						pages: paths(read('data-replay-pages')),
+						ignorePages: paths(read('data-replay-ignore-pages'))
 					}
 	};
 }

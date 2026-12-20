@@ -75,5 +75,89 @@
       "code": { "replay": {} },
       "expected": { "replay": { "sampleRate": 0.1, "onError": 1 }, "traces": 0 }
     }
-  ]
+  ],
+  "replay_pages": {
+    "about": "Where session replay records. `pages`: the only pages recorded (empty: all of them); `ignore_pages`: the pages never recorded, which win over everything, the visit with an error included. A path is compared without the query string, and `*` stands for any stretch, slashes included. Fita's `ignore_pages` add up with the code's; Fita's `pages`, when not empty, win over the code's. Fita applies the same rule at the door to the pages it was told (403 replay_page_off), so an older SDK stops storing them too. On a page that is not recorded the SDK keeps nothing of it, still counts it in `view`, and an error there does not start recording.",
+    "matching": [
+      {
+        "pattern": "/account/*",
+        "path": "/account/orders/12",
+        "matches": true
+      },
+      { "pattern": "/account/*", "path": "/account", "matches": false },
+      { "pattern": "/account", "path": "/account", "matches": true },
+      { "pattern": "/account", "path": "/account/orders", "matches": false },
+      {
+        "pattern": "/product/*/review",
+        "path": "/product/12/review",
+        "matches": true
+      },
+      { "pattern": "*", "path": "/anything", "matches": true },
+      { "pattern": "/a.b", "path": "/axb", "matches": false },
+      { "pattern": "/(x)*", "path": "/x", "matches": false }
+    ],
+    "choosing": [
+      {
+        "note": "nothing chosen anywhere: every page is recorded",
+        "answer": { "pages": [], "ignore_pages": [] },
+        "code": {},
+        "recorded": { "/": true, "/account/orders": true }
+      },
+      {
+        "note": "never record wins over only record",
+        "answer": {
+          "pages": ["/checkout/*"],
+          "ignore_pages": ["/checkout/card"]
+        },
+        "code": {},
+        "recorded": {
+          "/checkout/address": true,
+          "/checkout/card": false,
+          "/": false
+        }
+      },
+      {
+        "note": "never record adds up both sides",
+        "answer": { "pages": [], "ignore_pages": ["/admin/*"] },
+        "code": { "ignorePages": ["/account/*"] },
+        "recorded": {
+          "/admin/users": false,
+          "/account/orders": false,
+          "/": true
+        }
+      },
+      {
+        "note": "only record chosen in Fita wins over the code's",
+        "answer": { "pages": ["/checkout/*"], "ignore_pages": [] },
+        "code": { "pages": ["/product/*"] },
+        "recorded": { "/checkout/address": true, "/product/12": false }
+      },
+      {
+        "note": "only record empty in Fita: the code's applies",
+        "answer": { "pages": [], "ignore_pages": [] },
+        "code": { "pages": ["/product/*"] },
+        "recorded": { "/product/12": true, "/": false }
+      },
+      {
+        "note": "Fita did not respond: the code applies",
+        "answer": null,
+        "code": { "ignorePages": ["/account/*"] },
+        "recorded": { "/account/orders": false, "/": true }
+      },
+      {
+        "note": "what is not the path of a page does not count",
+        "answer": {
+          "pages": "/checkout",
+          "ignore_pages": [7, "account", "/search?q=1", "/admin"]
+        },
+        "code": {},
+        "recorded": {
+          "/checkout": true,
+          "/account": true,
+          "/admin": false,
+          "/": true
+        }
+      }
+    ]
+  }
 }

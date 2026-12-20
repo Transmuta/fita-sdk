@@ -13,6 +13,9 @@ export type ReplayConfig = {
 	onError: number;
 	maskText: boolean;
 	blockMedia: boolean;
+	/** Where to record (`./pages.ts`): the only pages recorded (empty: all) and the ones never recorded. */
+	pages: string[];
+	ignorePages: string[];
 	/** The redaction of texts: the same as for the site's logs. */
 	policy: Policy;
 };

@@ -17,6 +17,7 @@ import { fraction } from '../../shared/src/options.ts';
 import { makePolicy, type RedactOptions, type RedactRule } from '../../shared/src/redact.ts';
 import { localStore, randomId } from '../../shared/src/store.ts';
 import type { ReplayHandle } from './config.ts';
+import { pagesOf } from './pages.ts';
 import { Recorder } from './recorder.ts';
 import { claimRecorder, decideRecording, type Visit } from './visit.ts';
 
@@ -31,6 +32,16 @@ export type ReplayOptions = {
 	maskAllText?: boolean | undefined;
 	/** Replaces images, videos, `svg`, `canvas` and `iframe` with blocks of the same size. On by default. */
 	blockAllMedia?: boolean | undefined;
+	/**
+	 * The only pages recorded, by path, with `*` for any stretch (`['/checkout/*']`). Empty or left out: all of them.
+	 * The list chosen in Fita wins over this one.
+	 */
+	pages?: string[] | undefined;
+	/**
+	 * The pages never recorded (`['/account/*', '/admin/*']`). It wins over everything, the visit with an error
+	 * included, and adds up with the list chosen in Fita. The visit goes on, and the page shows up as not recorded.
+	 */
+	ignorePages?: string[] | undefined;
 };
 
 /** What `@fita-sh/browser` hands to the recording when it starts. */
@@ -45,7 +56,14 @@ export type ReplayContext = {
 	 * was not chosen there stays with them. Turned off there, it does not record.
 	 */
 	settings?:
-		{ enabled: boolean; sampleRate: number | undefined; onError: number | undefined } | undefined;
+		| {
+				enabled: boolean;
+				sampleRate: number | undefined;
+				onError: number | undefined;
+				pages?: string[] | undefined;
+				ignorePages?: string[] | undefined;
+		  }
+		| undefined;
 	/** The `redact` option of `fita.init`: what disappears from the log also disappears from the recording. */
 	redact?: RedactRule[] | RedactOptions | undefined;
 	warn(message: string, error?: unknown): void;
@@ -84,6 +102,7 @@ export function replay(options: ReplayOptions = {}): ReplayIntegration {
 				...rates,
 				maskText: options.maskAllText !== false,
 				blockMedia: options.blockAllMedia !== false,
+				...pagesOf(options, context.settings),
 				policy: makePolicy(context.redact)
 			};
 			const mode = decideRecording(storage, context.visit.sessionId, config);

@@ -75,6 +75,24 @@ describe('readTag', () => {
 		).toMatchObject({ maskAllText: false, blockAllMedia: false });
 	});
 
+	it('data-replay-pages and data-replay-ignore-pages read the paths, separated by commas or spaces', () => {
+		expect(
+			readTag(
+				attrs({
+					'data-key': 'fita_br_pub_abc',
+					'data-replay-pages': '/checkout/*, /product/*',
+					'data-replay-ignore-pages': '/account/*  /admin/*'
+				})
+			)?.replay
+		).toMatchObject({
+			pages: ['/checkout/*', '/product/*'],
+			ignorePages: ['/account/*', '/admin/*']
+		});
+		const replay = readTag(attrs({ 'data-key': 'fita_br_pub_abc' }))?.replay;
+		expect(replay?.pages).toBeUndefined();
+		expect(replay?.ignorePages).toBeUndefined();
+	});
+
 	it('data-consent="pending" holds until consent, and data-console chooses what goes', () => {
 		const tag = (values: Record<string, string>) =>
 			readTag(attrs({ 'data-key': 'fita_br_pub_abc', ...values }))?.options;
