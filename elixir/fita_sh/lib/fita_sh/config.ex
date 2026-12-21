@@ -11,11 +11,13 @@ defmodule FitaSh.Config do
   | `:host` | `FITA_HOST` | the address of the key's region |
   | `:service` | `FITA_SERVICE` | `OTEL_SERVICE_NAME`, `RELEASE_NAME`, the Mix project's app, or `elixir` |
   | `:env` | `FITA_ENV` | `production` (`:dev` becomes `development`, `:prod` becomes `production`) |
-  | `:release` | `FITA_RELEASE` | the commit the deploy platform reports, or `RELEASE_VSN` |
+  | `:release` | `FITA_RELEASE` | the commit the deploy platform reports; without one, a warning and no version |
   | `:log_level` | `FITA_LOG_LEVEL` | `info` in production, `debug` elsewhere |
   | `:enabled` | `FITA_ENABLED` | `true` |
   | `:sample_rate` | `FITA_SAMPLE_RATE` | the tracing package's, or `1` |
   | `:metrics` | `FITA_METRICS` | `:all`; `:app` sends only those from `FitaSh.metric/4`, and `:off`, none |
+  | `:ignore_paths` | `FITA_IGNORE_PATHS` | the health probes and the metrics scrape (`FitaSh.Routine`); both add to it |
+  | `:trace_routine` | `FITA_TRACE_ROUTINE` | `false`; `true` keeps the routine nobody is behind as traces and metrics |
 
   And the ones that only come from the code: `:redact`, `:before_send` (a function of arity 1 or
   `{module, function}`), `:batch` (`[interval: 1000, max_items: 500, max_bytes: 1_048_576]`, the
@@ -32,15 +34,17 @@ defmodule FitaSh.Config do
   # outside a release, and only then
   @compile {:no_warn_undefined, Mix.Project}
 
-  alias FitaSh.{Keys, Metrics, Redact, Text}
+  alias FitaSh.{Keys, Metrics, Redact, Routine, Text}
 
   @levels %{"debug" => 0, "info" => 1, "warn" => 2, "warning" => 2, "error" => 3}
 
   @regions ~w(br us de)
   @batch [interval: 1000, max_items: 500, max_bytes: 1024 * 1024]
 
+  # Not RELEASE_VSN: every Mix release has it, with the project's fixed version (0.1.0), which looks real and
+  # never changes from one deploy to the next.
   @release_vars ~w(RENDER_GIT_COMMIT RAILWAY_GIT_COMMIT_SHA HEROKU_SLUG_COMMIT SOURCE_VERSION
-                   GITHUB_SHA CI_COMMIT_SHA FLY_IMAGE_REF RELEASE_VSN)
+                   GITHUB_SHA CI_COMMIT_SHA FLY_IMAGE_REF)
 
   @type t :: %{
           key: Keys.sealed(),
@@ -61,7 +65,9 @@ defmodule FitaSh.Config do
           buffer_bytes: pos_integer(),
           flags_interval: pos_integer(),
           metrics: Metrics.mode(),
-          metrics_interval: pos_integer()
+          metrics_interval: pos_integer(),
+          trace_routine: boolean(),
+          ignore_paths: [String.t()]
         }
 
   @doc "The number of a level by name (`debug` 0 to `error` 3), or `nil`."
@@ -116,7 +122,9 @@ defmodule FitaSh.Config do
       flags_interval: positive(o[:flags_interval], 30_000),
       metrics: metrics,
       # only the tests change it: the contract is one point per minute
-      metrics_interval: positive(o[:metrics_interval], Metrics.interval())
+      metrics_interval: positive(o[:metrics_interval], Metrics.interval()),
+      trace_routine: routine?(o),
+      ignore_paths: Routine.paths(ignore_paths(o), routine?(o))
     }
 
     notes = [
@@ -367,4 +375,18 @@ defmodule FitaSh.Config do
   end
 
   defp discover_release, do: Enum.find_value(@release_vars, &env/1)
+
+  # FITA_TRACE_ROUTINE (true or false) wins over the code
+  defp routine?(o) do
+    case env("FITA_TRACE_ROUTINE") && String.downcase(env("FITA_TRACE_ROUTINE")) do
+      yes when yes in ~w(true 1 on yes) -> true
+      no when no in ~w(false 0 off no) -> false
+      _none -> o[:trace_routine] == true
+    end
+  end
+
+  defp ignore_paths(o) do
+    own = if is_list(o[:ignore_paths]), do: o[:ignore_paths], else: []
+    own ++ Routine.read_list(env("FITA_IGNORE_PATHS"))
+  end
 end

@@ -165,8 +165,18 @@ defmodule FitaSh.Client do
       {:ok, config, warnings} ->
         # each warning is its own topic: with a shared one, only the first would go out
         for warning <- warnings, do: Guard.warn("init:#{:erlang.phash2(warning)}", warning)
+        if config.release == nil and not config.dry_run, do: warn_release()
         start_running(config)
     end
+  end
+
+  defp warn_release do
+    Guard.warn(
+      "init:release",
+      "no release: set FITA_RELEASE to this deploy's commit (or `release:` in the config), so Fita can tell " <>
+        "which deploy an error started in. In Kubernetes, which reports no commit, put it in the image at " <>
+        "build time or in the pod's env from a label: https://fita.sh/docs/sdk#release"
+    )
   end
 
   # The order matters: the configuration only applies (and the app's calls only get in) once the

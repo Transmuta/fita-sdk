@@ -40,7 +40,11 @@ defmodule FitaSh.Case do
   @doc "Turns the SDK on against the fake Fita."
   def start(fake, opts \\ []) do
     FitaSh.init(
-      Keyword.merge([key: @key, host: fake.url, service: "test", capture_crashes: false], opts)
+      # a release, so the warning of the one missing doesn't get into every test (release_test.exs covers it)
+      Keyword.merge(
+        [key: @key, host: fake.url, service: "test", release: "test", capture_crashes: false],
+        opts
+      )
     )
   end
 

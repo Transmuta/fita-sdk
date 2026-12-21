@@ -22,6 +22,12 @@ defmodule Scenario do
     plug(:match)
     plug(:dispatch)
 
+    # the health probe, failing: even with an error, the routine doesn't become a trace (contract/routine.json)
+    get "/healthz" do
+      FitaSh.info("health probed")
+      send_resp(conn, 503, "")
+    end
+
     get "/v1/:step" do
       case step do
         "checkout" -> checkout(conn, conn.assigns.problems)
@@ -52,6 +58,9 @@ defmodule Scenario do
         })
 
         Logger.info("order #{88_231} confirmed")
+
+        # a structured logger's line: its own message, level and fields (contract/log-lines.json)
+        Logger.info(JSON.encode!(%{message: "payment queued", severity: "warning", gateway: "pix"}))
 
         # a span without an error inside the request with an error: it has to arrive along, with rate 0
         Tracer.with_span "check stock", %{} do

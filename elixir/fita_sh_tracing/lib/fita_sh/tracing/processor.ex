@@ -2,6 +2,10 @@ defmodule FitaSh.Tracing.Processor do
   @moduledoc """
   The OpenTelemetry span processor that delivers to Fita.
 
+    * **the routine nobody is behind** (the health probe, the passes of Oban's plugins, a query with no request
+      or job behind it) is left out whole, from its root span (`FitaSh.Tracing.Routine`), and **the refusal of a
+      validation** goes without the failure (`FitaSh.Tracing.Refusal`);
+
     * **at the start of a span**, it keeps which one is the root span of each trace in this VM (the
       request's: the first one without a local parent, or the server one). The user and the flag
       variants the SDK puts on the active span also go to the root, when it goes out (`put_root/3`);
@@ -22,7 +26,7 @@ defmodule FitaSh.Tracing.Processor do
   import Bitwise
   import FitaSh.Tracing.SpanRecord, only: [span: 1, event: 1, status: 1]
 
-  alias FitaSh.Tracing.{Delivery, SpanRecord, Tail}
+  alias FitaSh.Tracing.{Delivery, Refusal, Routine, SpanRecord, Tail}
 
   @roots :fita_sh_tracing_roots
   @root_attributes :fita_sh_tracing_root_attributes
@@ -31,7 +35,8 @@ defmodule FitaSh.Tracing.Processor do
   @doc "Creates the tables. Called by the application."
   def tables do
     for {name, type} <-
-          [{@roots, :set}, {@root_attributes, :set}] ++ Tail.tables() ++ Delivery.tables(),
+          [{@roots, :set}, {@root_attributes, :set}] ++
+            Tail.tables() ++ Delivery.tables() ++ Routine.tables(),
         :ets.whereis(name) == :undefined,
         do: :ets.new(name, [type, :named_table, :public, write_concurrency: true])
 
@@ -40,7 +45,7 @@ defmodule FitaSh.Tracing.Processor do
 
   @impl true
   def on_start(_ctx, span, _config) do
-    track_root(span)
+    if not Routine.start?(span), do: track_root(span)
     span
   catch
     _kind, _reason -> span
@@ -48,6 +53,12 @@ defmodule FitaSh.Tracing.Processor do
 
   @impl true
   def on_end(span, _config) do
+    if Routine.ended?(span), do: true, else: deliver(Refusal.unmark(span))
+  catch
+    _kind, _reason -> true
+  end
+
+  defp deliver(span) do
     span(trace_id: trace_id, span_id: span_id, trace_flags: flags) = span
     root? = :ets.lookup_element(@roots, trace_id, 2, nil) == span_id
     item = {span, if(root?, do: take_root(trace_id), else: %{})}
@@ -68,8 +79,6 @@ defmodule FitaSh.Tracing.Processor do
     end
 
     true
-  catch
-    _kind, _reason -> true
   end
 
   @impl true

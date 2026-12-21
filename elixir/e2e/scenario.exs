@@ -18,6 +18,9 @@ expect.("ready", FitaSh.ready(5000), true)
 status = Scenario.request("http://127.0.0.1:#{port}/v1/checkout?token=must-not-leak")
 expect.("the request responded", status, 502)
 
+probe = Scenario.request("http://127.0.0.1:#{port}/healthz")
+expect.("the health probe responded", probe, 503)
+
 quiet = Scenario.request("http://127.0.0.1:#{port}/v1/stock")
 expect.("the request without an error responded", quiet, 200)
 

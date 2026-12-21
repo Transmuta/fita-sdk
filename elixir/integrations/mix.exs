@@ -41,6 +41,8 @@ defmodule FitaShIntegrations.MixProject do
       {:oban, "== 2.24.2"},
       {:req, "== 0.7.5"},
       {:tesla, "== 1.23.0"},
+      # the app's own metrics declarations (the MyAppWeb.Telemetry of every Phoenix app)
+      {:telemetry_metrics, "== 1.1.0"},
       {:credo, "== 1.7.19", only: [:dev, :test], runtime: false},
       # the ones that come with those above, locked to a version already out of quarantine
       {:decimal, "== 3.2.1", override: true},

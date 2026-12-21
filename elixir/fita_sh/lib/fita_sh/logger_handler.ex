@@ -14,7 +14,7 @@ defmodule FitaSh.LoggerHandler do
   `:logger` removes a handler that raises; this one swallows its own errors.
   """
 
-  alias FitaSh.{Capture, Client, Errors, Guard, Logs, Redact, Text}
+  alias FitaSh.{Capture, Client, Errors, Guard, LogLine, Logs, Redact, Text}
 
   @internal [
     :time,
@@ -54,7 +54,7 @@ defmodule FitaSh.LoggerHandler do
       Guard.run(:logger, :ok, fn ->
         capture_crash(meta)
         message = msg |> message(meta, level, Client.policy()) |> String.trim_trailing()
-        Logs.log(level(level), message, Map.merge(report_fields(msg), fields(meta)), "logger")
+        send_log(msg, meta, message, level(level), Map.merge(report_fields(msg), fields(meta)))
       end)
     end
 
@@ -62,6 +62,25 @@ defmodule FitaSh.LoggerHandler do
   catch
     _kind, _reason -> :ok
   end
+
+  # the text the app wrote alone as JSON, with its own message (`FitaSh.LogLine`); the Logger's metadata wins
+  # over the line's fields
+  defp send_log(msg, meta, message, level, fields) do
+    case json_line(msg, meta, message, level) do
+      {:ok, line} ->
+        own = Map.new(fields, fn {key, value} -> {to_string(key), value} end)
+        Logs.log(line.level, line.message, Map.merge(line.fields, own), "logger")
+
+      :text ->
+        Logs.log(level, message, fields, "logger")
+    end
+  end
+
+  defp json_line({:string, _chardata}, meta, message, level)
+       when not is_map_key(meta, :crash_reason),
+       do: LogLine.read(message, level)
+
+  defp json_line(_msg, _meta, _message, _level), do: :text
 
   defp skip?(%{domain: [:fita_sh | _]}), do: true
   defp skip?(%{domain: [:otp, :sasl | _]}), do: true
