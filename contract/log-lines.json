@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "about": "A log line the app wrote as JSON (one object per line, the way structured loggers write to the console) becomes a log with its own message, level and fields, and not a message with the whole JSON in it. The line, with the spaces around it trimmed, has to be a JSON object (not a list, not a number) with a non-empty text in 'message' or in 'msg' ('message' wins). The level comes from 'level' or 'severity' ('level' wins), by name with letter case ignored: debug and trace become debug; info, notice, http and log become info; warn and warning become warn; error, err, fatal, crit, critical, alert, emerg and emergency become error. A number reads as pino's: 50 and up error, 40 warn, 30 info, below that debug. Without a level, or with one that isn't on the list, the level is the one the line came with (the console method). The fields are the rest of the object, without message, msg, level, severity, time and timestamp, and go through the same redaction as any field. A line that isn't like that stays as it came: the text is the message, with no fields. Fita does the same at the door, for the line that arrives from a collector. Lines over 65,536 bytes stay as text, unread.",
+  "max_bytes": 65536,
+  "cases": [
+    {
+      "name": "the line of a structured logger",
+      "line": "{\"message\":\"order confirmed\",\"severity\":\"warning\",\"order\":88231,\"user\":{\"id\":\"u_4932\"}}",
+      "level": "info",
+      "expected": {
+        "message": "order confirmed",
+        "level": "warn",
+        "fields": { "order": 88231, "user": { "id": "u_4932" } }
+      }
+    },
+    {
+      "name": "msg, as pino and bunyan write it",
+      "line": "{\"level\":50,\"time\":1766300000000,\"msg\":\"charge failed\",\"gateway\":\"asaas\"}",
+      "level": "info",
+      "expected": {
+        "message": "charge failed",
+        "level": "error",
+        "fields": { "gateway": "asaas" }
+      }
+    },
+    {
+      "name": "message wins over msg, and both leave the fields",
+      "line": "{\"message\":\"the message\",\"msg\":\"the msg\"}",
+      "level": "info",
+      "expected": { "message": "the message", "level": "info", "fields": {} }
+    },
+    {
+      "name": "level wins over severity",
+      "line": "{\"message\":\"x\",\"level\":\"error\",\"severity\":\"info\"}",
+      "level": "info",
+      "expected": { "message": "x", "level": "error", "fields": {} }
+    },
+    {
+      "name": "without a level, the console's",
+      "line": "{\"message\":\"retrying\",\"attempt\":2}",
+      "level": "warn",
+      "expected": {
+        "message": "retrying",
+        "level": "warn",
+        "fields": { "attempt": 2 }
+      }
+    },
+    {
+      "name": "a level not on the list is the console's",
+      "line": "{\"message\":\"x\",\"level\":\"verbose\"}",
+      "level": "info",
+      "expected": { "message": "x", "level": "info", "fields": {} }
+    },
+    {
+      "name": "the name of the level with capitals",
+      "line": "{\"message\":\"x\",\"severity\":\"WARNING\"}",
+      "level": "info",
+      "expected": { "message": "x", "level": "warn", "fields": {} }
+    },
+    {
+      "name": "spaces around the line",
+      "line": "  {\"msg\":\"x\"}\n",
+      "level": "info",
+      "expected": { "message": "x", "level": "info", "fields": {} }
+    },
+    {
+      "name": "the time leaves the fields: the log already has its own",
+      "line": "{\"message\":\"x\",\"timestamp\":\"2026-12-21T10:00:00Z\",\"time\":\"10:00\"}",
+      "level": "info",
+      "expected": { "message": "x", "level": "info", "fields": {} }
+    },
+    {
+      "name": "the secret field is hidden, as in any field",
+      "line": "{\"message\":\"login\",\"password\":\"hunter2\",\"email\":\"ana@example.com\"}",
+      "level": "info",
+      "expected": {
+        "message": "login",
+        "level": "info",
+        "fields": { "password": "[redacted]", "email": "ana@example.com" }
+      }
+    },
+    {
+      "name": "without message or msg it stays as text",
+      "line": "{\"event\":\"tick\",\"n\":1}",
+      "level": "info",
+      "expected": {
+        "message": "{\"event\":\"tick\",\"n\":1}",
+        "level": "info",
+        "fields": null
+      }
+    },
+    {
+      "name": "an empty message stays as text",
+      "line": "{\"message\":\"\",\"n\":1}",
+      "level": "info",
+      "expected": {
+        "message": "{\"message\":\"\",\"n\":1}",
+        "level": "info",
+        "fields": null
+      }
+    },
+    {
+      "name": "a message that isn't text stays as text",
+      "line": "{\"message\":{\"a\":1}}",
+      "level": "info",
+      "expected": {
+        "message": "{\"message\":{\"a\":1}}",
+        "level": "info",
+        "fields": null
+      }
+    },
+    {
+      "name": "a list stays as text",
+      "line": "[{\"message\":\"x\"}]",
+      "level": "info",
+      "expected": {
+        "message": "[{\"message\":\"x\"}]",
+        "level": "info",
+        "fields": null
+      }
+    },
+    {
+      "name": "broken JSON stays as text",
+      "line": "{\"message\":\"x\"",
+      "level": "error",
+      "expected": {
+        "message": "{\"message\":\"x\"",
+        "level": "error",
+        "fields": null
+      }
+    },
+    {
+      "name": "a sentence with braces stays as text",
+      "line": "saved {order} for later",
+      "level": "info",
+      "expected": {
+        "message": "saved {order} for later",
+        "level": "info",
+        "fields": null
+      }
+    }
+  ]
+}

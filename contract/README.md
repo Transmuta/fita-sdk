@@ -12,6 +12,8 @@ The cases every Fita SDK has to pass, in JSON, so the languages do not decide di
 | `metrics.json` | what each list of `fita.metric` calls becomes in points, the caps, the buckets, what turns on and the request labels | the rule written in the file itself, with answers worked out by hand |
 | `text.json` | text the SDK cuts, or that the app already sends split in the middle of a character, and what goes out in the JSON | the Node SDK and the browser one |
 | `browser.json` | the mark in the id of a span created on a device, and who wins between the choice made in Fita and the code | the browser SDK |
+| `routine.json` | the paths whose requests become neither a trace nor a request metric (the health probe, the metrics scrape), and how the app's list comes in | the paths orchestrators and scrapers use |
+| `log-lines.json` | a log line written as JSON, and the message, level and fields it becomes | the names structured loggers write (`message`, `msg`, `level`, `severity`) |
 
 What depends on the runtime (the stack format, cycles, the language's own types) stays in each package's tests, not here.
 
@@ -77,3 +79,16 @@ It applies to a device's SDK: the browser, and mobile when it sends traces or re
 **The mark.** The device sends the `traceparent`, and the server's entry span gets a parent Fita does not know: without the mark, the request stops being a root and disappears from the request list. Every span id created on the device, including the one in the `traceparent`, starts with `span_id_prefix`. The browser and the four mobile SDKs send it; where is in `docs/new-language.md`, "The browser and mobile `traceparent`".
 
 **The settings.** Whoever runs the project chooses in Fita how much to record and how much to measure, and the device asks `GET /v1/browser?key=<public>`. The cases say who wins.
+
+## `routine.json`
+
+The routine nobody is behind. Kubernetes calls the health probe every few seconds in every pod, and a collector scrapes `/metrics` every 15 s: each call was a trace, hundreds an hour per service, spending the plan's quota and filling the search. The server SDKs leave them out by default, and the trace goes whole: the database ping the probe makes inside is left out with it. Two details:
+
+- **the decision is the request span's**, taken when it starts, by its path; every span of that trace follows, sampled or not, the error included: a probe that fails is the orchestrator's business, and it already restarts the pod;
+- **the app's list adds to the default one**: whoever names a path of their own (`/saude`) doesn't lose `/healthz`. To see them all again, `trace_routine` empties the list.
+
+The Elixir SDK also leaves out, under the same `trace_routine`, the routine of the libraries that run in the background with no request or job behind them (Oban's plugins, a query with no parent). That depends on each language's libraries and stays in its tests.
+
+## `log-lines.json`
+
+Structured loggers write one JSON object per line to the console. Read as text, the whole JSON was the message: no field could be filtered, and `"severity":"warning"` arrived as `info`. The SDK reads the line when it is written alone; Fita does the same at the door for the line that arrives from a collector, so the rule is the same on both sides.

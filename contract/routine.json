@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "about": "The routine that nobody is behind: the orchestrator's health probe and the scrape of the metrics endpoint. A request to one of these paths becomes neither a trace nor a point of http.server.request.duration. The path is the request's, without the query string and without a trailing slash; it is ignored when it equals one of the paths or starts with one of them followed by '/'. The comparison is exact, letter case included. The app adds its own paths to the default list (ignore_paths, or FITA_IGNORE_PATHS separated by commas), and trace_routine (FITA_TRACE_ROUTINE=true) keeps everything, as if the list were empty. A path in the app's list that doesn't start with '/' is read as if it did.",
+  "default_paths": [
+    "/health",
+    "/healthz",
+    "/ready",
+    "/readyz",
+    "/live",
+    "/livez",
+    "/metrics"
+  ],
+  "cases": [
+    {
+      "path": "/health",
+      "extra": [],
+      "expected": true,
+      "note": "the default list"
+    },
+    {
+      "path": "/healthz",
+      "extra": [],
+      "expected": true,
+      "note": "Kubernetes' spelling"
+    },
+    {
+      "path": "/metrics",
+      "extra": [],
+      "expected": true,
+      "note": "the scrape of the metrics"
+    },
+    {
+      "path": "/livez",
+      "extra": [],
+      "expected": true,
+      "note": "the liveness probe"
+    },
+    {
+      "path": "/readyz?verbose=1",
+      "extra": [],
+      "expected": true,
+      "note": "the query string doesn't count"
+    },
+    {
+      "path": "/health/",
+      "extra": [],
+      "expected": true,
+      "note": "the trailing slash doesn't count"
+    },
+    {
+      "path": "/health/db",
+      "extra": [],
+      "expected": true,
+      "note": "a path under one of the list"
+    },
+    {
+      "path": "/healthcheck",
+      "extra": [],
+      "expected": false,
+      "note": "a word that only starts the same isn't a path under it"
+    },
+    {
+      "path": "/api/health",
+      "extra": [],
+      "expected": false,
+      "note": "only at the start of the path"
+    },
+    {
+      "path": "/Health",
+      "extra": [],
+      "expected": false,
+      "note": "letter case counts"
+    },
+    {
+      "path": "/",
+      "extra": [],
+      "expected": false,
+      "note": "the home page is a request"
+    },
+    {
+      "path": "/v1/checkout",
+      "extra": [],
+      "expected": false,
+      "note": "the app's route"
+    },
+    {
+      "path": "/saude",
+      "extra": ["/saude"],
+      "expected": true,
+      "note": "the app's own path"
+    },
+    {
+      "path": "/saude",
+      "extra": ["saude"],
+      "expected": true,
+      "note": "the app's path without the leading slash"
+    },
+    {
+      "path": "/health",
+      "extra": ["/saude"],
+      "expected": true,
+      "note": "the app's list adds to the default one"
+    },
+    {
+      "path": "/internal/ping",
+      "extra": ["/internal/"],
+      "expected": true,
+      "note": "the app's path with a trailing slash"
+    },
+    {
+      "path": "/health",
+      "extra": [],
+      "routine": true,
+      "expected": false,
+      "note": "trace_routine keeps everything"
+    },
+    {
+      "path": "/saude",
+      "extra": ["/saude"],
+      "routine": true,
+      "expected": false,
+      "note": "trace_routine keeps the app's list too"
+    }
+  ],
+  "env": [
+    {
+      "value": "/saude, /internal/ping",
+      "expected": ["/saude", "/internal/ping"],
+      "note": "separated by commas, spaces around don't count"
+    },
+    { "value": "", "expected": [], "note": "empty adds nothing" },
+    {
+      "value": " , /saude,",
+      "expected": ["/saude"],
+      "note": "empty pieces are dropped"
+    }
+  ]
+}

@@ -16,9 +16,10 @@ What is shared by all of them (`contract/`, `e2e/README.md`, `scripts/public-che
 ## Ready when
 
 ### The contract
-- [ ] it reads `contract/flags.json`, `redact.json`, `keys.json`, `errors.json`, `text.json`, `traces.json` and, on the server, `metrics.json` in the test (the file, not a copy) and passes every case;
+- [ ] it reads `contract/flags.json`, `redact.json`, `keys.json`, `errors.json`, `text.json`, `traces.json` and, on the server, `metrics.json` and `routine.json` in the test (the file, not a copy) and passes every case; where the language has a console or a logger that writes text, `log-lines.json` too;
 - [ ] the names are the contract's, in the language's style: `init`, `debug/info/warn/error`, `capture_error`, `identify`, `track`, `metric` (server), `flag`, `variant`, `with_user`, `ready`, `flush`, `close`;
-- [ ] the environment variables win over the code: `FITA_KEY`, `FITA_HOST`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_ENABLED`, `FITA_SAMPLE_RATE`, `FITA_METRICS`.
+- [ ] the environment variables win over the code: `FITA_KEY`, `FITA_HOST`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_ENABLED`, `FITA_SAMPLE_RATE`, `FITA_METRICS` and, on the server, `FITA_IGNORE_PATHS` and `FITA_TRACE_ROUTINE`;
+- [ ] without a release (none given and none the deploy platform reports), it warns once at the start, outside `development`, and sends no version of its own: a fixed version (the package's, the build's) looks real and never changes, and Fita can't tell which deploy an error started in.
 
 ### It never gets in the app's way
 - [ ] an app value that cannot be read (a getter that throws, a broken `toString`, an endless list) hides only itself, as `[unreadable]`: the rest of the log goes out, and the app does not notice;
