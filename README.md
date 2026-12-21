@@ -4,8 +4,8 @@ The packages that send logs, errors, traces, metrics and events to [Fita](https:
 
 | Where | Package | Folder | Status |
 |---|---|---|---|
-| Node.js | `@fita-sh/node` and `@fita-sh/node-tracing` (traces) | `js/packages/node`, `js/packages/node-tracing` | published on npm (0.1.0) |
-| Browser | `@fita-sh/browser`, and `@fita-sh/browser-replay` (session replay) | `js/packages/browser`, `js/packages/browser-replay` | published on npm (0.1.0) |
+| Node.js | `@fita-sh/node` and `@fita-sh/node-tracing` (traces) | `js/packages/node`, `js/packages/node-tracing` | published on npm (0.2.0) |
+| Browser | `@fita-sh/browser`, and `@fita-sh/browser-replay` (session replay) | `js/packages/browser`, `js/packages/browser-replay` | published on npm (0.2.0) |
 | Browser, without npm | the site tag, with the version and the integrity hash, copied from the connect data page (Conectar dados) in Fita: the two above in a single file | `js/packages/tag` | ready, served by Fita |
 | Python | `fita-sh` and the extra `fita-sh[tracing]` | `python` | published on PyPI (0.1.1) |
 | Elixir | `fita_sh`, and `fita_sh_tracing` (traces) | `elixir/fita_sh`, `elixir/fita_sh_tracing` | published on Hex (0.1.0) |
