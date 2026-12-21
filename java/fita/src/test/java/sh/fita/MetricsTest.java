@@ -71,7 +71,8 @@ class MetricsTest {
 
     @Test
     void aThousandCallsBecomeOnePointWithTheSumInDelta() throws Exception {
-        Client c = start(options().release("2.14.1"));
+        // only the app's metrics: a garbage collection during the test would add the process's own point
+        Client c = start(options().release("2.14.1").metrics("app"));
         for (int i = 0; i < 1000; i++) c.metric("orders", 1, Map.of("gateway", "pix"), MetricType.COUNTER, null);
         assertTrue(c.flush(3000));
         assertEquals("Bearer " + ClientTest.KEY, ingest.at("/v1/metrics").get(0).headers.get("authorization"));
