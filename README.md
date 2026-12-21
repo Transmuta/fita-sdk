@@ -17,7 +17,7 @@ The packages that send logs, errors, traces, metrics and events to [Fita](https:
 | .NET | `FitaSh`, `FitaSh.Extensions.Logging` (the `ILogger`), `FitaSh.AspNetCore` and `FitaSh.Tracing` (traces) | `dotnet/src/*` | published on NuGet (0.1.0) |
 | Android | `sh.fita:fita-android`, and `sh.fita:fita-android-timber` (Timber), `sh.fita:fita-android-okhttp` (the `traceparent` in OkHttp), `sh.fita:fita-android-ndk` (native code crashes) and the Gradle plugin `sh.fita.android` (the `mapping.txt` and the `.so` files), on Maven Central | `android/fita-android`, `android/fita-android-timber`, `android/fita-android-okhttp`, `android/fita-android-ndk`, `android/gradle-plugin` | published on Maven Central (0.1.0) |
 | Flutter (Dart) | `fita_sh` (with the Android and iOS SDKs inside, for native crashes), and `fita_sh_logging` (the `logging` package), on pub.dev | `flutter/fita_sh`, `flutter/fita_sh_logging` | published on pub.dev (0.1.0); passes the end-to-end scenario on the iOS simulator in CI |
-| React Native | `@fita-sh/react-native` (with the Android and iOS SDKs inside, for native crashes), on npm | `js/packages/react-native` | ready, not published; on iOS, the end-to-end test still has to run on a Mac (`e2e/IOS.md`) |
+| React Native | `@fita-sh/react-native` (with the Android and iOS SDKs inside, for native crashes), on npm | `js/packages/react-native` | published on npm (0.1.0); passes the end-to-end scenario on the iOS simulator in CI |
 
 How a new language gets in, and when it is ready: `docs/new-language.md`.
 
