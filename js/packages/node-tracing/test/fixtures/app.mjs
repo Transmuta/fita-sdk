@@ -5,7 +5,13 @@ import http from 'node:http';
 import { fita } from '../../../node/dist/index.js';
 
 const [host] = process.argv.slice(2);
-fita.init({ key: 'fita_br_sec_test1234567890', host, service: 'traced-app', console: false });
+fita.init({
+	key: 'fita_br_sec_test1234567890',
+	release: 'test',
+	host,
+	service: 'traced-app',
+	console: false
+});
 await fita.ready(3000);
 
 const server = http.createServer((req, res) => {

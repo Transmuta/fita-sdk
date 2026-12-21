@@ -11,6 +11,7 @@
 
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 
+import { isIgnoredPath } from '../../shared/src/routine.ts';
 import { requestLabels } from './metrics.ts';
 import type { Recorder } from './runtime.ts';
 
@@ -20,6 +21,7 @@ const ROUTE: unique symbol = Symbol.for('fita.sh/node/route') as never;
 
 type Request = {
 	method?: unknown;
+	url?: unknown;
 	originalUrl?: unknown;
 	app?: unknown;
 	route?: { path?: unknown } | undefined;
@@ -151,11 +153,12 @@ function routeOf(request: Request): string | undefined {
 	return mount && path === '/' ? mount : mount + path;
 }
 
-/** Measures requests until `stop`. */
-export function watchRequests(record: Recorder): { stop(): void } {
+/** Measures requests until `stop`, except those to the paths in `ignored` (the health probe, contract/routine.json). */
+export function watchRequests(record: Recorder, ignored: readonly string[] = []): { stop(): void } {
 	const onStart = (message: unknown): void => {
 		try {
 			const { request, response } = message as { request: Request; response: Response };
+			if (isIgnoredPath(request.url, ignored)) return;
 			const started = performance.now();
 			// `close` always comes, with the whole response or with the client giving up halfway
 			response.once('close', () => {

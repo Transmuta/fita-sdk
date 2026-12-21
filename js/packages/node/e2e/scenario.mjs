@@ -25,6 +25,12 @@ expect('ready', await fita.ready(5000), true);
 
 // the user's work happens inside a request the app itself receives
 const server = http.createServer((req, res) => {
+	// the health probe, failing: even with an error, the routine doesn't become a trace (contract/routine.json)
+	if (req.url === '/healthz') {
+		fita.info('health probed');
+		res.writeHead(503).end();
+		return;
+	}
 	// the request without an error: with rate 0, it doesn't become a trace
 	if (req.url === '/v1/stock') {
 		fita.info('stock checked');
@@ -42,6 +48,8 @@ const server = http.createServer((req, res) => {
 			cpf: '529.982.247-25'
 		});
 		console.log('order %d confirmed', 88231);
+		// a structured logger's line: its own message, level and fields (contract/log-lines.json)
+		console.log(JSON.stringify({ message: 'payment queued', severity: 'warning', gateway: 'pix' }));
 		// a span without an error inside the request with an error: it has to arrive with it, at rate 0
 		trace.getTracer('scenario').startActiveSpan('check stock', (span) => span.end());
 		const cause = new Error('database timeout');
@@ -65,6 +73,8 @@ const response = await fetch(
 	`http://127.0.0.1:${server.address().port}/v1/checkout?token=must-not-leak`
 );
 expect('the request answered', response.status, 502);
+const probe = await fetch(`http://127.0.0.1:${server.address().port}/healthz`);
+expect('the health probe answered', probe.status, 503);
 const quiet = await fetch(`http://127.0.0.1:${server.address().port}/v1/stock`);
 expect('the request without an error answered', quiet.status, 200);
 server.close();

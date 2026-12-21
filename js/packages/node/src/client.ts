@@ -76,6 +76,7 @@ function publishSink(c: Config, outbox: Outbox, guard: Guard): () => void {
 		clean: (attributes) => redact(attributes, c.policy) as Record<string, unknown>,
 		resource: () => ({ service: c.service, env: c.env, release: c.release }),
 		sampleRate: () => c.sampleRate,
+		ignoredPaths: () => c.ignorePaths,
 		warn: guard.warn
 	};
 	registry[SINK] = sink;
@@ -219,7 +220,13 @@ export function createClient(
 				}
 				if (o.enabled === false || env('FITA_ENABLED') === 'false') return;
 				const config = readConfig(o, guard.warn);
-				if (config) start(config);
+				if (!config) return;
+				if (config.release === undefined && !config.dryRun)
+					guard.warn(
+						'init:release',
+						"no release: set FITA_RELEASE to this deploy's commit (or `release` in fita.init), so Fita can tell which deploy an error started in. In Kubernetes, which reports no commit, put it in the image at build time or in the pod's env from a label: https://fita.sh/docs/sdk#release"
+					);
+				start(config);
 			});
 		},
 

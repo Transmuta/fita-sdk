@@ -7,7 +7,13 @@ import pg from 'pg';
 import { fita } from '../../../node/dist/index.js';
 
 const [host] = process.argv.slice(2);
-fita.init({ key: 'fita_br_sec_test1234567890', host, service: 'app-pg', console: false });
+fita.init({
+	key: 'fita_br_sec_test1234567890',
+	release: 'test',
+	host,
+	service: 'app-pg',
+	console: false
+});
 
 const server = http.createServer(async (_req, res) => {
 	const client = new pg.Client({ host: '127.0.0.1', port: 9, user: 'x', database: 'x' });

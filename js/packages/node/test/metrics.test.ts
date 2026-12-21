@@ -274,6 +274,24 @@ describe('the request metrics', () => {
 			);
 	};
 
+	test("the health probe, the metrics scrape and the app's own path don't count; FITA_TRACE_ROUTINE=true counts them", async () => {
+		const route = (keep: boolean) => async () => {
+			start({ ignorePaths: ['/saude'], ...(keep ? { traceRoutine: true } : {}) });
+			const app = express();
+			for (const path of ['/healthz', '/saude', '/metrics', '/orders'])
+				app.get(path, (_req, res) => void res.send('ok'));
+			const url = await listen(app);
+			for (const path of ['/healthz', '/saude', '/metrics?x=1', '/orders'])
+				await (await fetch(url + path)).text();
+			const routes = (await requests()).map((p) => (p as Record<string, unknown>)['http.route']);
+			await client.close(500);
+			ingest.received.length = 0;
+			return routes;
+		};
+		expect(await route(false)()).toEqual(['/orders']);
+		expect((await route(true)()).sort()).toEqual(['/healthz', '/metrics', '/orders', '/saude']);
+	});
+
 	test('Express: the duration in seconds, by route, method and status', async () => {
 		start();
 		const app = express();

@@ -20,11 +20,12 @@ import {
 	type SpanProcessor
 } from '@opentelemetry/sdk-trace';
 
+import { DEFAULT_IGNORED_PATHS, isIgnoredPath } from '../../shared/src/routine.ts';
 import { attempt, isError, messageOf } from '../../shared/src/safe.ts';
 import { registry, TRACING, type TracingBridge } from '../../shared/src/tracing-link.ts';
 import { FitaExporter } from './exporter.ts';
 import { isLocalRoot, TraceBuffer } from './sampling.ts';
-import { warn } from './sink.ts';
+import { sink, warn } from './sink.ts';
 
 const MAX_ROOTS = 10_000;
 const EXPORT_MS = 1000;
@@ -52,6 +53,42 @@ class Roots {
 
 	clear(): void {
 		this.spans.clear();
+	}
+}
+
+/**
+ * The traces of the routine nobody is behind (contract/routine.json): the request to the health probe or to the metrics
+ * scrape, and everything it does inside (the database ping, the call to another service, which continues the same
+ * trace). The decision is taken when the request's span starts, by its path, and every span of that trace is left
+ * out, sampled or not. The list comes from `fita.init`; before it (or with an older main package), the default one.
+ */
+class Routine {
+	private readonly dropped = new Set<string>();
+
+	private static list(): readonly string[] {
+		return attempt(() => sink()?.ignoredPaths?.() ?? DEFAULT_IGNORED_PATHS, DEFAULT_IGNORED_PATHS);
+	}
+
+	/** Whether the span that starts belongs to a routine trace (and, if it is the request's, marks the trace). */
+	start(span: SdkSpan): boolean {
+		const { traceId } = span.spanContext();
+		if (this.dropped.has(traceId)) return true;
+		if (span.kind !== SpanKind.SERVER || !isLocalRoot(span)) return false;
+		const path = span.attributes['url.path'] ?? span.attributes['http.target'];
+		if (!isIgnoredPath(path, Routine.list())) return false;
+		if (this.dropped.size >= MAX_ROOTS)
+			this.dropped.delete(this.dropped.values().next().value as string);
+		this.dropped.add(traceId);
+		return true;
+	}
+
+	/** Whether the span that ended belongs to a routine trace. */
+	ended(span: ReadableSpan): boolean {
+		return this.dropped.has(span.spanContext().traceId);
+	}
+
+	clear(): void {
+		this.dropped.clear();
 	}
 }
 
@@ -101,6 +138,7 @@ function createBridge(roots: Roots, flush: () => Promise<void>): TracingBridge {
  */
 export function fitaSpanProcessor(): SpanProcessor {
 	const roots = new Roots();
+	const routine = new Routine();
 	const batch = new TraceBuffer(
 		new BatchSpanProcessor({
 			exporter: new FitaExporter(),
@@ -114,10 +152,12 @@ export function fitaSpanProcessor(): SpanProcessor {
 
 	return {
 		onStart(span, parent: Context) {
+			if (attempt(() => routine.start(span), false)) return;
 			roots.start(span);
 			batch.onStart(span, parent);
 		},
 		onEnd(span) {
+			if (attempt(() => routine.ended(span), false)) return;
 			roots.end(span);
 			batch.onEnd(span);
 		},
@@ -125,6 +165,7 @@ export function fitaSpanProcessor(): SpanProcessor {
 		async shutdown() {
 			await batch.shutdown().catch(() => {});
 			roots.clear();
+			routine.clear();
 			// gives back the previous link (the processor the app set up, if this one was an extra)
 			if (registry[TRACING] === bridge) {
 				if (previous) registry[TRACING] = previous;

@@ -6,28 +6,16 @@
  * the SDK stays free of dependencies.
  */
 
+import { LINE_ENVELOPE, levelName, recordMessage } from '../../shared/src/log-lines.ts';
 import { attempt, readFields } from '../../shared/src/safe.ts';
 import { internalOf, type ErrorRequest } from './internal.ts';
 import type { Fields, Fita, Level } from './types.ts';
 
-/** Fita's level for a logger's level: the number from pino and bunyan, or the name. */
-export function levelOf(raw: unknown): Level {
-	if (typeof raw === 'number') {
-		if (raw >= 50) return 'error';
-		if (raw >= 40) return 'warn';
-		if (raw >= 30) return 'info';
-		return 'debug';
-	}
-	const name = typeof raw === 'string' ? raw.toLowerCase() : '';
-	if (['error', 'fatal', 'crit', 'critical', 'alert', 'emerg', 'emergency'].includes(name))
-		return 'error';
-	if (name === 'warn' || name === 'warning') return 'warn';
-	if (['info', 'notice', 'http', 'log'].includes(name)) return 'info';
-	return 'debug';
-}
+/** Fita's level for a logger's level: the number from pino and bunyan, or the name; `debug` when it is neither. */
+export const levelOf = (raw: unknown): Level => levelName(raw) ?? 'debug';
 
-// what pino and bunyan put in every record, and Fita already knows by other means
-const ENVELOPE = new Set(['level', 'msg', 'time', 'pid', 'hostname', 'v']);
+// what pino and bunyan put in every record (and the names of a JSON log line), which Fita already knows by other means
+const ENVELOPE = new Set([...LINE_ENVELOPE, 'pid', 'hostname', 'v']);
 
 /** The fields of a logger's record, without those in `known` (which Fita already knows by other means). */
 export const fieldsWithout = (record: object, known: ReadonlySet<string>): Fields =>
@@ -58,8 +46,9 @@ export function sendRecord(client: Fita, record: unknown, origin: string): void 
 		() => (r['err'] as { message?: unknown } | undefined)?.message,
 		undefined
 	);
-	const message = [r['msg'], inError].find((text) => typeof text === 'string' && text !== '');
-	internal.log(levelOf(r['level']), message ?? '', fieldsWithout(r, ENVELOPE), origin);
+	const message =
+		recordMessage(r) ?? (typeof inError === 'string' && inError !== '' ? inError : '');
+	internal.log(levelOf(r['level'] ?? r['severity']), message, fieldsWithout(r, ENVELOPE), origin);
 }
 
 const isErrorStatus = (n: unknown): n is number =>

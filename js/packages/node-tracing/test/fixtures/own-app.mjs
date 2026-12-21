@@ -12,7 +12,13 @@ trace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [fitaSpanProc
 startTracing();
 
 const [host] = process.argv.slice(2);
-fita.init({ key: 'fita_br_sec_test1234567890', host, service: 'own-app', console: false });
+fita.init({
+	key: 'fita_br_sec_test1234567890',
+	release: 'test',
+	host,
+	service: 'own-app',
+	console: false
+});
 await fita.ready(3000);
 
 trace.getTracer('app').startActiveSpan('POST /order', { kind: SpanKind.SERVER }, (span) => {

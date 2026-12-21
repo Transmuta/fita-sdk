@@ -35,7 +35,7 @@ The SDK never takes the app down: if Fita is unreachable, the app carries on, an
 
 ## What it does
 
-- **Logs:** `fita.debug/info/warn/error(message, fields)`, plus what the app writes with `console.*`, pino, winston and bunyan (see below).
+- **Logs:** `fita.debug/info/warn/error(message, fields)`, plus what the app writes with `console.*`, pino, winston and bunyan (see below). A line the app writes alone as JSON, with a `message` or `msg` (`console.log(JSON.stringify({ message: 'order paid', severity: 'warning', order: 88231 }))`), becomes that message, with its level (`level` or `severity`) and the rest as fields you can filter on.
 - **Errors:** `fita.captureError(err)`. Unhandled errors (`uncaughtException` and `unhandledRejection`) are sent automatically, and the process does what it would do without the SDK: it exits with 1 when nobody handles them, and carries on when the app has its own listener. A 500 in a framework goes through that framework's integration (see below). Each error is sent only once, wherever it comes from.
 - **Flags:** `fita.flag(name, fallback)` and `fita.variant(name, fallback)` answer right away, with the rules in memory. To wait for the rules at startup, `await fita.ready()`. After `fita.close()`, they keep answering with the last rules.
 - **Analytics:** `fita.track(event, properties)` and `fita.identify(id, { email, company })`.
@@ -113,12 +113,38 @@ The plugin puts an id in each file, and the SDK sends the ids of the files in th
 
 ## Configuration
 
-Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_METRICS`, `FITA_REGION`, `FITA_HOST`), which wins over the code.
+Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_METRICS`, `FITA_IGNORE_PATHS`, `FITA_TRACE_ROUTINE`, `FITA_REGION`, `FITA_HOST`), which wins over the code.
 
+- `release`: the deploy's version, so Fita can tell which deploy an error started in. Without it, `FITA_RELEASE` or the commit the deploy platform reports (Vercel, Render, Railway, Heroku, GitHub Actions, GitLab CI); with none, the SDK warns once on the console and sends no version. See [The release in Kubernetes](#the-release-in-kubernetes).
 - `service`: without it, `OTEL_SERVICE_NAME`, the `name` in the app's `package.json`, or `node`.
 - `env`: `production` by default. In `development`, it writes to the console what it would send, and sends nothing.
 - `logLevel`: `info` in production, `debug` elsewhere.
 - `sampleRate`: the fraction of requests that become traces (with `@fita-sh/node-tracing`); a request with an error is always sent whole.
 - `metrics`: `all` (the default), `app` (only those from `fita.metric`) or `off`.
+- `ignorePaths`: more paths whose requests become neither a trace nor a point of the request duration. The health probes and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/live`, `/livez`, `/metrics`) are always left out, with the paths under them; `ignorePaths: ['/saude']` adds yours, and so does `FITA_IGNORE_PATHS=/saude,/ping`.
+- `traceRoutine`: `true` (or `FITA_TRACE_ROUTINE=true`) keeps the probes and the scrape as traces and request metrics.
 - `region`: `br`, `us` or `de`. The key already says its own, and the key's is the one used.
 - `batch`: `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }`, whichever comes first. The maximums can only be lowered; the interval goes from 100 ms to 60 s.
+
+## The release in Kubernetes
+
+Kubernetes reports no commit, so the SDK has nothing to discover. Two ways to give it one:
+
+- **In the image, at build time:** `ARG GIT_SHA` and `ENV FITA_RELEASE=$GIT_SHA` in the Dockerfile, with `docker build --build-arg GIT_SHA=$(git rev-parse --short HEAD)`.
+- **In the pod, from a label:** put the commit in a label of the pod template when deploying, and read it with the downward API:
+
+```yaml
+spec:
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/version: '9f3c2ab' # the commit, set by the deploy (kustomize, helm, sed)
+    spec:
+      containers:
+        - name: web
+          env:
+            - name: FITA_RELEASE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['app.kubernetes.io/version']
+```

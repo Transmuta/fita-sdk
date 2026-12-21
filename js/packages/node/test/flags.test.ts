@@ -44,6 +44,7 @@ function start(o: Options = {}): void {
 		}
 	});
 	client.init({
+		release: 'test',
 		key: 'fita_br_sec_test1234567890',
 		host: ingest.url,
 		console: false,

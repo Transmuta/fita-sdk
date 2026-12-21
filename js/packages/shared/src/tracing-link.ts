@@ -33,6 +33,8 @@ export type SpanSink = {
 	resource(): { service: string; env: string; release: string | undefined };
 	/** The sampling rate from `init` (or from `FITA_SAMPLE_RATE`), when there is one. */
 	sampleRate?(): number | undefined;
+	/** The paths whose requests don't become traces (contract/routine.json); added in 0.3. */
+	ignoredPaths?(): readonly string[];
 	/** Warns on the console, at most once a minute for each topic. */
 	warn?(topic: string, message: string): void;
 };

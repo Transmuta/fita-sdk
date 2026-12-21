@@ -1,6 +1,6 @@
 // Tracing without another process: what comes out of the exporter and of the link with the main package when
 // something around them fails. The whole path, with `--import` and the libraries, is in tracing.test.ts.
-import { SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
+import { context, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
 import type { Instrumentation } from '@opentelemetry/instrumentation';
 import type { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -312,4 +312,67 @@ test('before init, the warning goes to stderr, once a minute per topic', () => {
 		throw new Error('no stderr');
 	});
 	expect(() => warn('another-topic', 'x')).not.toThrow();
+});
+
+describe('the routine nobody is behind', () => {
+	const request = (path: string, attribute = 'url.path') => {
+		const root = tracer().startSpan('GET', {
+			kind: SpanKind.SERVER,
+			attributes: { [attribute]: path }
+		});
+		const ctx = trace.setSpan(context.active(), root);
+		const child = tracer().startSpan('SELECT 1', { kind: SpanKind.CLIENT }, ctx);
+		child.setStatus({ code: SpanStatusCode.ERROR });
+		child.end();
+		root.end();
+	};
+	const paths = () =>
+		spansSent()
+			.filter((s) => s['kind'] === 2)
+			.map(
+				(s) =>
+					(s['attributes'] as { key: string; value: { stringValue: string } }[]).find((a) =>
+						['url.path', 'http.target'].includes(a.key)
+					)?.value.stringValue
+			);
+
+	test("the probe's trace doesn't go, not even its child with an error; the request's goes", async () => {
+		publishSink({ ignoredPaths: () => ['/healthz', '/saude'] });
+		tracing = startTracing({ instrumentations: [] });
+		request('/healthz');
+		request('/saude?x=1', 'http.target');
+		request('/orders');
+		await registry[TRACING]!.flush!();
+		expect(paths()).toEqual(['/orders']);
+		expect(spansSent()).toHaveLength(2);
+	});
+
+	test('an empty list (FITA_TRACE_ROUTINE) keeps them', async () => {
+		publishSink({ ignoredPaths: () => [] });
+		tracing = startTracing({ instrumentations: [] });
+		request('/healthz');
+		await registry[TRACING]!.flush!();
+		expect(paths()).toEqual(['/healthz']);
+	});
+
+	test('a main package of an older version (or none yet) ignores the default list', async () => {
+		publishSink();
+		tracing = startTracing({ instrumentations: [] });
+		request('/metrics');
+		request('/orders');
+		await registry[TRACING]!.flush!();
+		expect(paths()).toEqual(['/orders']);
+	});
+
+	test('a list that breaks takes nothing down: the trace goes', async () => {
+		publishSink({
+			ignoredPaths: () => {
+				throw new Error('broken');
+			}
+		});
+		tracing = startTracing({ instrumentations: [] });
+		request('/orders');
+		await registry[TRACING]!.flush!();
+		expect(paths()).toEqual(['/orders']);
+	});
 });

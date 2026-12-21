@@ -10,7 +10,13 @@ import { fita } from '../../dist/index.js';
 const [mode, ingestUrl, withSdk] = process.argv.slice(2);
 const host = mode.startsWith('unreachable') ? 'http://127.0.0.1:9' : ingestUrl;
 if (withSdk !== 'no-sdk')
-	fita.init({ key: 'fita_br_sec_test1234567890', host, console: false, service: 'crash' });
+	fita.init({
+		key: 'fita_br_sec_test1234567890',
+		release: 'test',
+		host,
+		console: false,
+		service: 'crash'
+	});
 
 if (mode === 'handled') {
 	process.on('uncaughtException', () => {

@@ -293,7 +293,11 @@ describe('register', () => {
 		});
 
 	test('turns the SDK on from the environment; without the tracing package in the app, only the SDK', async () => {
-		const env = { FITA_KEY: 'fita_br_sec_test1234567890', FITA_HOST: ingest.url };
+		const env = {
+			FITA_KEY: 'fita_br_sec_test1234567890',
+			FITA_HOST: ingest.url,
+			FITA_RELEASE: 'test'
+		};
 		const result = await start('..', { ...env, FITA_SERVICE: 'from-register' });
 		expect(result).toEqual({ code: 0, stdout: 'from the app true false\n', stderr: '' });
 		const [line] = JSON.parse((await ingest.waitFor('/v1/logs'))[0]!.body) as unknown[];
@@ -301,7 +305,11 @@ describe('register', () => {
 	});
 
 	test('with the tracing package in the app, turns both on', async () => {
-		const env = { FITA_KEY: 'fita_br_sec_test1234567890', FITA_HOST: ingest.url };
+		const env = {
+			FITA_KEY: 'fita_br_sec_test1234567890',
+			FITA_HOST: ingest.url,
+			FITA_RELEASE: 'test'
+		};
 		const result = await start('../../node-tracing', env);
 		expect(result).toEqual({ code: 0, stdout: 'from the app true true\n', stderr: '' });
 	});

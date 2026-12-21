@@ -11,6 +11,7 @@ const ownApp = fileURLToPath(new URL('./fixtures/own-app.mjs', import.meta.url))
 const sampleApp = fileURLToPath(new URL('./fixtures/sample.mjs', import.meta.url));
 const namesApp = fileURLToPath(new URL('./fixtures/names.mjs', import.meta.url));
 const pgApp = fileURLToPath(new URL('./fixtures/pg.mjs', import.meta.url));
+const routineApp = fileURLToPath(new URL('./fixtures/routine.mjs', import.meta.url));
 const register = fileURLToPath(new URL('../dist/register.js', import.meta.url));
 
 type Attr = { key: string; value: Record<string, unknown> };
@@ -44,11 +45,15 @@ beforeEach(async () => {
 });
 afterEach(async () => ingest.close());
 
-function run(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function run(
+	args: string[],
+	extra: Record<string, string> = {}
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
 	return new Promise((resolve) => {
-		const env = Object.fromEntries(
-			Object.entries(process.env).filter(([k]) => !k.startsWith('FITA_'))
-		);
+		const env = {
+			...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('FITA_'))),
+			...extra
+		};
 		const child = spawn(process.execPath, [...args, ingest.url], { env });
 		let stdout = '';
 		let stderr = '';
@@ -171,6 +176,27 @@ describe('real tracing', () => {
 		expect(spans.find((s) => s.kind === 2 && attr(s, 'url.path') === '/error')?.status.code).toBe(
 			2
 		);
+	}, 30_000);
+
+	test("the health probe, the metrics scrape and the app's own path don't become traces, nor what they call", async () => {
+		const result = await run(['--import', register, routineApp]);
+		expect(result.stderr).toBe('');
+		expect(result.code).toBe(0);
+		expect(result.stdout.trim()).toBe('true');
+		const spans = await receivedSpans();
+		const paths = spans.map((s) => attr(s, 'url.path') ?? attr(s, 'http.target'));
+		// the request's entry, and the call that made it (from the script itself)
+		expect(paths, JSON.stringify(spans.map((s) => s.name))).toEqual(['/ok', '/ok']);
+		expect(spans.filter((s) => s.kind === 2)).toHaveLength(1);
+	}, 30_000);
+
+	test('FITA_TRACE_ROUTINE=true keeps the routine traces', async () => {
+		const result = await run(['--import', register, routineApp], { FITA_TRACE_ROUTINE: 'true' });
+		expect(result.code).toBe(0);
+		const spans = await receivedSpans();
+		const paths = spans.map((s) => attr(s, 'url.path') ?? attr(s, 'http.target'));
+		for (const path of ['/healthz', '/dependency', '/saude', '/metrics', '/ok'])
+			expect(paths).toContain(path);
 	}, 30_000);
 
 	test('with no list, the Postgres instrumentation installed in the app turns on by itself', async () => {

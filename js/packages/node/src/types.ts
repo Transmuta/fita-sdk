@@ -53,6 +53,17 @@ export type Options = {
 	 * point per series goes out every minute, and they count towards the plan's GB.
 	 */
 	metrics?: MetricsMode | boolean | undefined;
+	/**
+	 * More paths whose requests become neither a trace nor a point of the request duration, besides the health probes
+	 * and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/live`, `/livez`, `/metrics`), which are
+	 * always left out. A path covers the ones under it. `FITA_IGNORE_PATHS` (separated by commas) adds to this.
+	 */
+	ignorePaths?: string[] | undefined;
+	/**
+	 * Keeps the routine nobody is behind: the requests to the paths above become traces and request metrics again.
+	 * `FITA_TRACE_ROUTINE=true` wins over this.
+	 */
+	traceRoutine?: boolean | undefined;
 	/** Sends what the app writes with `console.*`. On by default. */
 	console?: boolean | undefined;
 	/**

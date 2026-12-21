@@ -55,7 +55,7 @@ export function createMeter(
 	if (c.metrics === 'off') return undefined;
 	const aggregator = new Aggregator({ policy: c.policy, warn: guard.warn });
 	const record: Recorder = (...call) => aggregator.record(...call);
-	const requests = c.metrics === 'all' ? watchRequests(record) : undefined;
+	const requests = c.metrics === 'all' ? watchRequests(record, c.ignorePaths) : undefined;
 	// in a function, the process freezes between calls, and its numbers mean nothing
 	const runtime = c.metrics === 'all' && !isServerless() ? watchRuntime(record) : undefined;
 	let periodStart = Date.now();

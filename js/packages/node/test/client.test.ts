@@ -166,6 +166,42 @@ describe('logs', () => {
 	});
 });
 
+describe('the release', () => {
+	const release = () => warnings.filter((w) => w.includes('FITA_RELEASE'));
+
+	test('without one, warns once at init, saying how to set it, and sends no release of its own', async () => {
+		start();
+		client.info('a');
+		client.info('b');
+		await client.flush(2000);
+		expect(release()).toHaveLength(1);
+		expect(release()[0]).toContain('Kubernetes');
+		const lines = JSON.parse((await ingest.waitFor('/v1/logs'))[0]!.body) as Record<
+			string,
+			unknown
+		>[];
+		expect(lines.every((l) => !('release' in l))).toBe(true);
+	});
+
+	test('with FITA_RELEASE, the option or the platform commit, there is no warning', () => {
+		start({ release: '9f3c2ab' });
+		expect(release()).toEqual([]);
+		void client.close(100);
+		process.env['GITHUB_SHA'] = 'abc';
+		try {
+			start();
+			expect(release()).toEqual([]);
+		} finally {
+			delete process.env['GITHUB_SHA'];
+		}
+	});
+
+	test('in development (nothing goes out) there is no warning', () => {
+		start({ env: 'development' });
+		expect(release()).toEqual([]);
+	});
+});
+
 describe('errors', () => {
 	test('go out in the Sentry envelope, with the chain and the user', async () => {
 		start();
@@ -481,7 +517,7 @@ describe('the configuration', () => {
 		expect(warnings.join()).toContain('the region "xx" does not exist');
 		warnings.length = 0;
 		void client.close(100);
-		start({ region: 'br' });
+		start({ region: 'br', release: 'v1' });
 		expect(warnings).toEqual([]);
 	});
 

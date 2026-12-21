@@ -13,6 +13,7 @@ import {
 	type Batch
 } from '../../shared/src/options.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
+import { ignoredPaths, readPathList } from '../../shared/src/routine.ts';
 import { discoverRelease, discoverService, env } from './discover.ts';
 import type { Guard } from './guard.ts';
 import { metricsMode, type MetricsMode } from './metrics.ts';
@@ -38,6 +39,8 @@ export type Config = {
 	console: boolean;
 	captureUncaught: boolean;
 	flushOnExit: boolean;
+	/** The paths whose requests become neither a trace nor a request metric (contract/routine.json). */
+	ignorePaths: string[];
 };
 
 const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
@@ -87,6 +90,27 @@ function readPolicy(o: Options, warn: Guard['warn']): Policy {
 	return policy;
 }
 
+const YES = new Set(['true', '1', 'on', 'yes']);
+const NO = new Set(['false', '0', 'off', 'no']);
+
+/** `FITA_TRACE_ROUTINE` (true or false) wins over `traceRoutine`. */
+function keepsRoutine(o: Options): boolean {
+	const raw = env('FITA_TRACE_ROUTINE')?.toLowerCase();
+	if (raw !== undefined && YES.has(raw)) return true;
+	if (raw !== undefined && NO.has(raw)) return false;
+	return o.traceRoutine === true;
+}
+
+/** The default list, plus the app's (`ignorePaths` and `FITA_IGNORE_PATHS`); none when it keeps the routine. */
+const readIgnorePaths = (o: Options): string[] =>
+	ignoredPaths(
+		[
+			...(Array.isArray(o.ignorePaths) ? o.ignorePaths : []),
+			...readPathList(env('FITA_IGNORE_PATHS'))
+		],
+		keepsRoutine(o)
+	);
+
 /** The configuration, or `undefined` when the SDK can't turn on (the warning is already out). */
 export function readConfig(o: Options, warn: Guard['warn']): Config | undefined {
 	const key = readKey(o, warn);
@@ -118,6 +142,7 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 		flagsIntervalMs: o.flagsIntervalMs ?? FLAGS_INTERVAL_MS,
 		console: o.console !== false,
 		captureUncaught: o.captureUncaught !== false,
-		flushOnExit: o.flushOnExit !== false
+		flushOnExit: o.flushOnExit !== false,
+		ignorePaths: readIgnorePaths(o)
 	};
 }

@@ -3,7 +3,13 @@ import { trace } from '@opentelemetry/api';
 import { fita } from '../../../node/dist/index.js';
 
 const [names, host] = process.argv.slice(2);
-fita.init({ key: 'fita_br_sec_test1234567890', host, console: false, service: 'names' });
+fita.init({
+	key: 'fita_br_sec_test1234567890',
+	release: 'test',
+	host,
+	console: false,
+	service: 'names'
+});
 const tracer = trace.getTracer('names');
 for (const name of JSON.parse(names)) {
 	const span = tracer.startSpan(name);

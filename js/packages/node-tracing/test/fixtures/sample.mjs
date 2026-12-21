@@ -7,6 +7,7 @@ import { fita } from '../../../node/dist/index.js';
 const [host] = process.argv.slice(2);
 fita.init({
 	key: 'fita_br_sec_test1234567890',
+	release: 'test',
 	host,
 	service: 'app-sample',
 	console: false,
