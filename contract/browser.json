@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "What a device SDK (the browser, and later mobile) agrees with Fita for traces and settings. `span_id_prefix`: every span id created on the device, including the one in traceparent, is the prefix plus 8 random hexadecimal digits (never all zeros); that is how Fita knows that the parent of the server's entry span is a device, and that the request is a root. `settings`: the response of GET /v1/browser?key=<public> and what applies to the visit. Off on either side means off; what was chosen in Fita wins over the code; what was not chosen there (null) is left to the code, and without it, to the default (record 0.1 of the visits, plus every other visit that has an error). With no response from Fita (down, or taking more than 3 s), the code applies, and device traces stay off.",
+  "about": "What a device SDK (the browser, and later mobile) agrees with Fita for traces and settings. `span_id_prefix`: every span id created on the device, including the one in traceparent, is the prefix plus 8 random hexadecimal digits (never all zeros); that is how Fita knows that the parent of the server's entry span is a device, and that the request is a root. `settings`: the response of GET /v1/browser?key=<public> and what applies to the visit. Off on either side means off; what was chosen in Fita wins over the code; what was not chosen there (null) is left to the code, and without it, to the default (record 0.1 of the visits, plus every other visit that has an error). With no response from Fita (down, or taking more than 3 s), the code applies, and device traces stay off. `collect`: what the SDK picks up on its own, chosen in Fita item by item in the same response: the console (console.level: off, warn or all), the errors that escape the page (errors.enabled), the page views (pageviews.enabled) and the Web Vitals (vitals.enabled). null is 'the site decides'. The code says console: false | 'warn' | 'all' (warn without it), captureUncaught, pageviews and vitals (true without them). Off on either side is off; what was chosen in Fita wins over the code; what nobody chose stays with the code. Without an answer, the code applies. What the code asks for (info, captureError, track) is never filtered.",
   "span_id_prefix": "f17af17a",
   "settings": [
     {
@@ -159,5 +159,154 @@
         }
       }
     ]
-  }
+  },
+  "collect": [
+    {
+      "note": "nothing chosen anywhere: warnings and errors from the console, the rest on",
+      "answer": {
+        "console": { "level": null },
+        "errors": { "enabled": null },
+        "pageviews": { "enabled": null },
+        "vitals": { "enabled": null }
+      },
+      "code": {},
+      "expected": {
+        "console": "warn",
+        "errors": true,
+        "pageviews": true,
+        "vitals": true
+      }
+    },
+    {
+      "note": "nothing chosen in Fita: the code applies",
+      "answer": {
+        "console": { "level": null },
+        "errors": { "enabled": null },
+        "pageviews": { "enabled": null },
+        "vitals": { "enabled": null }
+      },
+      "code": {
+        "console": "all",
+        "captureUncaught": false,
+        "pageviews": false,
+        "vitals": true
+      },
+      "expected": {
+        "console": "all",
+        "errors": false,
+        "pageviews": false,
+        "vitals": true
+      }
+    },
+    {
+      "note": "the choice in Fita wins over the code",
+      "answer": {
+        "console": { "level": "all" },
+        "errors": { "enabled": true },
+        "pageviews": { "enabled": false },
+        "vitals": { "enabled": false }
+      },
+      "code": { "console": "warn", "pageviews": true, "vitals": true },
+      "expected": {
+        "console": "all",
+        "errors": true,
+        "pageviews": false,
+        "vitals": false
+      }
+    },
+    {
+      "note": "Fita lowers the console to warnings",
+      "answer": {
+        "console": { "level": "warn" },
+        "errors": { "enabled": null },
+        "pageviews": { "enabled": null },
+        "vitals": { "enabled": null }
+      },
+      "code": { "console": "all" },
+      "expected": {
+        "console": "warn",
+        "errors": true,
+        "pageviews": true,
+        "vitals": true
+      }
+    },
+    {
+      "note": "off in Fita: the code does not turn it on",
+      "answer": {
+        "console": { "level": "off" },
+        "errors": { "enabled": false },
+        "pageviews": { "enabled": null },
+        "vitals": { "enabled": null }
+      },
+      "code": { "console": "all", "captureUncaught": true },
+      "expected": {
+        "console": "off",
+        "errors": false,
+        "pageviews": true,
+        "vitals": true
+      }
+    },
+    {
+      "note": "off in the code: Fita does not turn it on",
+      "answer": {
+        "console": { "level": "all" },
+        "errors": { "enabled": true },
+        "pageviews": { "enabled": true },
+        "vitals": { "enabled": true }
+      },
+      "code": {
+        "console": false,
+        "captureUncaught": false,
+        "pageviews": false,
+        "vitals": false
+      },
+      "expected": {
+        "console": "off",
+        "errors": false,
+        "pageviews": false,
+        "vitals": false
+      }
+    },
+    {
+      "note": "Fita did not respond: the code applies",
+      "answer": null,
+      "code": { "console": "all", "vitals": false },
+      "expected": {
+        "console": "all",
+        "errors": true,
+        "pageviews": true,
+        "vitals": false
+      }
+    },
+    {
+      "note": "an answer from before these items (no console, errors, pageviews or vitals): the code applies",
+      "answer": {
+        "replay": { "enabled": true, "sample_rate": null, "on_error": null },
+        "traces": { "sample_rate": 0 }
+      },
+      "code": {},
+      "expected": {
+        "console": "warn",
+        "errors": true,
+        "pageviews": true,
+        "vitals": true
+      }
+    },
+    {
+      "note": "malformed response: what cannot be read does not count",
+      "answer": {
+        "console": { "level": "tudo" },
+        "errors": "sim",
+        "pageviews": { "enabled": "no" },
+        "vitals": { "enabled": 0 }
+      },
+      "code": { "console": "all" },
+      "expected": {
+        "console": "all",
+        "errors": true,
+        "pageviews": true,
+        "vitals": true
+      }
+    }
+  ]
 }

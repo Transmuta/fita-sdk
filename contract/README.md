@@ -80,6 +80,8 @@ It applies to a device's SDK: the browser, and mobile when it sends traces or re
 
 **The settings.** Whoever runs the project chooses in Fita how much to record and how much to measure, and the device asks `GET /v1/browser?key=<public>`. The cases say who wins.
 
+**What the SDK picks up on its own** (`collect`): the console, the unhandled errors, the page views and the Web Vitals, chosen in the same answer. Off on either side is off, what Fita chose wins over the code, and what nobody chose (`null`) follows the code. Until the answer, what the SDK picked up waits (up to 3 s in the browser); what the code asks for never waits and is never filtered.
+
 ## `routine.json`
 
 The routine nobody is behind. Kubernetes calls the health probe every few seconds in every pod, and a collector scrapes `/metrics` every 15 s: each call was a trace, hundreds an hour per service, spending the plan's quota and filling the search. The server SDKs leave them out by default, and the trace goes whole: the database ping the probe makes inside is left out with it. Two details:

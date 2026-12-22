@@ -9,11 +9,35 @@
  */
 
 import type { Config } from './config.ts';
+import type { Options } from './types.ts';
 
 /** How long to wait for the answer before only the code applies. */
 const WAIT_MS = 3000;
 
+/** The console level: off, warnings and errors, or everything. */
+export type ConsoleLevel = 'off' | 'warn' | 'all';
+
+/**
+ * What the SDK picks up on its own, as chosen in Fita (`contract/browser.json`, `collect`). `undefined` is "the site
+ * decides".
+ */
+export type Chosen = {
+	console: ConsoleLevel | undefined;
+	errors: boolean | undefined;
+	pageviews: boolean | undefined;
+	vitals: boolean | undefined;
+};
+
+/** What applies to the visit, for each thing the SDK picks up on its own. */
+export type Collect = {
+	console: ConsoleLevel;
+	errors: boolean;
+	pageviews: boolean;
+	vitals: boolean;
+};
+
 export type Settings = {
+	collect: Chosen;
 	replay: {
 		enabled: boolean;
 		sampleRate: number | undefined;
@@ -37,10 +61,25 @@ const strings = (value: unknown): string[] =>
 const object = (value: unknown): Record<string, unknown> =>
 	value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 
+const LEVELS: readonly ConsoleLevel[] = ['off', 'warn', 'all'];
+
+const level = (value: unknown): ConsoleLevel | undefined =>
+	LEVELS.includes(value as ConsoleLevel) ? (value as ConsoleLevel) : undefined;
+
+const flag = (value: unknown): boolean | undefined =>
+	typeof value === 'boolean' ? value : undefined;
+
 /** Fita's answer, read with care: anything unexpected counts as not chosen. */
 export function readSettings(body: unknown): Settings {
 	const replay = object(object(body)['replay']);
+	const enabled = (name: string) => flag(object(object(body)[name])['enabled']);
 	return {
+		collect: {
+			console: level(object(object(body)['console'])['level']),
+			errors: enabled('errors'),
+			pageviews: enabled('pageviews'),
+			vitals: enabled('vitals')
+		},
 		replay: {
 			enabled: replay['enabled'] !== false,
 			sampleRate: rate(replay['sample_rate']),
@@ -79,5 +118,36 @@ export function askSettings(
 	return () => {
 		done = true;
 		clearTimeout(late);
+	};
+}
+
+/** What the code says, with its defaults: the console with warnings and errors, the rest on. */
+export function collectOfCode(
+	o: Pick<Options, 'console' | 'captureUncaught' | 'pageviews' | 'vitals'>
+): Collect {
+	return {
+		console: o.console === false ? 'off' : o.console === 'all' ? 'all' : 'warn',
+		errors: o.captureUncaught !== false,
+		pageviews: o.pageviews !== false,
+		vitals: o.vitals !== false
+	};
+}
+
+/**
+ * Who wins (`contract/browser.json`, `collect`): off on either side is off; what was chosen in Fita wins over the
+ * code; what nobody chose stays with the code. Without an answer (`null`), the code.
+ */
+export function collectOf(
+	o: Pick<Options, 'console' | 'captureUncaught' | 'pageviews' | 'vitals'>,
+	chosen: Chosen | null
+): Collect {
+	const code = collectOfCode(o);
+	if (!chosen) return code;
+	const on = (byCode: boolean, byFita: boolean | undefined) => byCode && byFita !== false;
+	return {
+		console: code.console === 'off' ? 'off' : (chosen.console ?? code.console),
+		errors: on(code.errors, chosen.errors),
+		pageviews: on(code.pageviews, chosen.pageviews),
+		vitals: on(code.vitals, chosen.vitals)
 	};
 }
