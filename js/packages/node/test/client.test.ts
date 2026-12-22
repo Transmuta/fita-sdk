@@ -168,6 +168,28 @@ describe('logs', () => {
 
 describe('the release', () => {
 	const release = () => warnings.filter((w) => w.includes('FITA_RELEASE'));
+	// the deploy platform's commit counts as the release, and the CI that runs this has one (GITHUB_SHA)
+	const PLATFORM = [
+		'VERCEL_GIT_COMMIT_SHA',
+		'RENDER_GIT_COMMIT',
+		'RAILWAY_GIT_COMMIT_SHA',
+		'HEROKU_SLUG_COMMIT',
+		'SOURCE_VERSION',
+		'GITHUB_SHA',
+		'CI_COMMIT_SHA'
+	];
+	const saved: Record<string, string | undefined> = {};
+	beforeEach(() => {
+		for (const name of PLATFORM) {
+			saved[name] = process.env[name];
+			delete process.env[name];
+		}
+	});
+	afterEach(() => {
+		for (const name of PLATFORM)
+			if (saved[name] === undefined) delete process.env[name];
+			else process.env[name] = saved[name];
+	});
 
 	test('without one, warns once at init, saying how to set it, and sends no release of its own', async () => {
 		start();
