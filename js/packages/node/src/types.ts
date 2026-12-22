@@ -55,7 +55,7 @@ export type Options = {
 	metrics?: MetricsMode | boolean | undefined;
 	/**
 	 * More paths whose requests become neither a trace nor a point of the request duration, besides the health probes
-	 * and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/live`, `/livez`, `/metrics`), which are
+	 * and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/livez`, `/metrics`), which are
 	 * always left out. A path covers the ones under it. `FITA_IGNORE_PATHS` (separated by commas) adds to this.
 	 */
 	ignorePaths?: string[] | undefined;

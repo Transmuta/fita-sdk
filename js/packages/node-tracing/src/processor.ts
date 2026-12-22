@@ -28,6 +28,8 @@ import { isLocalRoot, TraceBuffer } from './sampling.ts';
 import { sink, warn } from './sink.ts';
 
 const MAX_ROOTS = 10_000;
+// the spans of routine requests remembered, so their descendants are left out too
+const MAX_DROPPED = 50_000;
 const EXPORT_MS = 1000;
 
 /** The root span of each trace in this process (the request), to put the flag and the user on it. */
@@ -58,9 +60,11 @@ class Roots {
 
 /**
  * The traces of the routine nobody is behind (contract/routine.json): the request to the health probe or to the metrics
- * scrape, and everything it does inside (the database ping, the call to another service, which continues the same
- * trace). The decision is taken when the request's span starts, by its path, and every span of that trace is left
- * out, sampled or not. The list comes from `fita.init`; before it (or with an older main package), the default one.
+ * scrape, and everything it starts (the database ping, the call to another service, which continues the trace). The
+ * decision is taken when the request's span starts, by its path, and follows its descendants by span id: a span whose
+ * parent was left out is left out too, sampled or not. Never by the trace id alone: a later request that reuses the
+ * same trace id from outside (a `traceparent` anyone can send) is traced as usual. The list comes from `fita.init`;
+ * before it (or with an older main package), the default one.
  */
 class Routine {
 	private readonly dropped = new Set<string>();
@@ -69,22 +73,26 @@ class Routine {
 		return attempt(() => sink()?.ignoredPaths?.() ?? DEFAULT_IGNORED_PATHS, DEFAULT_IGNORED_PATHS);
 	}
 
-	/** Whether the span that starts belongs to a routine trace (and, if it is the request's, marks the trace). */
-	start(span: SdkSpan): boolean {
-		const { traceId } = span.spanContext();
-		if (this.dropped.has(traceId)) return true;
-		if (span.kind !== SpanKind.SERVER || !isLocalRoot(span)) return false;
-		const path = span.attributes['url.path'] ?? span.attributes['http.target'];
-		if (!isIgnoredPath(path, Routine.list())) return false;
-		if (this.dropped.size >= MAX_ROOTS)
+	private drop(spanId: string): true {
+		if (this.dropped.size >= MAX_DROPPED)
 			this.dropped.delete(this.dropped.values().next().value as string);
-		this.dropped.add(traceId);
+		this.dropped.add(spanId);
 		return true;
 	}
 
-	/** Whether the span that ended belongs to a routine trace. */
+	/** Whether the span that starts is routine: the request to a path on the list, or the child of one left out. */
+	start(span: SdkSpan): boolean {
+		const { spanId } = span.spanContext();
+		const parent = span.parentSpanContext?.spanId;
+		if (parent && this.dropped.has(parent)) return this.drop(spanId);
+		if (span.kind !== SpanKind.SERVER || !isLocalRoot(span)) return false;
+		const path = span.attributes['url.path'] ?? span.attributes['http.target'];
+		return isIgnoredPath(path, Routine.list()) && this.drop(spanId);
+	}
+
+	/** Whether the span that ended was left out when it started. */
 	ended(span: ReadableSpan): boolean {
-		return this.dropped.has(span.spanContext().traceId);
+		return this.dropped.has(span.spanContext().spanId);
 	}
 
 	clear(): void {

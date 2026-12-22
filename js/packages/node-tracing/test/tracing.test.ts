@@ -184,10 +184,14 @@ describe('real tracing', () => {
 		expect(result.code).toBe(0);
 		expect(result.stdout.trim()).toBe('true');
 		const spans = await receivedSpans();
-		const paths = spans.map((s) => attr(s, 'url.path') ?? attr(s, 'http.target'));
-		// the request's entry, and the call that made it (from the script itself)
-		expect(paths, JSON.stringify(spans.map((s) => s.name))).toEqual(['/ok', '/ok']);
-		expect(spans.filter((s) => s.kind === 2)).toHaveLength(1);
+		// the requests the app received: only /ok. The probe's, and the /dependency call it made (which came back
+		// to this process continuing its trace), are left out. The script's own calls are the caller's, and go.
+		const served = spans
+			.filter((s) => s.kind === 2)
+			.map((s) => attr(s, 'url.path') ?? attr(s, 'http.target'));
+		expect(served, JSON.stringify(spans.map((s) => s.name))).toEqual(['/ok']);
+		const called = spans.filter((s) => s.kind === 3).map((s) => attr(s, 'url.path'));
+		expect(called).not.toContain('/dependency');
 	}, 30_000);
 
 	test('FITA_TRACE_ROUTINE=true keeps the routine traces', async () => {

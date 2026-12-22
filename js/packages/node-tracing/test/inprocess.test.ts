@@ -347,6 +347,41 @@ describe('the routine nobody is behind', () => {
 		expect(spansSent()).toHaveLength(2);
 	});
 
+	test('a probe with a traceparent from outside does not hide the later requests of the same trace', async () => {
+		publishSink({ ignoredPaths: () => ['/healthz'] });
+		tracing = startTracing({ instrumentations: [] });
+		const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+		const from = (spanId: string) =>
+			trace.setSpanContext(context.active(), { traceId, spanId, traceFlags: 1, isRemote: true });
+		const incoming = (path: string, spanId: string) => {
+			const root = tracer().startSpan(
+				'GET',
+				{ kind: SpanKind.SERVER, attributes: { 'url.path': path } },
+				from(spanId)
+			);
+			const inside = trace.setSpan(context.active(), root);
+			const call = tracer().startSpan('GET', { kind: SpanKind.CLIENT }, inside);
+			return { root, call };
+		};
+		const probe = incoming('/healthz', 'aaaaaaaaaaaaaaaa');
+		// the call the probe made comes back to this process, continuing the trace: it goes with the probe
+		const back = tracer().startSpan(
+			'GET',
+			{ kind: SpanKind.SERVER, attributes: { 'url.path': '/dependency' } },
+			from(probe.call.spanContext().spanId)
+		);
+		back.end();
+		probe.call.end();
+		probe.root.end();
+		const attack = incoming('/api/transfer', 'bbbbbbbbbbbbbbbb');
+		attack.call.setStatus({ code: SpanStatusCode.ERROR });
+		attack.call.end();
+		attack.root.end();
+		await registry[TRACING]!.flush!();
+		expect(paths()).toEqual(['/api/transfer']);
+		expect(spansSent()).toHaveLength(2);
+	});
+
 	test('an empty list (FITA_TRACE_ROUTINE) keeps them', async () => {
 		publishSink({ ignoredPaths: () => [] });
 		tracing = startTracing({ instrumentations: [] });

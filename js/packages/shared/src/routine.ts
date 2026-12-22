@@ -10,7 +10,6 @@ export const DEFAULT_IGNORED_PATHS: readonly string[] = [
 	'/healthz',
 	'/ready',
 	'/readyz',
-	'/live',
 	'/livez',
 	'/metrics'
 ];
@@ -35,10 +34,28 @@ export function ignoredPaths(extra: readonly unknown[], keepRoutine: boolean): s
 	return [...new Set([...DEFAULT_IGNORED_PATHS, ...own.map((p) => normalize(p.trim()))])];
 }
 
+/**
+ * The path as the server routes it: `.` and `..` resolved (escaped too) and the %-escapes decoded. Without it,
+ * `/healthz/../admin` would pass for the probe, and the request to /admin would go untraced.
+ */
+function routed(path: string): string {
+	let resolved: string;
+	try {
+		resolved = new URL(path, 'http://x').pathname;
+	} catch {
+		return path;
+	}
+	try {
+		return decodeURIComponent(resolved);
+	} catch {
+		return resolved;
+	}
+}
+
 /** Whether the request's path is in the list: equal to one of them, or under one of them. */
 export function isIgnoredPath(path: unknown, list: readonly string[]): boolean {
 	if (typeof path !== 'string' || list.length === 0) return false;
 	const query = path.search(/[?#]/);
-	const bare = normalize(query === -1 ? path : path.slice(0, query));
+	const bare = normalize(routed(query === -1 ? path : path.slice(0, query)));
 	return list.some((ignored) => bare === ignored || bare.startsWith(`${ignored}/`));
 }
