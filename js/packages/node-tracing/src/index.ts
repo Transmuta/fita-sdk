@@ -63,6 +63,29 @@ export interface Tracing {
  * installed. Returns how to turn them off. One that breaks when turning on is left out, with a warning, and the app
  * starts with the others.
  */
+/**
+ * The modules the instrumentations turned on hook (`http`, `express`, `pg`…): the ESM hook wraps only these
+ * (`register`), as `@sentry/node` does with `onlyIncludeInstrumentedModules`. Wrapping every module freezes an export
+ * the module reassigns after loading: SvelteKit's `hooks` stayed `false`, and every request answered 500.
+ */
+const hooked = new Set<string>();
+
+/** The modules the instrumentations hook, for the ESM hook's `include`. */
+export function instrumentedModules(): string[] {
+	return [...hooked];
+}
+
+function remember(one: Instrumentation): void {
+	try {
+		const definitions = (
+			one as { getModuleDefinitions?: () => { name?: unknown }[] }
+		).getModuleDefinitions?.();
+		for (const d of definitions ?? []) if (typeof d.name === 'string') hooked.add(d.name);
+	} catch {
+		// an instrumentation without the list keeps working through `require`
+	}
+}
+
 function instrument(provider: TracerProvider, given: Instrumentation[] | undefined): () => void {
 	const extra = Array.isArray(given)
 		? [...installedInstrumentations(KNOWN_INSTRUMENTATIONS.slice(0, 1)), ...given]
@@ -73,7 +96,9 @@ function instrument(provider: TracerProvider, given: Instrumentation[] | undefin
 		if (one?.instrumentationName) byName.set(one.instrumentationName, one);
 	const stops = [...byName].map(([name, one]) => {
 		try {
-			return registerInstrumentations({ tracerProvider: provider, instrumentations: [one] });
+			const stop = registerInstrumentations({ tracerProvider: provider, instrumentations: [one] });
+			remember(one);
+			return stop;
 		} catch (e) {
 			warn(
 				`traces:${name}`,
