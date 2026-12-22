@@ -77,7 +77,8 @@ export const UNHANDLED: unique symbol = Symbol.for('fita.sh/edge/unhandled') as 
 const SDK = { name: 'fita-sh.edge', version: VERSION };
 const TIMEOUT_MS = 10_000;
 
-type Scope = { user: FlagUser & Traits };
+/** Who the calls are about, and the variant each flag gave them: their logs and errors carry it (`flag.<name>`). */
+type Scope = { user: FlagUser & Traits; flags: Record<string, string> };
 type View = { scope?: Scope | undefined; ctx?: ExecutionContext | undefined };
 type Store<T> = { getStore(): T | undefined; run<R>(store: T, fn: () => R): R };
 type Running = {
@@ -224,6 +225,8 @@ export function createFita(
 		if (c.release) data['release'] = c.release;
 		const user = scopeOf(view)?.user;
 		if (user) data['user_id'] = user.id;
+		for (const [name, variant] of Object.entries(scopeOf(view)?.flags ?? {}))
+			data[`flag.${name}`] = variant;
 		return data;
 	}
 
@@ -291,7 +294,15 @@ export function createFita(
 			level: 'error',
 			environment: c.env,
 			exception: { values },
-			tags: { service: c.service },
+			tags: {
+				service: c.service,
+				...Object.fromEntries(
+					Object.entries(scopeOf(view)?.flags ?? {}).map(([name, variant]) => [
+						`flag.${name}`,
+						variant
+					])
+				)
+			},
 			extra: fields && typeof fields === 'object' ? readFields(fields) : {},
 			contexts: { runtime: { name: runtimeName() } },
 			sdk: SDK,
@@ -374,7 +385,10 @@ export function createFita(
 		if (!on) return undefined;
 		currentView = view;
 		try {
-			return on.flags.decide(name, scopeOf(view)?.user);
+			const scope = scopeOf(view);
+			const decision = on.flags.decide(name, scope?.user);
+			if (decision && scope) scope.flags[name] = decision.variant;
+			return decision;
 		} finally {
 			currentView = undefined;
 		}
@@ -447,13 +461,13 @@ export function createFita(
 				const known = Object.fromEntries(
 					Object.entries(readFields(traits)).filter(([, v]) => v !== UNREADABLE)
 				) as Traits;
-				return api({ ...view, scope: { user: { ...known, id: user } } });
+				return api({ ...view, scope: { user: { ...known, id: user }, flags: {} } });
 			},
 			withUser<T>(id: string | number, fn: () => T): T {
 				if (typeof fn !== 'function') return undefined as T;
 				const user = attempt(() => String(id), '');
 				if (!user) return fn();
-				const scope: Scope = { user: { id: user } };
+				const scope: Scope = { user: { id: user }, flags: {} };
 				if (storage) return storage.run(scope, fn);
 				const before = syncScope;
 				syncScope = scope;

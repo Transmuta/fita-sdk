@@ -17,6 +17,7 @@ export default defineConfig({
 			thresholds: {
 				'packages/browser/src/**': { lines: 99 },
 				'packages/browser-replay/src/**': { lines: 99 },
+				'packages/edge/src/**': { lines: 95 },
 				'packages/node/src/**': { lines: 97 },
 				'packages/node-tracing/src/**': { lines: 96 },
 				'packages/react-native/src/**': { lines: 98 },

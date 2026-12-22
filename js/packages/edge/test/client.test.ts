@@ -255,6 +255,77 @@ describe('flags', () => {
 		expect(asked.every((r) => r === 'manual')).toBe(true);
 	});
 
+	test("the variant a user got goes on that user's logs and errors, as on Node (`flag.<name>`)", async () => {
+		ingest.rules = [toggle('new-checkout', [everyone])];
+		start();
+		await client.ready(2000);
+		const ana = client.forUser('u_4932');
+		ana.flag('new-checkout', false);
+		ana.info('charging order');
+		ana.captureError(new Error('gateway down'));
+		client.info('without a user');
+		await client.flush(2000);
+		expect(logs().map((l) => [l['message'], l['flag.new-checkout']])).toEqual([
+			['charging order', 'on'],
+			['without a user', undefined]
+		]);
+		expect(errors()[0]!.tags).toMatchObject({ 'flag.new-checkout': 'on' });
+	});
+
+	test('the cohort rule: only the API answers it, valid for 60 s; until then the flag decides without it', async () => {
+		const vip = { who: { kind: 'cohort', value: 'vip' }, percent: 100, split: { off: 100 } };
+		ingest.rules = [toggle('new-checkout', [vip, everyone])];
+		const cohortFetch = (input: RequestInfo | URL, init?: RequestInit) =>
+			(input instanceof Request ? input.url : input.toString()).endsWith('/v1/flags') &&
+			init?.method === 'POST'
+				? Promise.resolve(
+						Response.json({ flags: { 'new-checkout': { variant: 'off', value: 'false' } } })
+					)
+				: fetch(input, init);
+		start({}, { fetch: cohortFetch });
+		await client.ready(2000);
+		const ana = client.forUser('u_vip', { email: 'vip@example.com' });
+		expect(ana.flag('new-checkout', false)).toBe(true);
+		await client.flush(2000);
+		expect(ana.flag('new-checkout', false)).toBe(false);
+	});
+
+	test('rejected rules (401) warn once and the flags answer the fallback; a failure backs off', async () => {
+		ingest.status['/v1/flags/rules'] = 401;
+		start();
+		expect(await client.ready(500)).toBe(false);
+		expect(client.flag('new-checkout', true)).toBe(true);
+		expect(warnings.join()).toContain('flags');
+		await client.close(100);
+		ingest.status['/v1/flags/rules'] = 500;
+		start();
+		expect(await client.ready(500)).toBe(false);
+		const asked = bodies('/v1/flags/rules').length;
+		client.flag('new-checkout', false);
+		expect(bodies('/v1/flags/rules').length).toBe(asked);
+	});
+
+	test('the key, host and service from process.env, where the runtime has it (Vercel Edge)', async () => {
+		const before = { ...process.env };
+		Object.assign(process.env, {
+			FITA_KEY: KEY,
+			FITA_HOST: ingest.url,
+			FITA_SERVICE: 'from-env',
+			FITA_RELEASE: 'r9'
+		});
+		try {
+			client = createFita({ console: quiet() });
+			client.init();
+			client.info('x');
+			await client.flush(2000);
+			expect(logs()[0]).toMatchObject({ service: 'from-env', release: 'r9' });
+		} finally {
+			for (const k of ['FITA_KEY', 'FITA_HOST', 'FITA_SERVICE', 'FITA_RELEASE'])
+				delete process.env[k];
+			Object.assign(process.env, before);
+		}
+	});
+
 	test('the rule fetch of a request is handed to its waitUntil', async () => {
 		ingest.rules = [toggle('new-checkout', [everyone])];
 		start();
