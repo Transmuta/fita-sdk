@@ -31,11 +31,12 @@ import { readConfig, type Config } from './config.ts';
 import { short, Trail } from './crumbs.ts';
 import { createCapture, type Capture } from './errors.ts';
 import { createFlags, type Flags } from './flags.ts';
+import { Gate } from './gate.ts';
 import { watchNetwork } from './network.ts';
 import { createOutbox, type Outbox } from './outbox.ts';
 import { onceLoaded, watchClicks, watchLeave, watchNavigation, watchUncaught } from './page.ts';
 import { createRecording, type Recording } from './recording.ts';
-import { askSettings } from './settings.ts';
+import { askSettings, collectOf, collectOfCode } from './settings.ts';
 import { Tracer } from './traces.ts';
 import type { Fields, Fita, Level, Options } from './types.ts';
 import { Visit } from './visit.ts';
@@ -51,6 +52,8 @@ type Running = {
 	recording: Recording;
 	flags: Flags;
 	capture: Capture;
+	/** What the SDK picks up on its own waits here for Fita's answer (`gate.ts`). */
+	gate: Gate;
 	/** Sends the page's Web Vitals, once. */
 	sendVitals: () => void;
 };
@@ -71,7 +74,13 @@ export function createClient(
 	const live = () => (closed ? undefined : sdk);
 	const ask: typeof fetch = (input, init) => (deps.fetch ?? globalThis.fetch)(input, init);
 
-	function log(level: Level, message: unknown, fields?: Fields, origin?: string): void {
+	function log(
+		level: Level,
+		message: unknown,
+		fields?: Fields,
+		origin?: string,
+		at = new Date()
+	): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
 		const { service, env, release, policy } = on.config;
@@ -80,7 +89,7 @@ export function createClient(
 			service,
 			env,
 			url: location.href,
-			dt: new Date().toISOString(),
+			dt: at.toISOString(),
 			level,
 			message: consoleText([message], policy),
 			...(release ? { release } : {}),
@@ -112,23 +121,28 @@ export function createClient(
 					visitor_id: visit.visitorId,
 					session_id: visit.sessionId,
 					env: on.config.env,
-					dt: new Date().toISOString()
+					// what waited for Fita's answer (`gate.ts`) keeps the time it happened
+					dt: typeof data['dt'] === 'string' ? data['dt'] : new Date().toISOString()
 				}
 			},
 			priority
 		);
 	}
 
-	const sendPageview = () =>
-		sendEvent({
+	/** The page view, read now and sent when Fita lets it (`gate.ts`). */
+	const sendPageview = (gate: Gate) => {
+		const view = {
 			type: 'pageview',
 			url: location.href,
 			title: document.title,
-			referrer: document.referrer
-		});
+			referrer: document.referrer,
+			dt: new Date().toISOString()
+		};
+		gate.auto({ kind: 'pageviews' }, () => sendEvent(view));
+	};
 
-	/** The Web Vitals of the page the site opened on, sent once, when it goes away. */
-	function measureVitals(): () => void {
+	/** The Web Vitals of the page the site opened on, sent once, when it goes away (and Fita lets it). */
+	function measureVitals(gate: Gate): () => void {
 		const landing = location.href;
 		const vitals = watchVitals();
 		let sent = false;
@@ -138,7 +152,9 @@ export function createClient(
 			if (Object.keys(measured).length === 0) return;
 			sent = true;
 			vitals.stop();
-			sendEvent({ type: 'vitals', vitals: measured, url: landing });
+			gate.auto({ kind: 'vitals' }, () =>
+				sendEvent({ type: 'vitals', vitals: measured, url: landing })
+			);
 		};
 	}
 
@@ -166,45 +182,66 @@ export function createClient(
 			sendEvent({ type: 'exposure', flag, variant, url: location.href }, 1, false)
 		);
 		const capture = createCapture(c, visit, flags, trail, recording, outbox);
-		return { config: c, outbox, trail, tracer, recording, flags, capture, sendVitals: () => {} };
+		const gate = new Gate(collectOfCode(o));
+		return {
+			config: c,
+			outbox,
+			trail,
+			tracer,
+			recording,
+			flags,
+			capture,
+			gate,
+			sendVitals: () => {}
+		};
 	}
 
-	/** The site's console: what `o.console` selects becomes a log; with breadcrumbs, everything becomes a breadcrumb. */
-	function listenConsole({ config: c, trail }: Running, o: Options): () => void {
-		const sends = (level: Level) =>
-			o.console !== false && (o.console === 'all' || LEVELS[level] >= LEVELS.warn);
+	/**
+	 * The site's console: what `o.console` and Fita select becomes a log (`gate.ts`); with breadcrumbs, everything
+	 * becomes a breadcrumb.
+	 */
+	function listenConsole({ config: c, trail, gate }: Running, o: Options): () => void {
+		const sends = o.console !== false;
 		return watchConsole(
 			out,
-			(level) => c.crumbs || sends(level),
+			() => c.crumbs || sends,
 			(level, args) =>
 				guard.run('console', undefined, () => {
 					const message = consoleText(args, c.policy);
+					const at = new Date();
 					if (c.crumbs)
 						trail.add({
 							category: 'console',
 							level: level === 'warn' ? 'warning' : level,
 							message: short(message)
 						});
-					if (sends(level)) log(level, message, undefined, 'console');
+					if (sends)
+						gate.auto({ kind: 'console', level }, () =>
+							log(level, message, undefined, 'console', at)
+						);
 				})
 		);
 	}
 
 	/** Starts listening to the page. Order matters: the `fetch` patched here is the one that gets the flags and settings. */
 	function listen(on: Running, o: Options): void {
-		const { config: c, trail, tracer, recording } = on;
+		const { config: c, trail, tracer, recording, gate } = on;
 		const tracing = o.traces !== false && !c.dryRun;
 		const pageviews = o.pageviews !== false;
 		if (!tracing) tracer.setRate(0);
 		if (c.crumbs) trail.add({ category: 'navigation', data: { to: location.pathname } });
 		cleanups.push(listenConsole(on, o));
 		if (o.captureUncaught !== false)
-			cleanups.push(watchUncaught(guard, (error) => void on.capture(error, false)));
+			cleanups.push(
+				watchUncaught(guard, (error) =>
+					gate.auto({ kind: 'errors' }, () => void on.capture(error, false))
+				)
+			);
 		cleanups.push(
 			watchNavigation(guard, (from, to) => {
 				if (c.crumbs) trail.add({ category: 'navigation', data: { from, to } });
 				tracer.begin('navigation');
-				if (pageviews) sendPageview();
+				if (pageviews) sendPageview(gate);
 				recording.navigate();
 			}),
 			watchNetwork(c, tracer, trail, guard)
@@ -213,22 +250,28 @@ export function createClient(
 			cleanups.push(watchClicks(guard, tracer, c.crumbs ? trail : undefined));
 		if (tracing)
 			cleanups.push(onceLoaded(() => guard.run('load', undefined, () => tracer.loaded())));
-		if (o.vitals !== false) on.sendVitals = measureVitals();
+		if (o.vitals !== false) on.sendVitals = measureVitals(gate);
 		cleanups.push(
 			watchLeave(() => {
 				guard.run('vitals', undefined, on.sendVitals);
+				// what waited for Fita's answer goes by the code, before the page goes away
+				gate.leave();
 				on.outbox.leave();
 			})
 		);
 		on.flags.load();
-		if (tracing || recording.wanted)
+		// every visit asks: what the SDK picks up on its own is chosen in Fita too (contract/browser.json). In development,
+		// nothing goes out, and the code applies
+		if (c.dryRun) gate.settle(collectOf(o, null));
+		else
 			cleanups.push(
 				askSettings(c, ask, (settings) => {
-					tracer.setRate(settings?.traces ?? 0);
+					tracer.setRate(tracing ? (settings?.traces ?? 0) : 0);
 					recording.settle(settings);
+					gate.settle(collectOf(o, settings?.collect ?? null));
 				})
 			);
-		if (pageviews) sendPageview();
+		if (pageviews) sendPageview(gate);
 	}
 
 	return {
@@ -316,18 +359,26 @@ export function createClient(
 				if (visit.consented) return;
 				visit.consented = true;
 				visit.load();
-				sendPageview();
+				sendPageview(on.gate);
 				on.recording.start();
 			});
 		},
 
-		flush: (timeoutMs = 2000) =>
-			sdk?.outbox.flush(timeoutMs).catch(() => false) ?? Promise.resolve(true),
+		async flush(timeoutMs = 2000) {
+			const on = sdk;
+			if (!on) return true;
+			// what the SDK picked up on its own waits for Fita's answer (`gate.ts`), within the same deadline
+			const started = Date.now();
+			await on.gate.ready(timeoutMs / 2).catch(() => {});
+			const left = Math.max(timeoutMs - (Date.now() - started), 1);
+			return on.outbox.flush(left).catch(() => false);
+		},
 
 		async close(timeoutMs = 2000) {
 			if (closed) return true;
 			const on = sdk;
 			if (on) guard.run('vitals', undefined, on.sendVitals);
+			on?.gate.leave();
 			on?.recording.close();
 			const done = (await on?.outbox.flush(timeoutMs).catch(() => false)) ?? true;
 			closed = true;

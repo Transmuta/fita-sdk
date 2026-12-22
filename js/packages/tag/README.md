@@ -38,7 +38,7 @@ Once loaded, `window.fita` is the whole client, as in the package: `fita.track`,
 | `data-breadcrumbs`                                                       | `off` sends errors without the page's last steps                   | with the steps               |
 | `data-batch-interval-ms`, `data-batch-max-items`, `data-batch-max-bytes` | the batch                                                          | `1000`, `100`, `61440`       |
 
-How much to record and how many traces to send is chosen in the Fita dashboard, on the connect data page (Conectar dados), under Analytics, without touching the tag: the choice made there wins over `data-replay-sample-rate`, `data-replay-on-error` and `data-replay-pages`, and the pages never recorded chosen there add up with `data-replay-ignore-pages`. An `off` in the tag always applies.
+How much to record and how many traces to send is chosen in the Fita dashboard, on the connect data page (Conectar dados), under Analytics, without touching the tag: the choice made there wins over `data-replay-sample-rate`, `data-replay-on-error` and `data-replay-pages`, and the pages never recorded chosen there add up with `data-replay-ignore-pages`. The same goes for what the tag picks up on its own: the console, the unhandled errors, the page views and the Web Vitals (see the `@fita-sh/browser` README). An `off` in the tag always applies.
 
 ## The browser checks the file
 

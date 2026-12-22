@@ -95,10 +95,14 @@ describe('Analytics and consent', () => {
 		start();
 		client.track('purchased', { revenue: 129.9 });
 		await client.flush(1000);
+		// the page view waits for Fita's answer (gate.ts), with the time it was read: the order is the time's
 		const events = bodies('/v1/events');
-		expect(events.map((e) => e['type'])).toEqual(['pageview', 'event']);
-		expect(events[0]).toMatchObject({ url: 'https://shop.example/cart', env: 'production' });
-		expect(events[0]!['visitor_id']).toBe(JSON.parse(localStorage.getItem('fita_visitor')!));
+		expect(events.map((e) => e['type']).sort()).toEqual(['event', 'pageview']);
+		const view = events.find((e) => e['type'] === 'pageview')!;
+		const event = events.find((e) => e['type'] === 'event')!;
+		expect(String(view['dt']) <= String(event['dt'])).toBe(true);
+		expect(view).toMatchObject({ url: 'https://shop.example/cart', env: 'production' });
+		expect(view['visitor_id']).toBe(JSON.parse(localStorage.getItem('fita_visitor')!));
 	});
 
 	test('consent pending: no Analytics and nothing on the device until consent(true)', async () => {

@@ -311,7 +311,9 @@ describe('the options', () => {
 			start({ sessionSampleRate: 0.25, vitals: false });
 			client.track('a');
 			await client.close(200);
-			const types = bodies('/v1/events').map((e) => e['type']);
+			const types = bodies('/v1/events')
+				.map((e) => e['type'])
+				.sort((a, b) => (a === 'pageview' ? -1 : b === 'pageview' ? 1 : 0));
 			// the page view and the event of the same visit: both, or neither
 			expect([[], ['pageview', 'event']]).toContainEqual(types);
 			if (types.length) kept++;

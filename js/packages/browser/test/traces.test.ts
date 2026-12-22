@@ -358,7 +358,8 @@ describe('when it is sent', () => {
 		await settled();
 		await fetch('/api/a');
 		expect(await spans()).toEqual([]);
-		expect(asked.some((url) => url.includes('/v1/browser'))).toBe(false);
+		// the visit still asks: what the SDK picks up on its own is chosen there too (collect.test.ts)
+		expect(asked.some((url) => url.includes('/v1/browser'))).toBe(true);
 	});
 
 	test('as the page goes away, what is queued is sent in the same instant, without a CORS preflight', async () => {
