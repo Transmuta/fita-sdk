@@ -39,3 +39,31 @@ describe('contract: where to record', () => {
 		expect(got).toEqual(expected);
 	});
 });
+
+describe('a pattern full of stars', () => {
+	// The pattern comes from Fita's settings: as a regular expression, `/*/*/*…/Z` took seconds and froze the
+	// visitor's tab. The comparison keeps one way back, so it never takes more than path × pattern steps.
+	it('answers at once, however many stars it has', () => {
+		const pattern = `${'/*'.repeat(60)}/Z`;
+		const path = `/${'a/'.repeat(100)}b`;
+		const start = performance.now();
+		expect(matches(pattern, path)).toBe(false);
+		expect(matches('*o*o*o*o*o*o*o*o*o*o*o*o*X', '/' + 'o'.repeat(40))).toBe(false);
+		expect(performance.now() - start).toBeLessThan(50);
+	});
+
+	it.each([
+		['/a/*/c/*', '/a/b/c/d', true],
+		['/a/*/c/*', '/a/b/c', false],
+		['*', '/', true],
+		['/**', '/x/y', true],
+		['/a*b*c', '/aXbYc', true],
+		['/a*b*c', '/aXbYcZ', false],
+		['/a*a', '/a', false],
+		['/a*a', '/aa', true],
+		['/*.html', '/x.html', true],
+		['/*.html', '/xahtml', false]
+	])('%s against %s: %s', (pattern, path, expected) => {
+		expect(matches(pattern, path)).toBe(expected);
+	});
+});

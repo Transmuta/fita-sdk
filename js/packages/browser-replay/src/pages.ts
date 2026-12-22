@@ -14,11 +14,31 @@ const MAX_LENGTH = 200;
 
 export type Pages = { pages: string[]; ignorePages: string[] };
 
-/** Does `path` fit `pattern` (with `*`, any stretch; without it, the same path)? */
+/**
+ * Does `path` fit `pattern` (with `*`, any stretch; without it, the same path)? A greedy walk that only goes back to
+ * the last `*`, and not a regular expression: a pattern from Fita with many stars can't freeze the page.
+ */
 export function matches(pattern: string, path: string): boolean {
-	if (!pattern.includes('*')) return pattern === path;
-	const parts = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
-	return new RegExp(`^${parts.join('.*')}$`, 's').test(path);
+	let p = 0;
+	let s = 0;
+	let star = -1;
+	let resume = 0;
+	while (s < path.length) {
+		if (p < pattern.length && pattern[p] !== '*' && pattern[p] === path[s]) {
+			p++;
+			s++;
+		} else if (p < pattern.length && pattern[p] === '*') {
+			star = p++;
+			resume = s;
+		} else if (star !== -1) {
+			p = star + 1;
+			s = ++resume;
+		} else {
+			return false;
+		}
+	}
+	while (p < pattern.length && pattern[p] === '*') p++;
+	return p === pattern.length;
 }
 
 /** Is the page at `path` recorded? */
