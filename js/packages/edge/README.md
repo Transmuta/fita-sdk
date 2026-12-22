@@ -17,9 +17,10 @@ import { fita, withFita } from '@fita-sh/edge';
 
 export default withFita((env) => ({ key: env.FITA_KEY, service: 'checkout-worker' }), {
 	async fetch(request, env, ctx) {
-		const user = fita
-			.withExecutionContext(ctx)
-			.forUser(request.headers.get('x-user-id') ?? 'anonymous');
+		// the id from your own authentication (a verified session or token), never a header the client can set
+		const session = await verifySession(request, env);
+		const sdk = fita.withExecutionContext(ctx);
+		const user = session ? sdk.forUser(session.userId) : sdk;
 		if (user.flag('free-shipping', false)) applyFreeShipping();
 		user.info('order paid', { order: 88231 });
 		return new Response('ok');
