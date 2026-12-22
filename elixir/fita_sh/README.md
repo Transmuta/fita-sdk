@@ -94,6 +94,6 @@ children = [
 
 `counter` and `sum` become counters, `last_value` a gauge, `summary` and `distribution` a histogram; the tags are the labels (after `keep`, `drop` and `tag_values`), the time goes in seconds and the bytes as `By`. They count as the app's metrics: they go with `metrics: :all` or `:app`.
 
-**The health probe and the metrics scrape** (`/health`, `/healthz`, `/ready`, `/readyz`, `/live`, `/livez`, `/metrics` and the paths under them) don't count in the request duration, nor become traces: Kubernetes calls them every few seconds in every pod. `ignore_paths: ["/saude"]` (or `FITA_IGNORE_PATHS=/saude,/ping`) adds yours, and `trace_routine: true` (or `FITA_TRACE_ROUTINE=true`) keeps them all.
+**The health probe and the metrics scrape** (`/health`, `/healthz`, `/ready`, `/readyz`, `/livez`, `/metrics` and the paths under them) don't count in the request duration, nor become traces: Kubernetes calls them every few seconds in every pod. `ignore_paths: ["/saude"]` (or `FITA_IGNORE_PATHS=/saude,/ping`) adds yours, and `trace_routine: true` (or `FITA_TRACE_ROUTINE=true`) keeps them all.
 
 Metrics count toward the plan's GB, 30 bytes per point (a histogram, one point per bucket): the app's come to about 13 MB a month per node, and each route in use, up to 20 MB. `metrics: :app` (or `FITA_METRICS=app`) keeps only those from `FitaSh.metric`, and `:off` turns them all off. In a function, `FitaSh.flush()` sends those from `metric` and those of the requests.

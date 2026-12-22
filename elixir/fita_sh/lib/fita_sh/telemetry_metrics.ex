@@ -53,19 +53,28 @@ defmodule FitaSh.TelemetryMetrics do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
+  # It sits in the app's supervision tree: a list it can't read is a warning, and never an app that doesn't boot.
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
-    metrics = opts |> Keyword.get(:metrics, []) |> Enum.filter(&Map.has_key?(@kinds, kind(&1)))
+    {:ok, attach(opts)}
+  catch
+    kind, reason ->
+      Guard.failed(:telemetry_metrics, "when reading the metrics", kind, reason)
+      {:ok, []}
+  end
 
-    ids =
-      for {event, list} <- Enum.group_by(metrics, & &1.event_name) do
-        id = {__MODULE__, event, self()}
-        :ok = :telemetry.attach(id, event, &__MODULE__.handle_event/4, list)
-        id
-      end
+  defp attach(opts) do
+    metrics = Keyword.get(opts, :metrics, [])
 
-    {:ok, ids}
+    metrics =
+      if is_list(metrics), do: Enum.filter(metrics, &Map.has_key?(@kinds, kind(&1))), else: []
+
+    for {event, list} <- Enum.group_by(metrics, & &1.event_name) do
+      id = {__MODULE__, event, self()}
+      :ok = :telemetry.attach(id, event, &__MODULE__.handle_event/4, list)
+      id
+    end
   end
 
   @impl true

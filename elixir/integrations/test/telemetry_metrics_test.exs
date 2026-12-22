@@ -128,6 +128,13 @@ defmodule FitaShIntegrations.TelemetryMetricsTest do
     refute Map.has_key?(points, {"shop.queue.big", %{}})
   end
 
+  test "a list that isn't a list of metrics doesn't stop the app from booting", %{fake: fake} do
+    start(fake, metrics: :app)
+    assert {:ok, _pid} = start_supervised({FitaSh.TelemetryMetrics, metrics: :not_a_list})
+    other = {FitaSh.TelemetryMetrics, name: :other, metrics: [:x, 1]}
+    assert {:ok, _pid} = start_supervised(Supervisor.child_spec(other, id: :other))
+  end
+
   test "stopping detaches the handlers", %{fake: fake} do
     start(fake, metrics: :app)
 

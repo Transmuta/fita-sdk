@@ -29,7 +29,7 @@ With that:
 
 **The routine nobody is behind doesn't become a trace**, by default, whatever instruments it (this package or the app's own OpenTelemetry):
 
-- the health probe and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/live`, `/livez`, `/metrics`, the paths under them, and the app's `ignore_paths`);
+- the health probe and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/livez`, `/metrics`, the paths under them, and the app's `ignore_paths`);
 - the passes of Oban's plugins (the Stager, the Cron, the Pruner, the Lifeline), which `opentelemetry_oban` turns into one trace each: around 4,000 an hour on an app at rest. The job itself stays;
 - a database query with no request or job behind it (the root span of a database client, as `opentelemetry_ecto` makes it).
 

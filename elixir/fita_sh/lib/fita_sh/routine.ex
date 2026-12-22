@@ -11,7 +11,7 @@ defmodule FitaSh.Routine do
   (`FitaSh.Tracing.Processor`).
   """
 
-  @default ~w(/health /healthz /ready /readyz /live /livez /metrics)
+  @default ~w(/health /healthz /ready /readyz /livez /metrics)
 
   @doc "The paths always left out."
   @spec default_paths() :: [String.t()]
@@ -43,11 +43,32 @@ defmodule FitaSh.Routine do
   def ignored?(_path, []), do: false
 
   def ignored?(path, list) when is_binary(path) do
-    bare = path |> String.split(["?", "#"], parts: 2) |> hd() |> normalize()
+    bare = path |> String.split(["?", "#"], parts: 2) |> hd() |> routed() |> normalize()
     Enum.any?(list, &(bare == &1 or String.starts_with?(bare, &1 <> "/")))
   end
 
   def ignored?(_path, _list), do: false
+
+  # The path as the server routes it: the %-escapes decoded and `.` and `..` resolved. Without it,
+  # `/healthz/../admin` would pass for the probe, and the request to /admin would go untraced.
+  defp routed(path) do
+    decoded =
+      try do
+        URI.decode(path)
+      rescue
+        ArgumentError -> path
+      end
+
+    decoded
+    |> String.split("/")
+    |> Enum.reduce([], fn
+      segment, kept when segment in ["", "."] -> kept
+      "..", kept -> Enum.drop(kept, 1)
+      segment, kept -> [segment | kept]
+    end)
+    |> Enum.reverse()
+    |> then(&("/" <> Enum.join(&1, "/")))
+  end
 
   defp normalize(path) do
     path = if String.starts_with?(path, "/"), do: path, else: "/" <> path

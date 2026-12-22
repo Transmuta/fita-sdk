@@ -12,10 +12,10 @@ defmodule FitaSh.Tracing.Routine do
       makes it for the queries of the processes in the background (Oban looking at its queue, a dashboard
       counting jobs).
 
-  The decision is the root span's, taken when it starts, by its name, kind and attributes; every span of that
-  trace follows (the queries inside the plugin's pass, the call the probe makes), sampled or not, the error
-  included. The traces decided here are remembered by id, up to 10,000; past that, the oldest are forgotten all
-  at once, and a span of one of them that ends later would go alone.
+  The decision is the root span's, taken when it starts, by its name, kind and attributes; what it starts follows
+  (the queries inside the plugin's pass, the call the probe makes, which may continue the trace elsewhere), by the
+  parent's span id, sampled or not, the error included. The spans left out are remembered up to 50,000; past
+  that, they are forgotten all at once, and a span of one of them that ends later would go alone.
   """
 
   import FitaSh.Tracing.SpanRecord, only: [span: 1]
@@ -33,31 +33,33 @@ defmodule FitaSh.Tracing.Routine do
   ]
 
   @table :fita_sh_tracing_routine
-  @max 10_000
+  @max 50_000
 
   @doc "The tables of this module: `{name, type}`."
   def tables, do: [{@table, :set}]
 
-  @doc "Whether the span that starts belongs to a routine trace (and, if it is the root, marks the trace)."
+  @doc """
+  Whether the span that starts is routine: a root that is the routine, or the child of a span left out. The
+  decision follows the descendants by span id, and never the trace id alone: a later request that reuses the same
+  trace id from outside (a `traceparent` anyone can send) is traced as usual.
+  """
   @spec start?(tuple()) :: boolean()
-  def start?(span(trace_id: trace_id) = span) do
-    cond do
-      :ets.member(@table, trace_id) ->
-        true
-
-      routine?(span, settings()) ->
-        if :ets.info(@table, :size) >= @max, do: :ets.delete_all_objects(@table)
-        :ets.insert(@table, {trace_id})
-        true
-
-      true ->
-        false
-    end
+  def start?(span(span_id: span_id, parent_span_id: parent) = span) do
+    if (parent not in [nil, :undefined] and :ets.member(@table, parent)) or
+         routine?(span, settings()),
+       do: drop(span_id),
+       else: false
   end
 
-  @doc "Whether the span that ended belongs to a routine trace."
+  @doc "Whether the span that ended was left out when it started."
   @spec ended?(tuple()) :: boolean()
-  def ended?(span(trace_id: trace_id)), do: :ets.member(@table, trace_id)
+  def ended?(span(span_id: span_id)), do: :ets.member(@table, span_id)
+
+  defp drop(span_id) do
+    if :ets.info(@table, :size) >= @max, do: :ets.delete_all_objects(@table)
+    :ets.insert(@table, {span_id})
+    true
+  end
 
   defp settings do
     case Client.config() do

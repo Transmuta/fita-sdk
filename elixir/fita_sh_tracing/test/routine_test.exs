@@ -20,6 +20,13 @@ defmodule FitaSh.Tracing.RoutineTest do
     defexception message: "the order has no items", plug_status: 422
   end
 
+  # a 4xx whose message carries a field with a secret name
+  defmodule TokenError do
+    defexception [:token, plug_status: 401]
+    @impl true
+    def message(e), do: "bad token #{e.token}"
+  end
+
   setup do
     :ets.delete(:fita_sh_state, :closed)
     fake = FakeFita.start()
@@ -118,6 +125,37 @@ defmodule FitaSh.Tracing.RoutineTest do
       :telemetry.execute([:bandit, :request, :stop], %{}, %{telemetry_span_context: ref, conn: conn})
 
       assert spans(fake) == []
+    end
+
+    test "a probe with a traceparent from outside doesn't hide the later requests of the same trace",
+         %{fake: fake} do
+      start(fake)
+      trace_id = 0x4BF92F3577B34DA6A3CE929D0E0E4736
+
+      from = fn span_id ->
+        :otel_tracer.set_current_span(
+          :otel_ctx.new(),
+          :otel_tracer.from_remote_span(trace_id, span_id, 1)
+        )
+      end
+
+      serve = fn path, span_id, inside ->
+        ctx = from.(span_id)
+        token = :otel_ctx.attach(ctx)
+
+        try do
+          Tracer.with_span "GET", %{kind: :server, attributes: %{"url.path": path}} do
+            inside.()
+          end
+        after
+          :otel_ctx.detach(token)
+        end
+      end
+
+      serve.("/healthz", 0xAAAAAAAAAAAAAAAA, &failing_query/0)
+      serve.("/api/transfer", 0xBBBBBBBBBBBBBBBB, &failing_query/0)
+      assert names(fake) == ["GET", "shop.repo.query"]
+      assert Enum.all?(spans(fake), &(&1["traceId"] == "4bf92f3577b34da6a3ce929d0e0e4736"))
     end
 
     test "trace_routine keeps them", %{fake: fake} do
@@ -226,6 +264,16 @@ defmodule FitaSh.Tracing.RoutineTest do
       assert [%{"status" => %{"code" => 2}}] = spans(fake)
     end
 
+    test "the Invalid Error of a span that isn't Ash's stays a failure", %{fake: fake} do
+      start(fake)
+
+      Tracer.with_span "render" do
+        Tracer.set_status(:error, @invalid)
+      end
+
+      assert [%{"status" => %{"code" => 2}}] = spans(fake)
+    end
+
     test "the framework's other errors still are", %{fake: fake} do
       start(fake)
 
@@ -274,6 +322,42 @@ defmodule FitaSh.Tracing.RoutineTest do
       [span] = spans(fake)
       assert attrs(span)["http.response.status_code"] == "422"
       assert span["status"]["code"] in [nil, 0]
+    end
+
+    test "the refusal's message goes through the redaction by field name", %{fake: fake} do
+      start(fake)
+
+      conn = %{
+        method: "POST",
+        request_path: "/login",
+        query_string: "",
+        scheme: :http,
+        host: "h",
+        port: 80,
+        remote_ip: {127, 0, 0, 1},
+        req_headers: [],
+        status: nil,
+        private: %{}
+      }
+
+      ref = make_ref()
+
+      :telemetry.execute([:bandit, :request, :start], %{}, %{
+        telemetry_span_context: ref,
+        conn: conn
+      })
+
+      :telemetry.execute([:bandit, :request, :exception], %{}, %{
+        telemetry_span_context: ref,
+        conn: conn,
+        kind: :error,
+        exception: %TokenError{token: "must-not-leak"},
+        stacktrace: []
+      })
+
+      [span] = spans(fake)
+      assert attrs(span)["http.response.status_code"] == "401"
+      refute JSON.encode!(span) =~ "must-not-leak"
     end
   end
 end

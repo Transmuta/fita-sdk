@@ -5,8 +5,8 @@ defmodule FitaSh.Tracing.Refusal do
   instrumentation marks the span with the error status (`opentelemetry_ash` does it for every `{:error, _}` of
   an action), and Fita counted a failure, sent the whole trace and listed it among the failed ones.
 
-  A refusal is the error status whose message is the one of the invalid input class of the frameworks built on
-  Splode (Ash and its extensions): the first `<Class> Error` header is `Invalid Error`, which Splode only writes
+  A refusal is the error status of an Ash span (one with `ash.*` attributes) whose message is the one of the
+  invalid input class of Splode, which Ash is built on: the first `<Class> Error` header is `Invalid Error`, which Splode only writes
   when every error inside is an invalid input. The span goes without the error, with the refusal in
   `refusal.type` (`invalid`) and `refusal.message` (the sentences, for whoever wants to filter). A span that also
   has the `exception` event (something raised) stays as it was, and so do the other classes (`Forbidden`,
@@ -24,7 +24,8 @@ defmodule FitaSh.Tracing.Refusal do
   @spec unmark(tuple()) :: tuple()
   def unmark(span(status: status(code: :error, message: message), events: events) = span)
       when is_binary(message) do
-    with "Invalid" <- class(message),
+    with true <- ash?(span(span, :attributes)),
+         "Invalid" <- class(message),
          false <- Enum.any?(SpanRecord.events(events), &exception?/1) do
       span(span(span, status: :undefined),
         attributes:
@@ -39,6 +40,14 @@ defmodule FitaSh.Tracing.Refusal do
   end
 
   def unmark(span), do: span
+
+  # the span of an Ash action, as `opentelemetry_ash` opens it: another span's text could have the header too
+  defp ash?(attributes) do
+    attributes
+    |> SpanRecord.attributes()
+    |> Map.keys()
+    |> Enum.any?(&String.starts_with?(to_string(&1), "ash."))
+  end
 
   defp class(message) do
     case Regex.run(@header, message, capture: :all_but_first) do

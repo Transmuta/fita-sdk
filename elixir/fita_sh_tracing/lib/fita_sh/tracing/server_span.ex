@@ -13,7 +13,7 @@ defmodule FitaSh.Tracing.ServerSpan do
   # Plug is the app's: it is only reached when it is loaded
   @compile {:no_warn_undefined, [Plug.Exception, Plug.Conn.Status]}
 
-  alias FitaSh.Fields
+  alias FitaSh.{Client, Fields, Redact}
   alias FitaSh.Tracing.Spans
   alias Plug.Conn.Status
 
@@ -71,7 +71,8 @@ defmodule FitaSh.Tracing.ServerSpan do
         :otel_span.set_attributes(span, %{
           "http.response.status_code" => code,
           "refusal.type" => inspect(reason.__struct__),
-          "refusal.message" => Spans.present(Exception.message(reason)) || ""
+          "refusal.message" =>
+            Spans.present(Redact.exception_message(reason, Client.policy())) || ""
         })
 
         :ok
