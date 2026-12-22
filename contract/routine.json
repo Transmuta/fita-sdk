@@ -1,12 +1,11 @@
 {
   "version": 1,
-  "about": "The routine that nobody is behind: the orchestrator's health probe and the scrape of the metrics endpoint. A request to one of these paths becomes neither a trace nor a point of http.server.request.duration. The path is the request's, without the query string and without a trailing slash; it is ignored when it equals one of the paths or starts with one of them followed by '/'. The comparison is exact, letter case included. The app adds its own paths to the default list (ignore_paths, or FITA_IGNORE_PATHS separated by commas), and trace_routine (FITA_TRACE_ROUTINE=true) keeps everything, as if the list were empty. A path in the app's list that doesn't start with '/' is read as if it did.",
+  "about": "The routine that nobody is behind: the orchestrator's health probe and the scrape of the metrics endpoint. A request to one of these paths becomes neither a trace nor a point of http.server.request.duration. The path is the request's, without the query string, with '.' and '..' resolved and %-escapes decoded (as the server routes it), and without a trailing slash; it is ignored when it equals one of the paths or starts with one of them followed by '/'. The comparison is exact, letter case included. The app adds its own paths to the default list (ignore_paths, or FITA_IGNORE_PATHS separated by commas), and trace_routine (FITA_TRACE_ROUTINE=true) keeps everything, as if the list were empty. A path in the app's list that doesn't start with '/' is read as if it did. The decision is the request span's and goes to what it starts (its children, and the call it makes that continues the trace elsewhere), never to the whole trace id: a later request that reuses the same trace id from outside is traced as usual.",
   "default_paths": [
     "/health",
     "/healthz",
     "/ready",
     "/readyz",
-    "/live",
     "/livez",
     "/metrics"
   ],
@@ -120,6 +119,42 @@
       "routine": true,
       "expected": false,
       "note": "trace_routine keeps the app's list too"
+    },
+    {
+      "path": "/healthz/../admin",
+      "extra": [],
+      "expected": false,
+      "note": "'..' goes back: the request is to /admin"
+    },
+    {
+      "path": "/admin/../healthz",
+      "extra": [],
+      "expected": true,
+      "note": "'..' resolved, it is the probe"
+    },
+    {
+      "path": "/healthz/./",
+      "extra": [],
+      "expected": true,
+      "note": "'.' stays where it is"
+    },
+    {
+      "path": "/health/%2e%2e/admin",
+      "extra": [],
+      "expected": false,
+      "note": "an escaped '..' too"
+    },
+    {
+      "path": "/%68ealthz",
+      "extra": [],
+      "expected": true,
+      "note": "an escaped letter is the letter"
+    },
+    {
+      "path": "/live/longpoll",
+      "extra": [],
+      "expected": false,
+      "note": "Phoenix LiveView's long polling is a request (/live isn't on the list)"
     }
   ],
   "env": [
@@ -128,7 +163,11 @@
       "expected": ["/saude", "/internal/ping"],
       "note": "separated by commas, spaces around don't count"
     },
-    { "value": "", "expected": [], "note": "empty adds nothing" },
+    {
+      "value": "",
+      "expected": [],
+      "note": "empty adds nothing"
+    },
     {
       "value": " , /saude,",
       "expected": ["/saude"],
