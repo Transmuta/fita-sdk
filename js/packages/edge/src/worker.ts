@@ -27,7 +27,7 @@ type Handler<Env> = {
 const FLUSH_MS = 10_000;
 
 /** The worker's handlers, with Fita around each one. `client` is the package's `fita` unless another is given. */
-export function withFita<Env, H extends Handler<Env>>(
+export function withFita<Env, H extends object>(
 	options: EdgeOptions | ((env: Env) => EdgeOptions),
 	handler: H,
 	client: EdgeFita
@@ -69,19 +69,50 @@ export function withFita<Env, H extends Handler<Env>>(
 		}
 	}
 
-	const wrapped: Handler<Env> = { ...handler };
-	if (typeof handler.fetch === 'function') {
-		const fetchHandler = handler.fetch.bind(handler);
-		wrapped.fetch = (request, env, ctx) =>
-			around(env, ctx, 'cloudflare', request, () => fetchHandler(request, env, ctx));
+	// a class (`export default class extends WorkerEntrypoint`): the runtime builds it with `ctx` and `env`, which the
+	// handlers then read from the instance
+	if (typeof handler === 'function') {
+		const Base = handler as unknown as new (...args: unknown[]) => Handler<Env> & {
+			env: Env;
+			ctx: ExecutionContext;
+		};
+		return class extends Base {
+			constructor(...args: unknown[]) {
+				super(...args);
+				for (const [name, mechanism] of HANDLERS) {
+					const original = this[name];
+					if (typeof original !== 'function') continue;
+					const bound = (original as (...input: unknown[]) => unknown).bind(this);
+					this[name] = ((...input: unknown[]) =>
+						around(
+							this.env,
+							this.ctx,
+							mechanism,
+							name === 'fetch' ? (input[0] as Request) : undefined,
+							() => bound(...input)
+						)) as never;
+				}
+			}
+		} as unknown as H;
 	}
-	for (const name of ['scheduled', 'queue'] as const) {
-		const original = handler[name];
-		if (typeof original === 'function') {
-			const bound = original.bind(handler);
-			wrapped[name] = (input: unknown, env: Env, ctx: ExecutionContext) =>
-				around(env, ctx, `cloudflare.${name}`, undefined, () => bound(input, env, ctx));
-		}
+
+	// an object: the wrapped one inherits from it, so the methods of a class instance (and `this` in them) stay
+	const source = handler as Handler<Env>;
+	const wrapped = Object.create(source) as Handler<Env>;
+	for (const [name, mechanism] of HANDLERS) {
+		const original = source[name];
+		if (typeof original !== 'function') continue;
+		const bound = (original as (...input: unknown[]) => unknown).bind(source);
+		wrapped[name] = ((input: unknown, env: Env, ctx: ExecutionContext) =>
+			around(env, ctx, mechanism, name === 'fetch' ? (input as Request) : undefined, () =>
+				bound(input, env, ctx)
+			)) as never;
 	}
 	return wrapped as H;
 }
+
+const HANDLERS = [
+	['fetch', 'cloudflare'],
+	['scheduled', 'cloudflare.scheduled'],
+	['queue', 'cloudflare.queue']
+] as const;

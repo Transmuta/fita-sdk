@@ -370,10 +370,13 @@ export function createFita(
 		if (!on) return true;
 		const dropped = closed ? 0 : on.burst.drain();
 		if (dropped) sayDropped(on, {}, dropped);
+		// the timer is cleared after the race: left running, it would keep a Node, Bun or Deno process up
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		await Promise.race([
 			Promise.all([...pendingWork]).catch(() => {}),
-			new Promise((resolve) => setTimeout(resolve, Math.min(timeoutMs, TIMEOUT_MS)))
+			new Promise((resolve) => (timer = setTimeout(resolve, Math.min(timeoutMs, TIMEOUT_MS))))
 		]);
+		clearTimeout(timer);
 		const results = await Promise.all(
 			Object.values(on.lanes).map((lane) => lane.flush(timeoutMs, true))
 		);

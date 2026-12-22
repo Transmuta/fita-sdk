@@ -396,9 +396,93 @@ describe('withFita', () => {
 		expect(worker.name).toBe('kept');
 		expect(errors()[0]!.exception.values.at(-1).mechanism.type).toBe('cloudflare.scheduled');
 	});
+
+	test('an instance of a class keeps the methods of its prototype', async () => {
+		const own = createFita({ console: quiet() });
+		client = own;
+		class Handlers {
+			greeting = 'ok';
+			async fetch(_request: Request, _env: unknown, _ctx: unknown) {
+				return new Response(this.greeting);
+			}
+			email() {
+				return 'email handled';
+			}
+		}
+		const worker = withFita({ key: KEY, host: ingest.url }, new Handlers(), own);
+		const { ctx, settle } = executionContext();
+		const response = await worker.fetch(new Request('https://w.example/'), {}, ctx);
+		await settle();
+		expect(await response.text()).toBe('ok');
+		expect(worker.email()).toBe('email handled');
+	});
+
+	test('a class (WorkerEntrypoint) is wrapped too, with env and ctx from the instance', async () => {
+		const own = createFita({ console: quiet() });
+		client = own;
+		class Entrypoint {
+			readonly ctx: { waitUntil(p: Promise<unknown>): void };
+			readonly env: { FITA_KEY: string; HOST: string };
+			constructor(
+				ctx: { waitUntil(p: Promise<unknown>): void },
+				env: { FITA_KEY: string; HOST: string }
+			) {
+				this.ctx = ctx;
+				this.env = env;
+			}
+			async fetch(request: Request) {
+				if (new URL(request.url).pathname === '/boom') throw new Error('entrypoint broke');
+				return new Response('from the class');
+			}
+		}
+		const Wrapped = withFita(
+			(env: { FITA_KEY: string; HOST: string }) => ({ key: env.FITA_KEY, host: env.HOST }),
+			Entrypoint,
+			own
+		);
+		const { ctx, settle } = executionContext();
+		const instance = new Wrapped(ctx, { FITA_KEY: KEY, HOST: ingest.url });
+		expect(await (await instance.fetch(new Request('https://w.example/'))).text()).toBe(
+			'from the class'
+		);
+		await expect(instance.fetch(new Request('https://w.example/boom'))).rejects.toThrow(
+			'entrypoint broke'
+		);
+		await settle();
+		expect(errors()[0]!.exception.values.at(-1).mechanism).toEqual({
+			type: 'cloudflare',
+			handled: false
+		});
+	});
 });
 
 describe('what never leaves, and what never breaks', () => {
+	test('flush leaves no timer behind (Node, Bun and Deno would stay up for it)', async () => {
+		start();
+		client.info('one');
+		const created = new Map<unknown, number>();
+		const cleared = new Set<unknown>();
+		const realSet = globalThis.setTimeout;
+		const realClear = globalThis.clearTimeout;
+		globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+			const id = realSet(fn, ms);
+			created.set(id, ms ?? 0);
+			return id;
+		}) as typeof setTimeout;
+		globalThis.clearTimeout = (id: Parameters<typeof clearTimeout>[0]) => {
+			cleared.add(id);
+			realClear(id);
+		};
+		try {
+			await client.flush(5_000);
+		} finally {
+			globalThis.setTimeout = realSet;
+			globalThis.clearTimeout = realClear;
+		}
+		const left = [...created].filter(([id, ms]) => ms >= 1_000 && !cleared.has(id));
+		expect(left).toEqual([]);
+	});
+
 	type Field = {
 		name: string;
 		options: { fields?: (string | { regex: string })[]; allow?: string[]; patterns?: boolean };

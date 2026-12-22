@@ -15,7 +15,7 @@ export type { EdgeOptions, SendItem } from './config.ts';
 export const fita: EdgeFita = createFita();
 
 /** The worker's handlers with Fita around them (see worker.ts). */
-export function withFita<Env, H extends Record<string, unknown>>(
+export function withFita<Env, H extends object>(
 	options: EdgeOptions | ((env: Env) => EdgeOptions),
 	handler: H,
 	client: EdgeFita = fita
