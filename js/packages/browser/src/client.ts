@@ -266,9 +266,12 @@ export function createClient(
 		else
 			cleanups.push(
 				askSettings(c, ask, (settings) => {
-					tracer.setRate(tracing ? (settings?.traces ?? 0) : 0);
-					recording.settle(settings);
+					// the gate first: if what follows breaks, what waited still goes, by the answer
 					gate.settle(collectOf(o, settings?.collect ?? null));
+					guard.run('settings', undefined, () => {
+						tracer.setRate(tracing ? (settings?.traces ?? 0) : 0);
+						recording.settle(settings);
+					});
 				})
 			);
 		if (pageviews) sendPageview(gate);

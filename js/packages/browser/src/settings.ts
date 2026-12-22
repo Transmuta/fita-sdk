@@ -105,7 +105,12 @@ export function askSettings(
 		if (done) return;
 		done = true;
 		clearTimeout(late);
-		onAnswer(answer);
+		// what the caller does with the answer can't throw into the page, on the timer or in the promise
+		try {
+			onAnswer(answer);
+		} catch {
+			// the caller reports its own failures
+		}
 	};
 	const late = setTimeout(() => settle(null), WAIT_MS);
 	// without a header of our own, the browser sends no preflight (CORS)

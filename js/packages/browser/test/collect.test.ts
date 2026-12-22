@@ -4,9 +4,9 @@
 // wins over the code, and what the code asks for (info, captureError, track) always goes.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { collectOf, readSettings } from '../src/settings.ts';
+import { askSettings, collectOf, readSettings } from '../src/settings.ts';
 import type { Fita, Options } from '../src/types.ts';
 import { FakeFita, openPage, settled } from './helpers.ts';
 
@@ -144,5 +144,47 @@ describe('asking Fita', () => {
 		start({ traces: false });
 		await settled();
 		expect(fita.asked.some((a) => a.url.includes('/v1/browser?key='))).toBe(true);
+	});
+});
+
+describe("when what follows Fita's answer breaks", () => {
+	// What the SDK does with the answer runs on the visitor's page: a throw there can't escape to the page, and the
+	// next call must still go through (no answer stays half handled).
+	const config = { host: 'https://in.example', key: 'k' } as Parameters<typeof askSettings>[0];
+
+	test('the timeout path does not throw into the page', () => {
+		vi.useFakeTimers();
+		try {
+			const never = (() => new Promise(() => {})) as unknown as typeof fetch;
+			let calls = 0;
+			askSettings(config, never, () => {
+				calls++;
+				throw new Error('boom');
+			});
+			expect(() => vi.advanceTimersByTime(10_000)).not.toThrow();
+			expect(calls).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('the answer path does not reject unhandled', async () => {
+		const answer = (async () =>
+			new Response(JSON.stringify({ traces: { sample_rate: 0 } }))) as unknown as typeof fetch;
+		const unhandled: unknown[] = [];
+		const listen = (reason: unknown) => unhandled.push(reason);
+		process.on('unhandledRejection', listen);
+		try {
+			let calls = 0;
+			askSettings(config, answer, () => {
+				calls++;
+				throw new Error('boom');
+			});
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(calls).toBe(1);
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off('unhandledRejection', listen);
+		}
 	});
 });
