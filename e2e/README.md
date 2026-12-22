@@ -50,6 +50,12 @@ Starts the SDK and lets an error `unhandled crash <run>` escape without being ha
 - with the public key, only the flag `new-checkout` (marked for the browser); with the secret one, both;
 - in the languages that already have metrics: `orders.paid` as a counter, with a single row, the sum 2, the `gateway` and the password hidden; `queue.emails` at 7; `charge.duration` as a distribution, in seconds; `http.server.request.duration` with both requests, one with status 502 and the other with 200, and without the URL in any label; and `process.memory.usage` (except in PHP, which has no process metrics). All of them with `service` `scenario`.
 
+## In a framework and on the edge
+
+`e2e/sveltekit.sh` runs the server scenario in a SvelteKit app built with adapter-node (`js/e2e/sveltekit`), with `fitaHandle` and `fitaHandleError` and tracing on. Besides the requests above, it calls `/v1/boom`, a route that throws as the session's user (the error has to arrive once, as unhandled, with that user and the route's method and path), `/orders/1` and `/orders/2` (the request metric has to carry `/orders/[id]`, never the id), and a page that doesn't exist (its 404 isn't an error). The request with the user comes with a session cookie, which the app's own hook turns into the user.
+
+`e2e/edge.sh` runs it in a Cloudflare Worker on workerd (`js/e2e/edge`), with `withFita`. What doesn't exist on the edge is left out: the `check stock` span, the metrics and the language's own log (the line `order 88231 confirmed` is a log of its own). In `crash`, the error escapes the handler: the Worker answers 500, and the run exits with 1 and writes `unhandled crash <run>`, as a process the error ended would. Fita has to show the same, without traces and without metrics.
+
 ## In the browser
 
 The scenario runs in a fake shop (`FITA_SITE_PORT`), opened in a real Chromium, with the **public** key (`FITA_PUBLIC_KEY`). The test Fita allows browser logs from the shop's address, and in it the project is set to record every visit and to send every browser trace. On the page, in this order:

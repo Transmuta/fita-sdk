@@ -16,7 +16,8 @@ export default defineConfig({
 		'src/koa.ts',
 		'src/nest.ts',
 		'src/hono.ts',
-		'src/next.ts'
+		'src/next.ts',
+		'src/sveltekit.ts'
 	],
 	deps: { neverBundle: [/^@nestjs\//] },
 	format: 'esm',

@@ -8,7 +8,9 @@ export default defineConfig(
 			'**/dist/**',
 			'**/coverage/**',
 			'**/generated/**',
-			'packages/react-native/{android,ios,e2e}/**'
+			'packages/react-native/{android,ios,e2e}/**',
+			// what the SvelteKit app of the end-to-end scenario builds
+			'e2e/*/{build,.svelte-kit}/**'
 		]
 	},
 	js.configs.recommended,

@@ -11,6 +11,7 @@ import { FitaExporter } from '../src/exporter.ts';
 import {
 	fitaSpanProcessor,
 	installedInstrumentations,
+	instrumentedModules,
 	KNOWN_INSTRUMENTATIONS,
 	startTracing,
 	type Tracing
@@ -141,6 +142,30 @@ describe('the span linked to the main package', () => {
 });
 
 describe('an instrumentation that breaks', () => {
+	test('the ESM hook gets the modules the instrumentations patch; one without the list, or whose list throws, adds none', () => {
+		publishSink();
+		const odd = (name: string, getModuleDefinitions: () => unknown) =>
+			({
+				instrumentationName: name,
+				setTracerProvider() {},
+				setMeterProvider() {},
+				getConfig: () => ({ enabled: true }),
+				enable() {},
+				disable() {},
+				getModuleDefinitions
+			}) as unknown as Instrumentation;
+		tracing = startTracing({
+			instrumentations: [
+				odd('throws', () => {
+					throw new Error('defect');
+				}),
+				odd('nameless', () => [{ name: 42 }, { name: 'shop-lib' }])
+			]
+		});
+		expect(instrumentedModules()).toEqual(expect.arrayContaining(['http', 'https', 'shop-lib']));
+		expect(instrumentedModules()).not.toContain(42);
+	});
+
 	test('when turning on is left out with a warning, and tracing turns on with the rest', async () => {
 		publishSink();
 		const broken = {

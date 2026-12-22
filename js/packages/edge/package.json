@@ -1,0 +1,31 @@
+{
+	"name": "@fita-sh/edge",
+	"version": "0.2.0",
+	"description": "The Fita SDK for edge runtimes (Cloudflare Workers, Vercel Edge, Deno Deploy): logs, errors, product analytics and feature flags, with fetch only.",
+	"license": "MIT",
+	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Transmuta/fita-sdk.git",
+		"directory": "js/packages/edge"
+	},
+	"homepage": "https://fita.sh/docs/sdk",
+	"sideEffects": false,
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsdown"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

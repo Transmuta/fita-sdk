@@ -72,17 +72,36 @@ Metrics count towards the plan's GB, at 30 bytes per point (a distribution, one 
 
 Each integration is a path of the package, which only loads when the app imports it and doesn't bring the library: that belongs to the app. Logs keep going where they went, and Fita is one more destination. From the framework, only the request's route is sent, for the metrics, and errors with status 500 or above, with the user and the flags of the `withUser` they came from; the app's response, middleware order and error handler stay as they were.
 
-| Library | How                                                                                                           |
-| ------- | ------------------------------------------------------------------------------------------------------------- |
-| pino    | `pino({}, pino.multistream([{ stream: process.stdout }, { stream: fitaPino() }]))`, from `@fita-sh/node/pino` |
-| winston | `transports: [new winston.transports.Console(), fitaWinston()]`, from `@fita-sh/node/winston`                 |
-| bunyan  | `streams: [{ stream: process.stdout }, { type: 'raw', stream: fitaBunyan() }]`, from `@fita-sh/node/bunyan`   |
-| Express | `app.use(fitaErrorHandler())` after the routes, from `@fita-sh/node/express`                                  |
-| Fastify | `await app.register(fitaFastify())`, from `@fita-sh/node/fastify`                                             |
-| Koa     | `app.use(fitaKoa())` as the first middleware, from `@fita-sh/node/koa`                                        |
-| Hono    | `app.use(fitaHono())` before the routes, from `@fita-sh/node/hono`                                            |
-| Nest    | `{ provide: APP_FILTER, useClass: FitaExceptionFilter }`, from `@fita-sh/node/nest`                           |
-| Next    | `onRequestError` in `instrumentation.ts`, from `@fita-sh/node/next` (only on the `nodejs` runtime)            |
+| Library   | How                                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------------------- |
+| pino      | `pino({}, pino.multistream([{ stream: process.stdout }, { stream: fitaPino() }]))`, from `@fita-sh/node/pino` |
+| winston   | `transports: [new winston.transports.Console(), fitaWinston()]`, from `@fita-sh/node/winston`                 |
+| bunyan    | `streams: [{ stream: process.stdout }, { type: 'raw', stream: fitaBunyan() }]`, from `@fita-sh/node/bunyan`   |
+| Express   | `app.use(fitaErrorHandler())` after the routes, from `@fita-sh/node/express`                                  |
+| Fastify   | `await app.register(fitaFastify())`, from `@fita-sh/node/fastify`                                             |
+| Koa       | `app.use(fitaKoa())` as the first middleware, from `@fita-sh/node/koa`                                        |
+| Hono      | `app.use(fitaHono())` before the routes, from `@fita-sh/node/hono`                                            |
+| Nest      | `{ provide: APP_FILTER, useClass: FitaExceptionFilter }`, from `@fita-sh/node/nest`                           |
+| Next      | `onRequestError` in `instrumentation.ts`, from `@fita-sh/node/next` (only on the `nodejs` runtime)            |
+| SvelteKit | `fitaHandle()` in `handle` and `fitaHandleError()` as `handleError`, from `@fita-sh/node/sveltekit` (below)   |
+
+**SvelteKit** (2 and 3), in `src/hooks.server.ts`:
+
+```ts
+import { sequence } from '@sveltejs/kit/hooks';
+import { fita } from '@fita-sh/node';
+import { fitaHandle, fitaHandleError } from '@fita-sh/node/sveltekit';
+
+fita.init({ service: 'web' });
+
+export const handle = sequence(
+	fitaHandle(fita, { user: (event) => event.locals.user?.id }),
+	yourHandle
+);
+export const handleError = fitaHandleError(fita, yourHandleError); // yours is optional
+```
+
+`fitaHandle` names the request by its route id (`/orders/[id]`) in the request duration (with adapter-node, through `event.platform.req`), and with `user`, runs the request as that user: the logs, errors, events and flags inside carry them. `fitaHandleError` sends, once, the error SvelteKit didn't expect: in SvelteKit 3, the `unknown` kind (an `error()` of the app, a 404 or a validation failure are answers); in SvelteKit 2, a status of 500 or above. Then it calls yours and returns what it returns. For traces, turn on SvelteKit's own spans (`tracing: { server: true }` in the `sveltekit()` plugin of `vite.config`) and run with `--import @fita-sh/node-tracing/register`.
 
 Nest is the only one the SDK imports (Fita's filter extends Nest's), as an optional peer dependency: if you don't use Nest, nothing extra is installed.
 
@@ -122,6 +141,7 @@ Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, 
 - `sampleRate`: the fraction of requests that become traces (with `@fita-sh/node-tracing`); a request with an error is always sent whole.
 - `metrics`: `all` (the default), `app` (only those from `fita.metric`) or `off`.
 - `ignorePaths`: more paths whose requests become neither a trace nor a point of the request duration. The health probes and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/livez`, `/metrics`) are always left out, with the paths under them; `ignorePaths: ['/saude']` adds yours, and so does `FITA_IGNORE_PATHS=/saude,/ping`.
+- `burst`: at most 10,000 logs per 5 s by default (Logtail's), so a loop that logs without stopping doesn't spend the plan's GB. The ones over it are dropped, the console warns once per window, and a warn log (`fita.dropped`) says how many. `{ max, periodMs }` changes it; `false` turns it off.
 - `traceRoutine`: `true` (or `FITA_TRACE_ROUTINE=true`) keeps the probes and the scrape as traces and request metrics.
 - `region`: `br`, `us` or `de`. The key already says its own, and the key's is the one used.
 - `batch`: `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }`, whichever comes first. The maximums can only be lowered; the interval goes from 100 ms to 60 s.

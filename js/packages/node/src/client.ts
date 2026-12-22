@@ -18,6 +18,7 @@ import { LEVELS } from '../../shared/src/options.ts';
 import { redact } from '../../shared/src/redact.ts';
 import { attempt, readFields, UNREADABLE } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
+import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
 import { registry, SINK, type SpanSink } from '../../shared/src/tracing-link.ts';
 import { waitMs } from '../../shared/src/transport.ts';
 import { traced } from './bridge.ts';
@@ -39,6 +40,8 @@ import type { Fields, Fita, Level, Options, Traits } from './types.ts';
 
 /** The parts of a client that is on. */
 type Running = {
+	/** The burst cap on logs (contract/burst.json). */
+	burst: Burst;
 	config: Config;
 	network: Network;
 	outbox: Outbox;
@@ -117,9 +120,30 @@ export function createClient(
 		return data;
 	}
 
+	/** The SDK's own warn log with what the burst cap dropped, which doesn't count against it. */
+	function sayDropped(on: Running, n: number): void {
+		guard.warn('burst', `${burstMessage(n)} (burst option). The ones over it don't reach Fita.`);
+		on.outbox.put(
+			{
+				type: 'log',
+				data: {
+					...base(on.config),
+					dt: new Date().toISOString(),
+					level: 'warn',
+					message: burstMessage(n),
+					'fita.dropped': n
+				}
+			},
+			LEVELS.warn
+		);
+	}
+
 	function log(level: Level, message: unknown, fields?: Fields, origin?: string): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
+		const { keep, summary } = on.burst.admit(Date.now());
+		if (summary) sayDropped(on, summary);
+		if (!keep) return;
 		const data: Record<string, unknown> = {
 			...(fields && typeof fields === 'object' ? readFields(fields) : {}),
 			...base(on.config),
@@ -154,6 +178,8 @@ export function createClient(
 		{ hold = false, once = false, last = true }: FlushOptions = {}
 	): Promise<boolean> {
 		const until = Date.now() + timeoutMs;
+		const dropped = sdk && !closed ? sdk.burst.drain() : 0;
+		if (sdk && dropped) sayDropped(sdk, dropped);
 		if (last) sdk?.meter?.sendLast();
 		else sdk?.meter?.send();
 		// the spans still in OpenTelemetry's batch enter the queue first, with a time limit
@@ -178,7 +204,15 @@ export function createClient(
 		const flags = createFlags(c, network, guard, (flag, variant, id) =>
 			sendEvent({ type: 'exposure', flag, variant, ...person(id) }, 1)
 		);
-		const running: Running = { config: c, network, outbox, errors, flags, meter: undefined };
+		const running: Running = {
+			config: c,
+			network,
+			outbox,
+			errors,
+			flags,
+			meter: undefined,
+			burst: createBurst(c.burst)
+		};
 		sdk = running;
 		cleanups.push(() => flags.stop(), publishSink(c, outbox, guard));
 		if (c.console)

@@ -63,7 +63,7 @@ jobs:
       - name: what goes in each package
         working-directory: js/packages
         run: |
-          for pkg in node node-tracing browser browser-replay react-native; do (cd "$pkg" && \
+          for pkg in node node-tracing browser browser-replay react-native edge; do (cd "$pkg" && \
           npm pack --dry-run --json > /tmp/pack.json && \
           node -e "
             const files = require('/tmp/pack.json')[0].files.map((f) => f.path);

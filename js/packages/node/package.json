@@ -1,7 +1,7 @@
 {
 	"name": "@fita-sh/node",
 	"version": "0.2.0",
-	"description": "The Fita SDK for Node.js: logs, errors, metrics, product analytics and feature flags, with pino, winston, bunyan, Express, Fastify, Koa, Nest, Hono and Next.",
+	"description": "The Fita SDK for Node.js: logs, errors, metrics, product analytics and feature flags, with pino, winston, bunyan, Express, Fastify, Koa, Nest, Hono, Next and SvelteKit.",
 	"license": "MIT",
 	"type": "module",
 	"repository": {
@@ -57,6 +57,10 @@
 		"./next": {
 			"types": "./dist/next.d.ts",
 			"default": "./dist/next.js"
+		},
+		"./sveltekit": {
+			"types": "./dist/sveltekit.d.ts",
+			"default": "./dist/sveltekit.js"
 		},
 		"./package.json": "./package.json"
 	},

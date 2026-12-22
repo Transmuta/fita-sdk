@@ -1,0 +1,9 @@
+{
+	"name": "fita-e2e-edge",
+	"private": true,
+	"type": "module",
+	"description": "The end-to-end scenario in a Cloudflare Worker, on workerd (e2e/edge.sh).",
+	"devDependencies": {
+		"workerd": "1.20261211.1"
+	}
+}

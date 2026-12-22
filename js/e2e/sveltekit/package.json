@@ -1,0 +1,24 @@
+{
+	"name": "fita-e2e-sveltekit",
+	"private": true,
+	"type": "module",
+	"description": "The end-to-end scenario (e2e/README.md) in a SvelteKit app built with adapter-node, as a customer's app runs: @fita-sh/node with its SvelteKit hooks, and @fita-sh/node-tracing with SvelteKit's own spans.",
+	"scripts": {
+		"build": "vite build"
+	},
+	"dependencies": {
+		"@fita-sh/node": "workspace:*",
+		"@fita-sh/node-tracing": "workspace:*",
+		"@opentelemetry/api": "1.10.0"
+	},
+	"devDependencies": {
+		"@sveltejs/adapter-node": "6.0.2",
+		"@sveltejs/kit": "3.5.0",
+		"@sveltejs/vite-plugin-svelte": "7.3.3",
+		"svelte": "5.60.2",
+		"vite": "8.4.1"
+	},
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	}
+}

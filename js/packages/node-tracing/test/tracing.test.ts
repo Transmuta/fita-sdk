@@ -12,6 +12,7 @@ const sampleApp = fileURLToPath(new URL('./fixtures/sample.mjs', import.meta.url
 const namesApp = fileURLToPath(new URL('./fixtures/names.mjs', import.meta.url));
 const pgApp = fileURLToPath(new URL('./fixtures/pg.mjs', import.meta.url));
 const routineApp = fileURLToPath(new URL('./fixtures/routine.mjs', import.meta.url));
+const liveApp = fileURLToPath(new URL('./fixtures/live-binding.mjs', import.meta.url));
 const register = fileURLToPath(new URL('../dist/register.js', import.meta.url));
 
 type Attr = { key: string; value: Record<string, unknown> };
@@ -76,6 +77,12 @@ async function receivedSpans(): Promise<OtlpSpan[]> {
 }
 
 describe('real tracing', () => {
+	test("the app's own modules are not wrapped: an export the module reassigns stays live (SvelteKit's hooks)", async () => {
+		const result = await run(['--import', register, liveApp]);
+		expect(result.stderr).toBe('');
+		expect(result.stdout.trim()).toBe('true');
+	}, 20_000);
+
 	test('contract: the span name, the event name and the status message go out redacted', async () => {
 		const { names } = JSON.parse(
 			readFileSync(new URL('../../../../contract/traces.json', import.meta.url), 'utf8')

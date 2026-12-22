@@ -19,8 +19,8 @@ PY = rf'^V = "{N}"'
 
 PLACES = {
     "js": [
-        *[(f"js/packages/{p}/package.json", JSON) for p in ("node", "node-tracing", "browser", "browser-replay", "tag")],
-        *[(f"js/packages/{p}/src/version.ts", rf"VERSION = '{N}'") for p in ("node", "node-tracing", "browser")],
+        *[(f"js/packages/{p}/package.json", JSON) for p in ("node", "node-tracing", "browser", "browser-replay", "tag", "edge")],
+        *[(f"js/packages/{p}/src/version.ts", rf"VERSION = '{N}'") for p in ("node", "node-tracing", "browser", "edge")],
     ],
     "react-native": [("js/packages/react-native/package.json", JSON), ("js/packages/react-native/src/version.ts", rf"VERSION = '{N}'")],
     "python": [("python/pyproject.toml", KTS), ("python/src/fita/_version.py", rf'^VERSION = "{N}"')],
