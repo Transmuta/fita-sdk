@@ -14,6 +14,7 @@ type Case = {
 	name: string;
 	limits: { max: number; period_ms: number };
 	logs: number[];
+	levels?: string[];
 	flush_at: number | null;
 	kept: number[];
 	summaries: Summary[];
@@ -35,7 +36,7 @@ describe('contract/burst.json', () => {
 					const n = burst.drain();
 					if (n) summaries.push({ before: 'flush', dropped: n });
 				}
-				const r = burst.admit(at);
+				const r = burst.admit(at, ['warn', 'error', 'fatal'].includes(c.levels?.[i] ?? 'info'));
 				if (r.summary) summaries.push({ before: i, dropped: r.summary });
 				if (r.keep) kept.push(i);
 			});

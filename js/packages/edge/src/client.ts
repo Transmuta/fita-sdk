@@ -252,7 +252,7 @@ export function createFita(
 	function log(view: View, level: Level, message: unknown, fields?: Fields): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
-		const { keep, summary } = on.burst.admit(Date.now());
+		const { keep, summary } = on.burst.admit(Date.now(), LEVELS[level] >= LEVELS.warn);
 		if (summary) sayDropped(on, view, summary);
 		if (!keep) return;
 		const data: Record<string, unknown> = {

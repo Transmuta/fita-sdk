@@ -141,7 +141,7 @@ export function createClient(
 	function log(level: Level, message: unknown, fields?: Fields, origin?: string): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
-		const { keep, summary } = on.burst.admit(Date.now());
+		const { keep, summary } = on.burst.admit(Date.now(), LEVELS[level] >= LEVELS.warn);
 		if (summary) sayDropped(on, summary);
 		if (!keep) return;
 		const data: Record<string, unknown> = {

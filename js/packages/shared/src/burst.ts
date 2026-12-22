@@ -2,7 +2,8 @@
  * The burst cap on logs (contract/burst.json): a loop that logs without stopping spends the plan's GB before anyone
  * sees it. Within a window of `periodMs`, at most `max` logs go out; the window starts with the first log after the
  * previous one ended. What was dropped is said once, in a log of the SDK's own, before the next window's first log or
- * at the flush. The defaults are Logtail's: 10,000 logs per 5 s. `max` 0 turns it off.
+ * at the flush. Logs at warn and above count apart, in a window of their own: a flood of info can't bury them. The
+ * defaults are Logtail's: 10,000 logs per 5 s. `max` 0 turns it off.
  */
 
 export type BurstLimits = { max: number; periodMs: number };
@@ -10,13 +11,25 @@ export type BurstLimits = { max: number; periodMs: number };
 export const DEFAULT_BURST: BurstLimits = { max: 10_000, periodMs: 5000 };
 
 export type Burst = {
-	/** Whether the log written at `now` goes out, and how many the window before it dropped (to say first). */
-	admit(now: number): { keep: boolean; summary?: number };
+	/**
+	 * Whether the log written at `now` goes out, and how many the window before it dropped (to say first). `high` is a
+	 * log at warn or above, which counts apart.
+	 */
+	admit(now: number, high?: boolean): { keep: boolean; summary?: number };
 	/** How many were dropped and not said yet (at the flush); the window goes on, counting drops from zero. */
 	drain(): number;
 };
 
 export function createBurst(limits: BurstLimits): Burst {
+	const low = createWindow(limits);
+	const high = createWindow(limits);
+	return {
+		admit: (now, urgent = false) => (urgent ? high : low).admit(now),
+		drain: () => low.drain() + high.drain()
+	};
+}
+
+function createWindow(limits: BurstLimits): Burst {
 	let start: number | undefined;
 	let count = 0;
 	let dropped = 0;
