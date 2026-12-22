@@ -9,30 +9,30 @@ CI builds and checks, and a person publishes, with the last click. Nothing goes 
 3. **Run the end-to-end test** of the language (`e2e/README.md`) against a real Fita. A package only goes out after it.
 4. **Create the tag** on the commit on `main`:
 
-   | Folder | Tag | Workflow | Where it goes |
-   |---|---|---|---|
-   | `js/`, Node and the browser | `js-v1.2.3` | `publish-js.yml` | npm |
-   | `js/packages/react-native` | `react-native-v1.2.3` | `publish-react-native.yml` | npm |
-   | `python/` | `python-v1.2.3` | `publish-python.yml` | PyPI |
-   | `ruby/` | `ruby-v1.2.3` | `publish-ruby.yml` | RubyGems |
-   | `elixir/` | `elixir-v1.2.3` | `publish-elixir.yml` | Hex |
-   | `dotnet/` | `dotnet-v1.2.3` | `publish-dotnet.yml` | NuGet |
-   | `java/` | `java-v1.2.3` | `publish-java.yml` | Maven Central |
-   | `android/` | `android-v1.2.3` | `publish-android.yml` | Maven Central |
-   | `flutter/` | `fita_sh-v1.2.3` and then `fita_sh_logging-v1.2.3` | `publish-flutter.yml` | pub.dev |
-   | `php/`, `go/`, `swift/` | `php-v1.2.3`, `go-v1.2.3`, `swift-v1.2.3` | `publish-mirrors.yml` | each one's mirror |
+   | Folder                      | Tag                                                | Workflow                   | Where it goes     |
+   | --------------------------- | -------------------------------------------------- | -------------------------- | ----------------- |
+   | `js/`, Node and the browser | `js-v1.2.3`                                        | `publish-js.yml`           | npm               |
+   | `js/packages/react-native`  | `react-native-v1.2.3`                              | `publish-react-native.yml` | npm               |
+   | `python/`                   | `python-v1.2.3`                                    | `publish-python.yml`       | PyPI              |
+   | `ruby/`                     | `ruby-v1.2.3`                                      | `publish-ruby.yml`         | RubyGems          |
+   | `elixir/`                   | `elixir-v1.2.3`                                    | `publish-elixir.yml`       | Hex               |
+   | `dotnet/`                   | `dotnet-v1.2.3`                                    | `publish-dotnet.yml`       | NuGet             |
+   | `java/`                     | `java-v1.2.3`                                      | `publish-java.yml`         | Maven Central     |
+   | `android/`                  | `android-v1.2.3`                                   | `publish-android.yml`      | Maven Central     |
+   | `flutter/`                  | `fita_sh-v1.2.3` and then `fita_sh_logging-v1.2.3` | `publish-flutter.yml`      | pub.dev           |
+   | `php/`, `go/`, `swift/`     | `php-v1.2.3`, `go-v1.2.3`, `swift-v1.2.3`          | `publish-mirrors.yml`      | each one's mirror |
 
 5. **Publish.** CI stops and waits for you. Look first at what the `build` job kept:
 
-   | Registry | The last click |
-   |---|---|
-   | npm | approve on GitHub, and then on npmjs.com, **Staged Packages** > **Approve**, with 2FA |
-   | Maven Central | approve on GitHub, and then on central.sonatype.com, **Deployments** > **Publish** |
-   | Hex | approve on GitHub, and then on hex.pm, **Staged releases**. The very first time, `fita_sh_tracing` is refused until `fita_sh` is approved there: approve it and run the failed job again |
-   | NuGet | download **packages** on GitHub and upload each `.nupkg` on nuget.org, **Upload**, with `FitaSh` first |
-   | PyPI and RubyGems | the approval on GitHub: the sites have no upload button |
-   | pub.dev | the approval on GitHub: the site has no upload button. The first version goes out by hand |
-   | PHP, Go and Swift | the approval on GitHub, which updates the mirror |
+   | Registry          | The last click                                                                                                                                                                           |
+   | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | npm               | approve on GitHub, and then on npmjs.com, **Staged Packages** > **Approve**, with 2FA                                                                                                    |
+   | Maven Central     | approve on GitHub, and then on central.sonatype.com, **Deployments** > **Publish**                                                                                                       |
+   | Hex               | approve on GitHub, and then on hex.pm, **Staged releases**. The very first time, `fita_sh_tracing` is refused until `fita_sh` is approved there: approve it and run the failed job again |
+   | NuGet             | download **packages** on GitHub and upload each `.nupkg` on nuget.org, **Upload**, with `FitaSh` first                                                                                   |
+   | PyPI and RubyGems | the approval on GitHub: the sites have no upload button                                                                                                                                  |
+   | pub.dev           | the approval on GitHub: the site has no upload button. The first version goes out by hand                                                                                                |
+   | PHP, Go and Swift | the approval on GitHub, which updates the mirror                                                                                                                                         |
 
 The gate (`scripts/publish/gate.sh`) rejects the tag if the repository is private, if the `publish` environment does not require approval, if the commit is not on `main` or if the version is not the one in the code.
 
@@ -59,16 +59,16 @@ A published version never changes. If it went out wrong, another one goes out.
 
 In the ones that accept GitHub's identity, the data is always this: owner `Transmuta`, repository `fita-sdk`, the workflow from the table and the `publish` environment.
 
-| Registry | Before the first version | After it |
-|---|---|---|
-| PyPI | the identity, as a *pending publisher* for `fita-sh` | |
-| RubyGems | the identity, as a *pending trusted publisher* for `fita-sh` and for `fita-sh-tracing`; the workflow says which account owns them (`OWNER`) | |
-| NuGet | nothing: the upload is through the site | ask for the `FitaSh` prefix to be reserved |
-| npm | a token valid for a few days in the environment, `NPM_TOKEN`: the identity can only be turned on for a package that exists | turn on the identity for each package, with the *stage* permission only, and **delete the token** here and there |
-| Hex | a key valid for a few days in the environment, `HEX_API_KEY`: the identity does not create a package | turn on the identity and **Staged publishing** for both packages, and **delete the key** here and there |
-| Maven Central | the `sh.fita` namespace verified, and in the environment `CENTRAL_USERNAME`, `CENTRAL_TOKEN`, `GPG_KEY` and `GPG_PASSPHRASE`, with the public key on `keyserver.ubuntu.com` | |
-| pub.dev | the first version of each package goes out **by hand**, from a clean clone at the tag's commit: `flutter pub publish` | move the packages to the publisher `fita.sh` and turn on the identity, with the tags `fita_sh-v{{version}}` and `fita_sh_logging-v{{version}}` |
-| Packagist | | submit both mirrors, with the automatic update from GitHub |
+| Registry      | Before the first version                                                                                                                                                              | After it                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| PyPI          | the identity, as a _pending publisher_ for `fita-sh`                                                                                                                                  |                                                                                                                                                |
+| RubyGems      | the identity, as a _pending trusted publisher_ for `fita-sh` and for `fita-sh-tracing`; the workflow says which account owns them (`OWNER`)                                           |                                                                                                                                                |
+| NuGet         | nothing: the upload is through the site                                                                                                                                               | ask for the `FitaSh` prefix to be reserved                                                                                                     |
+| npm           | a token valid for a few days in the environment, `NPM_TOKEN`: the identity can only be turned on for a package that exists (this is again the case for `@fita-sh/edge`, new in 0.3.0) | turn on the identity for each package, with the _stage_ permission only, and **delete the token** here and there                               |
+| Hex           | a key valid for a few days in the environment, `HEX_API_KEY`: the identity does not create a package                                                                                  | turn on the identity and **Staged publishing** for both packages, and **delete the key** here and there                                        |
+| Maven Central | the `sh.fita` namespace verified, and in the environment `CENTRAL_USERNAME`, `CENTRAL_TOKEN`, `GPG_KEY` and `GPG_PASSPHRASE`, with the public key on `keyserver.ubuntu.com`           |                                                                                                                                                |
+| pub.dev       | the first version of each package goes out **by hand**, from a clean clone at the tag's commit: `flutter pub publish`                                                                 | move the packages to the publisher `fita.sh` and turn on the identity, with the tags `fita_sh-v{{version}}` and `fita_sh_logging-v{{version}}` |
+| Packagist     |                                                                                                                                                                                       | submit both mirrors, with the automatic update from GitHub                                                                                     |
 
 ### 4. The order
 
