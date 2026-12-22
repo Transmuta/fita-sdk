@@ -6,7 +6,12 @@
  * the SDK stays free of dependencies.
  */
 
-import { LINE_ENVELOPE, levelName, recordMessage } from '../../shared/src/log-lines.ts';
+import {
+	LINE_ENVELOPE,
+	levelName,
+	recordLevel,
+	recordMessage
+} from '../../shared/src/log-lines.ts';
 import { attempt, readFields } from '../../shared/src/safe.ts';
 import { internalOf, type ErrorRequest } from './internal.ts';
 import type { Fields, Fita, Level } from './types.ts';
@@ -48,7 +53,7 @@ export function sendRecord(client: Fita, record: unknown, origin: string): void 
 	);
 	const message =
 		recordMessage(r) ?? (typeof inError === 'string' && inError !== '' ? inError : '');
-	internal.log(levelOf(r['level'] ?? r['severity']), message, fieldsWithout(r, ENVELOPE), origin);
+	internal.log(recordLevel(r) ?? levelOf(r['level']), message, fieldsWithout(r, ENVELOPE), origin);
 }
 
 const isErrorStatus = (n: unknown): n is number =>

@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "about": "A log line the app wrote as JSON (one object per line, the way structured loggers write to the console) becomes a log with its own message, level and fields, and not a message with the whole JSON in it. The line, with the spaces around it trimmed, has to be a JSON object (not a list, not a number) with a non-empty text in 'message' or in 'msg' ('message' wins). The level comes from 'level' or 'severity' ('level' wins), by name with letter case ignored: debug and trace become debug; info, notice, http and log become info; warn and warning become warn; error, err, fatal, crit, critical, alert, emerg and emergency become error. A number reads as pino's: 50 and up error, 40 warn, 30 info, below that debug. Without a level, or with one that isn't on the list, the level is the one the line came with (the console method). The fields are the rest of the object, without message, msg, level, severity, time and timestamp, and go through the same redaction as any field. A line that isn't like that stays as it came: the text is the message, with no fields. Fita does the same at the door, for the line that arrives from a collector. Lines over 65,536 bytes stay as text, unread.",
+  "version": 2,
+  "about": "A log line the app wrote as JSON (one object per line, the way structured loggers write to the console) becomes a log with its own level and fields, and not a text with nothing to filter. The line, with the spaces around it trimmed, has to be a JSON object (not a list, not a number). The message is the first non-empty text in 'message', 'msg', '@m' (Serilog) or 'short_message' (GELF), in that order; without one, the message is the line itself, trimmed, so a logger that writes only an event and its data needs no change (version 2). The level is the first of 'level', 'severity', 'lvl', 'levelname', 'loglevel', '@l' and 'log.level' (ECS) whose value is on the list, by name with letter case ignored: debug, dbug, trace, verbose, silly, fine, finer and finest become debug; info, information, informational, notice, http, log and config become info; warn and warning become warn; error, eror, err, severe, fatal, panic, dpanic, crit, critical, alert, emerg and emergency become error. A number reads as pino's: 50 and up error, 40 warn, 30 info, below that debug. Without a level, or with one that isn't on the list, the level is the one the line came with (the console method). The fields are the rest of the object, without those names of the message and the level and without the time ('timestamp', 'time', 'ts', '@t', '@timestamp'), and go through the same redaction as any field. A line that isn't an object stays as it came: the text is the message, with no fields. Fita does the same at the door, for the line that arrives from a collector. Lines over 65,536 bytes stay as text, unread. A case with 'since' came in that version of the contract: an SDK that still follows an older one skips it.",
   "max_bytes": 65536,
   "cases": [
     {
@@ -47,7 +47,7 @@
     },
     {
       "name": "a level not on the list is the console's",
-      "line": "{\"message\":\"x\",\"level\":\"verbose\"}",
+      "line": "{\"message\":\"x\",\"level\":\"chatty\"}",
       "level": "info",
       "expected": { "message": "x", "level": "info", "fields": {} }
     },
@@ -62,6 +62,79 @@
       "line": "  {\"msg\":\"x\"}\n",
       "level": "info",
       "expected": { "message": "x", "level": "info", "fields": {} }
+    },
+    {
+      "name": "@m and @l, as Serilog writes them",
+      "line": "{\"@t\":\"2026-12-22T10:00:00Z\",\"@m\":\"order shipped\",\"@l\":\"Information\",\"order\":7}",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "order shipped",
+        "level": "info",
+        "fields": { "order": 7 }
+      }
+    },
+    {
+      "name": "log.level, as the Elastic ECS loggers write it",
+      "line": "{\"@timestamp\":\"2026-12-22T10:00:00Z\",\"log.level\":\"warn\",\"message\":\"slow query\",\"ecs.version\":\"1.6.0\"}",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "slow query",
+        "level": "warn",
+        "fields": { "ecs.version": "1.6.0" }
+      }
+    },
+    {
+      "name": "levelname, as Python's logging writes it",
+      "line": "{\"levelname\":\"WARNING\",\"message\":\"disk almost full\",\"name\":\"app\"}",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "disk almost full",
+        "level": "warn",
+        "fields": { "name": "app" }
+      }
+    },
+    {
+      "name": "lvl and the short names of log15",
+      "line": "{\"lvl\":\"eror\",\"msg\":\"charge failed\",\"gateway\":\"asaas\"}",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "charge failed",
+        "level": "error",
+        "fields": { "gateway": "asaas" }
+      }
+    },
+    {
+      "name": "zap's ts and panic",
+      "line": "{\"level\":\"panic\",\"ts\":1766397600.5,\"msg\":\"boom\",\"caller\":\"main.go:10\"}",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "boom",
+        "level": "error",
+        "fields": { "caller": "main.go:10" }
+      }
+    },
+    {
+      "name": "GELF's short_message",
+      "line": "{\"version\":\"1.1\",\"host\":\"web-1\",\"short_message\":\"started\"}",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "started",
+        "level": "info",
+        "fields": { "version": "1.1", "host": "web-1" }
+      }
+    },
+    {
+      "name": "Java's severe and fine",
+      "line": "{\"message\":\"x\",\"level\":\"SEVERE\"}",
+      "level": "info",
+      "since": 2,
+      "expected": { "message": "x", "level": "error", "fields": {} }
     },
     {
       "name": "the time leaves the fields: the log already has its own",
@@ -80,33 +153,62 @@
       }
     },
     {
-      "name": "without message or msg it stays as text",
+      "name": "without message or msg, the line is the message and the rest still becomes fields",
       "line": "{\"event\":\"tick\",\"n\":1}",
       "level": "info",
+      "since": 2,
       "expected": {
         "message": "{\"event\":\"tick\",\"n\":1}",
         "level": "info",
-        "fields": null
+        "fields": { "event": "tick", "n": 1 }
       }
     },
     {
-      "name": "an empty message stays as text",
+      "name": "without a message, the level is still read",
+      "line": "{\"at\":\"2026-12-22T21:10:34Z\",\"level\":\"error\",\"event\":\"request\",\"status\":500}",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "{\"at\":\"2026-12-22T21:10:34Z\",\"level\":\"error\",\"event\":\"request\",\"status\":500}",
+        "level": "error",
+        "fields": {
+          "at": "2026-12-22T21:10:34Z",
+          "event": "request",
+          "status": 500
+        }
+      }
+    },
+    {
+      "name": "without a message, the spaces around the line leave the message",
+      "line": "  {\"event\":\"x\"}\n",
+      "level": "info",
+      "since": 2,
+      "expected": {
+        "message": "{\"event\":\"x\"}",
+        "level": "info",
+        "fields": { "event": "x" }
+      }
+    },
+    {
+      "name": "an empty message: the line is the message",
       "line": "{\"message\":\"\",\"n\":1}",
       "level": "info",
+      "since": 2,
       "expected": {
         "message": "{\"message\":\"\",\"n\":1}",
         "level": "info",
-        "fields": null
+        "fields": { "n": 1 }
       }
     },
     {
-      "name": "a message that isn't text stays as text",
+      "name": "a message that isn't text: the line is the message",
       "line": "{\"message\":{\"a\":1}}",
       "level": "info",
+      "since": 2,
       "expected": {
         "message": "{\"message\":{\"a\":1}}",
         "level": "info",
-        "fields": null
+        "fields": {}
       }
     },
     {

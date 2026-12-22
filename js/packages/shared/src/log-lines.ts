@@ -1,7 +1,8 @@
 /**
- * A log line the app wrote as JSON (contract/log-lines.json): the object with `message` or `msg` becomes a log with
- * its own message, level and fields. Structured loggers write one object per line to the console, and without this
- * the whole JSON was the message: no field could be filtered, and a `"severity":"warning"` arrived as `info`.
+ * A log line the app wrote as JSON (contract/log-lines.json): the object becomes a log with its own level and fields.
+ * Structured loggers write one object per line to the console, and without this the whole JSON was the message: no
+ * field could be filtered, and a `"severity":"warning"` arrived as `info`. The message is `message` or `msg`; a logger
+ * that writes only an event and its data keeps the line as the message, and still gets its level and fields.
  */
 
 import type { Level } from './options.ts';
@@ -11,16 +12,29 @@ export const MAX_LINE_BYTES = 65_536;
 
 const NAMES: Record<string, Level> = {
 	debug: 'debug',
+	dbug: 'debug',
 	trace: 'debug',
+	verbose: 'debug',
+	silly: 'debug',
+	fine: 'debug',
+	finer: 'debug',
+	finest: 'debug',
 	info: 'info',
+	information: 'info',
+	informational: 'info',
 	notice: 'info',
 	http: 'info',
 	log: 'info',
+	config: 'info',
 	warn: 'warn',
 	warning: 'warn',
 	error: 'error',
+	eror: 'error',
 	err: 'error',
+	severe: 'error',
 	fatal: 'error',
+	panic: 'error',
+	dpanic: 'error',
 	crit: 'error',
 	critical: 'error',
 	alert: 'error',
@@ -28,14 +42,29 @@ const NAMES: Record<string, Level> = {
 	emergency: 'error'
 };
 
-/** The keys the log already carries by other means: they don't become fields. */
-export const LINE_ENVELOPE: ReadonlySet<string> = new Set([
-	'message',
-	'msg',
+/**
+ * The names loggers give the message and the level, in order: winston, pino, bunyan and zap (`message`, `msg`),
+ * Serilog (`@m`, `@l`), GELF (`short_message`), logfmt and log15 (`lvl`), Python's logging (`levelname`) and Elastic's
+ * ECS (`log.level`).
+ */
+export const MESSAGE_NAMES: readonly string[] = ['message', 'msg', '@m', 'short_message'];
+export const LEVEL_NAMES: readonly string[] = [
 	'level',
 	'severity',
-	'time',
-	'timestamp'
+	'lvl',
+	'levelname',
+	'loglevel',
+	'@l',
+	'log.level'
+];
+/** The names of the time, which leave the fields: the log already has its own. */
+const TIME_NAMES: readonly string[] = ['timestamp', 'time', 'ts', '@t', '@timestamp'];
+
+/** The keys the log already carries by other means: they don't become fields. */
+export const LINE_ENVELOPE: ReadonlySet<string> = new Set([
+	...MESSAGE_NAMES,
+	...LEVEL_NAMES,
+	...TIME_NAMES
 ]);
 
 /** Fita's level for a logger's level, by name or by pino's number; `undefined` when it isn't one. */
@@ -49,11 +78,20 @@ export function levelName(raw: unknown): Level | undefined {
 	return typeof raw === 'string' ? NAMES[raw.toLowerCase()] : undefined;
 }
 
-/** The message of a record: `message`, or else `msg`, when it is non-empty text. */
+/** The message of a record: the first of its names that holds non-empty text. */
 export function recordMessage(record: Record<string, unknown>): string | undefined {
-	return [record['message'], record['msg']].find(
+	return MESSAGE_NAMES.map((name) => record[name]).find(
 		(text): text is string => typeof text === 'string' && text !== ''
 	);
+}
+
+/** The level of a record: the first of its names whose value is on the list. */
+export function recordLevel(record: Record<string, unknown>): Level | undefined {
+	for (const name of LEVEL_NAMES) {
+		const level = levelName(record[name]);
+		if (level) return level;
+	}
+	return undefined;
 }
 
 export type LogLine = { message: string; level: Level; fields: Record<string, unknown> };
@@ -75,11 +113,9 @@ export function readLogLine(line: string, level: Level): LogLine | undefined {
 	}
 	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
 	const record = parsed as Record<string, unknown>;
-	const message = recordMessage(record);
-	if (message === undefined) return undefined;
 	return {
-		message,
-		level: levelName(record['level']) ?? levelName(record['severity']) ?? level,
+		message: recordMessage(record) ?? text,
+		level: recordLevel(record) ?? level,
 		fields: Object.fromEntries(Object.entries(record).filter(([name]) => !LINE_ENVELOPE.has(name)))
 	};
 }

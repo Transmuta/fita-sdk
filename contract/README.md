@@ -92,3 +92,5 @@ The Elixir SDK also leaves out, under the same `trace_routine`, the routine of t
 ## `log-lines.json`
 
 Structured loggers write one JSON object per line to the console. Read as text, the whole JSON was the message: no field could be filtered, and `"severity":"warning"` arrived as `info`. The SDK reads the line when it is written alone; Fita does the same at the door for the line that arrives from a collector, so the rule is the same on both sides.
+
+**Version 2** (December 22, 2026): an object without `message` or `msg` is read too. The line, trimmed, is the message, and the level and the fields come out as with any other line. Loggers that write only an event and its data (`{"level":"info","event":"request","status":200}`) arrived as plain text, and moving an app to Fita meant changing its logger. Fita reads version 2 at the door. Among the SDKs, only JS follows it for now: Elixir still runs version 1 and skips the cases marked `"since": 2`. Each language that reads log lines moves to version 2 with the next round of SDK work, and its test drops the skip.
