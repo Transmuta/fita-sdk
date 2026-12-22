@@ -122,6 +122,7 @@ Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, 
 - `sampleRate`: the fraction of requests that become traces (with `@fita-sh/node-tracing`); a request with an error is always sent whole.
 - `metrics`: `all` (the default), `app` (only those from `fita.metric`) or `off`.
 - `ignorePaths`: more paths whose requests become neither a trace nor a point of the request duration. The health probes and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/livez`, `/metrics`) are always left out, with the paths under them; `ignorePaths: ['/saude']` adds yours, and so does `FITA_IGNORE_PATHS=/saude,/ping`.
+- `burst`: at most 10,000 logs per 5 s by default (Logtail's), so a loop that logs without stopping doesn't spend the plan's GB. The ones over it are dropped, the console warns once per window, and a warn log (`fita.dropped`) says how many. `{ max, periodMs }` changes it; `false` turns it off.
 - `traceRoutine`: `true` (or `FITA_TRACE_ROUTINE=true`) keeps the probes and the scrape as traces and request metrics.
 - `region`: `br`, `us` or `de`. The key already says its own, and the key's is the one used.
 - `batch`: `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }`, whichever comes first. The maximums can only be lowered; the interval goes from 100 ms to 60 s.

@@ -12,6 +12,7 @@ import {
 	readLevel,
 	type Batch
 } from '../../shared/src/options.ts';
+import { burstLimits, type BurstLimits } from '../../shared/src/burst.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
 import { ignoredPaths, readPathList } from '../../shared/src/routine.ts';
 import { discoverRelease, discoverService, env } from './discover.ts';
@@ -41,6 +42,8 @@ export type Config = {
 	flushOnExit: boolean;
 	/** The paths whose requests become neither a trace nor a request metric (contract/routine.json). */
 	ignorePaths: string[];
+	/** The burst cap on logs (contract/burst.json). */
+	burst: BurstLimits;
 };
 
 const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
@@ -143,6 +146,7 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 		console: o.console !== false,
 		captureUncaught: o.captureUncaught !== false,
 		flushOnExit: o.flushOnExit !== false,
-		ignorePaths: readIgnorePaths(o)
+		ignorePaths: readIgnorePaths(o),
+		burst: burstLimits(o.burst, (m) => warn('init:burst', m))
 	};
 }

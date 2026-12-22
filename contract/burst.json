@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "about": "The burst cap on logs: a loop that logs without stopping spends the plan's GB before anyone sees it. Within a period, at most `max` logs go out; the ones over it are dropped on the spot. The period is a fixed window that starts with the first log after the previous one ended (a log at the window's start + period_ms already opens a new one). When a window that dropped logs is over, the SDK sends one warn log of its own, which doesn't count against the cap, saying how many were dropped: message 'fita: N logs dropped by the burst cap', field `fita.dropped` = N. It goes when the next log after the window arrives (before that log) or at flush/close, whichever comes first; a flush in the middle of a window sends what was dropped so far and the window goes on, counting again from zero drops. The console gets one warning per window. Every log counts the same, whatever its level or where it came from (the SDK's calls, the console, a logger); errors (captureError), events and metrics are not logs and don't count. `max` 0 turns the cap off. The defaults are Logtail's: 10,000 logs per 5 s. In the cases, `logs` are the moments (ms) of each log, `flush_at` the moment of a flush (or null), `kept` the indexes of the logs that go out, and `summaries` the warn logs, in order, each with the index of the log it goes before (or 'flush') and the count.",
+  "default": {
+    "max": 10000,
+    "period_ms": 5000
+  },
+  "cases": [
+    {
+      "name": "under the cap, everything goes",
+      "limits": {
+        "max": 3,
+        "period_ms": 1000
+      },
+      "logs": [0, 1, 2],
+      "flush_at": 10,
+      "kept": [0, 1, 2],
+      "summaries": []
+    },
+    {
+      "name": "over the cap, the extra ones are dropped and the flush says how many",
+      "limits": {
+        "max": 3,
+        "period_ms": 1000
+      },
+      "logs": [0, 0, 0, 0, 0],
+      "flush_at": 10,
+      "kept": [0, 1, 2],
+      "summaries": [
+        {
+          "before": "flush",
+          "dropped": 2
+        }
+      ]
+    },
+    {
+      "name": "the next window opens with the first log after it, and the summary goes before that log",
+      "limits": {
+        "max": 3,
+        "period_ms": 1000
+      },
+      "logs": [0, 0, 0, 0, 1000, 1000],
+      "flush_at": null,
+      "kept": [0, 1, 2, 4, 5],
+      "summaries": [
+        {
+          "before": 4,
+          "dropped": 1
+        }
+      ]
+    },
+    {
+      "name": "a log at the last millisecond is still in the window",
+      "limits": {
+        "max": 2,
+        "period_ms": 1000
+      },
+      "logs": [0, 500, 999, 1000],
+      "flush_at": null,
+      "kept": [0, 1, 3],
+      "summaries": [
+        {
+          "before": 3,
+          "dropped": 1
+        }
+      ]
+    },
+    {
+      "name": "the window starts with the first log, and not on the clock's round second",
+      "limits": {
+        "max": 2,
+        "period_ms": 1000
+      },
+      "logs": [700, 1200, 1600, 1700, 1800],
+      "flush_at": null,
+      "kept": [0, 1, 3, 4],
+      "summaries": [
+        {
+          "before": 3,
+          "dropped": 1
+        }
+      ]
+    },
+    {
+      "name": "a window with nothing dropped sends no summary",
+      "limits": {
+        "max": 2,
+        "period_ms": 1000
+      },
+      "logs": [0, 5000],
+      "flush_at": 6000,
+      "kept": [0, 1],
+      "summaries": []
+    },
+    {
+      "name": "a flush in the middle sends what was dropped so far, and the window goes on",
+      "limits": {
+        "max": 1,
+        "period_ms": 1000
+      },
+      "logs": [0, 100, 600],
+      "flush_at": 300,
+      "kept": [0],
+      "summaries": [
+        {
+          "before": "flush",
+          "dropped": 1
+        }
+      ]
+    },
+    {
+      "name": "max 0 turns the cap off",
+      "limits": {
+        "max": 0,
+        "period_ms": 1000
+      },
+      "logs": [0, 0, 0, 0],
+      "flush_at": 10,
+      "kept": [0, 1, 2, 3],
+      "summaries": []
+    }
+  ]
+}

@@ -64,6 +64,12 @@ export type Options = {
 	 * `FITA_TRACE_ROUTINE=true` wins over this.
 	 */
 	traceRoutine?: boolean | undefined;
+	/**
+	 * The burst cap on logs: at most `max` logs per `periodMs`, so a loop that logs without stopping doesn't spend the
+	 * plan's GB. The ones over it are dropped, and a warn log says how many. `{ max: 10000, periodMs: 5000 }` by
+	 * default (Logtail's); `false` turns it off.
+	 */
+	burst?: { max?: number; periodMs?: number } | false | undefined;
 	/** Sends what the app writes with `console.*`. On by default. */
 	console?: boolean | undefined;
 	/**
