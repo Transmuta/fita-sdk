@@ -16,7 +16,7 @@
  *   `user`, runs the request as that user (`withUser`): the logs, errors, events and flags inside carry them.
  * - `handleError` sends the error SvelteKit didn't expect, once: in SvelteKit 3, the `unknown` kind (the app's
  *   `error()`, the framework's 404 and a validation failure are answers, not failures); in SvelteKit 2, a status of 500
- *   or above. It goes with the method and the path, without the query. Then it calls the app's `handleError`, if any,
+ *   or above. It goes with the method and the route id (`/orders/[id]`), never the filled-in path. Then it calls the app's `handleError`, if any,
  *   and returns what it returns.
  *
  * Traces come from SvelteKit itself (`kit.experimental.tracing.server`, with `@fita-sh/node-tracing`), which already
@@ -101,7 +101,9 @@ export function fitaHandleError<E extends SvelteKitEvent = SvelteKitEvent, R = u
 			const event = input.event as SvelteKitEvent | undefined;
 			internalOf(client)?.capture(input.error, 'sveltekit', {
 				method: read(() => event?.request?.method),
-				path: read(() => event?.url?.pathname)
+				// the route id (`/reset/[token]`), never the filled-in path: a segment can carry a token or an email.
+				// Without a route, no path goes
+				path: read(() => event?.route?.id ?? undefined)
 			});
 		});
 		return handleError

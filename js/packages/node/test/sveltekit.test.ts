@@ -87,10 +87,12 @@ describe('handleError', () => {
 		expect(sent[0]).toMatchObject({
 			exception: { values: [{ type: 'Error', value: 'database timeout' }] },
 			user: { id: 'u_4932' },
-			request: { method: 'POST', url: '/orders/7' },
+			// the route, not the path: a token or an email in a segment (`/reset/<token>`) doesn't go out
+			request: { method: 'POST', url: '/orders/[id]' },
 			tags: { service: 'web' }
 		});
 		expect(JSON.stringify(sent[0])).not.toContain('must-not-leak');
+		expect(JSON.stringify(sent[0])).not.toContain('/orders/7');
 	});
 
 	test("SvelteKit 3: the app's error(), the framework's (404) and validation don't go", async () => {
