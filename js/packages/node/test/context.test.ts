@@ -22,7 +22,7 @@ type Contract = {
 	max: number;
 	message_max: number;
 	levels: Record<string, string>;
-	urls: { name: string; input: string; expected: string }[];
+	urls: { name: string; input: string; expected: string; full: string }[];
 };
 const CONTRACT = JSON.parse(
 	readFileSync(new URL('../../../../contract/breadcrumbs.json', import.meta.url), 'utf8')
@@ -160,8 +160,9 @@ describe('withFields', () => {
 });
 
 describe('breadcrumbs (contract/breadcrumbs.json)', () => {
-	test.each(CONTRACT.urls)('the URL: $name', ({ input, expected }) => {
+	test.each(CONTRACT.urls)('the URL: $name', ({ input, expected, full }) => {
 		expect(cleanUrl(input)).toBe(expected);
+		expect(cleanUrl(input, { fullPaths: true })).toBe(full);
 	});
 
 	test("the request's logs go with its error, oldest first, with Sentry's level and no fields", async () => {
@@ -269,6 +270,33 @@ describe('breadcrumbs (contract/breadcrumbs.json)', () => {
 		expect(JSON.stringify(event)).not.toContain('token=abc');
 		// the SDK's own requests to Fita are not steps
 		expect(JSON.stringify(http)).not.toContain(ingest.url);
+	});
+
+	test('a secret in the path of an outgoing request does not go with the error', async () => {
+		start();
+		const other = await listen((_req, res) => res.end('ok'));
+		await client.withFields({}, async () => {
+			await fetch(`${other}/files/a8F3kz9QpL2mX7vB4nR1/report.pdf`).then((r) => r.text());
+			client.captureError(new Error('then it broke'));
+		});
+		const [event] = await errors();
+		const http = crumbsOf(event!).filter((c) => c['category'] === 'http');
+		expect(http.map((c) => c['data']['url'])).toEqual([`${other}/files/[redacted]/report.pdf`]);
+		expect(JSON.stringify(event)).not.toContain('a8F3kz9QpL2mX7vB4nR1');
+	});
+
+	test('breadcrumbs: { fullPaths: true } keeps the whole path, still without the query', async () => {
+		start({ breadcrumbs: { fullPaths: true } });
+		const other = await listen((_req, res) => res.end('ok'));
+		await client.withFields({}, async () => {
+			await fetch(`${other}/files/a8F3kz9QpL2mX7vB4nR1/report.pdf?sig=abc`).then((r) => r.text());
+			client.captureError(new Error('then it broke'));
+		});
+		const [event] = await errors();
+		const http = crumbsOf(event!).filter((c) => c['category'] === 'http');
+		expect(http.map((c) => c['data']['url'])).toEqual([
+			`${other}/files/a8F3kz9QpL2mX7vB4nR1/report.pdf`
+		]);
 	});
 
 	test('breadcrumbs: false turns them off', async () => {

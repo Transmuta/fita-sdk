@@ -49,6 +49,8 @@ export type Config = {
 	ignoreErrors: Matcher[];
 	/** The request's last steps go with its error (contract/breadcrumbs.json). */
 	breadcrumbs: boolean;
+	/** The steps keep the whole path of a URL, with what can be a secret in it. */
+	breadcrumbPaths: 'masked' | 'full';
 };
 
 const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
@@ -154,6 +156,8 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 		ignorePaths: readIgnorePaths(o),
 		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
 		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn('init:ignoreErrors', m)),
-		breadcrumbs: o.breadcrumbs !== false
+		breadcrumbs: o.breadcrumbs !== false,
+		breadcrumbPaths:
+			typeof o.breadcrumbs === 'object' && o.breadcrumbs?.fullPaths === true ? 'full' : 'masked'
 	};
 }

@@ -4,8 +4,9 @@
  *
  *   - each request the HTTP server receives opens a context of its own, before the app sees it, so its logs and
  *     outgoing requests go with its error and with nobody else's;
- *   - each outgoing request (`http`, `https` and `fetch`) becomes a step, with the method, the URL without the query
- *     and the fragment, and the status code. The SDK's own requests to Fita are not steps.
+ *   - each outgoing request (`http`, `https` and `fetch`) becomes a step, with the method, the URL without the query,
+ *     the fragment and what in the path can be a secret, and the status code. The SDK's own requests to Fita are
+ *     not steps.
  *
  * The step is written to the trail of the request that made the call, read when the call starts: the response comes
  * back in the socket's context, not the caller's.
@@ -22,15 +23,18 @@ type Message = { request?: unknown; response?: unknown };
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-/** Watches until the returned function is called. `fita` is the origin of Fita's host, whose requests are left out. */
-export function watchSteps(scopes: Scopes, host: string): () => void {
+/**
+ * Watches until the returned function is called. `fita` is the origin of Fita's host, whose requests are left out;
+ * `fullPaths` keeps the whole path of each URL, with what can be a secret in it (contract/breadcrumbs.json).
+ */
+export function watchSteps(scopes: Scopes, host: string, fullPaths = false): () => void {
 	const fita = attempt(() => new URL(host).origin, host);
 	const pending = new WeakMap<object, Pending>();
 
 	function begin(request: unknown, method: unknown, url: string): void {
 		const trail = scopes.context()?.trail;
 		if (!trail || !request || typeof request !== 'object') return;
-		const clean = cleanUrl(url);
+		const clean = cleanUrl(url, { fullPaths });
 		if (!clean || attempt(() => new URL(url).origin, '') === fita) return;
 		pending.set(request, { trail, method: text(method).toUpperCase() || 'GET', url: clean });
 	}

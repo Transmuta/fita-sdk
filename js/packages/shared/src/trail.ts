@@ -42,15 +42,53 @@ export function short(text: string, max: number = MAX_TEXT): string {
 	return clean.length > max ? `${cut(clean, max - 1)}…` : clean;
 }
 
+/** The hosts that carry the secret in the path (contract/breadcrumbs.json, `secret_hosts`); `*.` takes the subdomains. */
+const SECRET_HOSTS = [
+	'hooks.slack.com',
+	'discord.com',
+	'discordapp.com',
+	'api.telegram.org',
+	'webhook.office.com',
+	'*.webhook.office.com',
+	'outlook.office.com'
+];
+const MIN_MIXED = 16;
+const MIN_ANY = 32;
+const HIDDEN = '[redacted]';
+
+function secretHost(host: string): boolean {
+	return SECRET_HOSTS.some((h) => (h.startsWith('*.') ? host.endsWith(h.slice(1)) : host === h));
+}
+
+/** A path segment that can carry a secret (contract/breadcrumbs.json, `secret_segments`). */
+function secretSegment(segment: string): boolean {
+	if (segment.length >= MIN_ANY) return true;
+	if (segment.includes('@') || segment.includes(':') || segment.includes('%40')) return true;
+	return segment.length >= MIN_MIXED && /[0-9]/.test(segment) && /[A-Za-z]/.test(segment);
+}
+
+export type CleanUrlOptions = { fullPaths?: boolean };
+
 /**
  * An absolute URL as a step carries it: without the query and the fragment (where tokens, emails and searches live)
- * and without the user and password of the address. Another scheme keeps only its name; what can't be read, nothing.
+ * and without the user and password of the address. The path keeps its words and plain numbers, but not what can be
+ * a secret: on a webhook or bot host the whole path is hidden, and elsewhere each segment that looks like a token, a
+ * key, an e-mail or an id (`fullPaths` keeps the path whole). Another scheme keeps only its name; what can't be read,
+ * nothing.
  */
-export function cleanUrl(raw: string): string {
+export function cleanUrl(raw: string, options: CleanUrlOptions = {}): string {
 	try {
 		const url = new URL(raw);
 		if (url.protocol !== 'http:' && url.protocol !== 'https:') return url.protocol;
-		return `${url.protocol}//${url.host}${url.pathname}`;
+		const origin = `${url.protocol}//${url.host}`;
+		if (options.fullPaths) return `${origin}${url.pathname}`;
+		if (secretHost(url.hostname))
+			return url.pathname === '/' ? `${origin}/` : `${origin}/${HIDDEN}`;
+		const path = url.pathname
+			.split('/')
+			.map((segment) => (secretSegment(segment) ? HIDDEN : segment))
+			.join('/');
+		return `${origin}${path}`;
 	} catch {
 		return '';
 	}

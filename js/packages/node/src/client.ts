@@ -229,7 +229,7 @@ export function createClient(
 		};
 		sdk = running;
 		cleanups.push(() => flags.stop(), publishSink(c, outbox, guard));
-		if (c.breadcrumbs) cleanups.push(watchSteps(scopes, c.host));
+		if (c.breadcrumbs) cleanups.push(watchSteps(scopes, c.host, c.breadcrumbPaths === 'full'));
 		if (c.console)
 			cleanups.push(
 				watchConsole(out, c.policy, guard, (level, message, fields) =>

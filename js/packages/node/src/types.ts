@@ -96,9 +96,11 @@ export type Options = {
 	ignoreErrors?: (string | RegExp)[] | undefined;
 	/**
 	 * The last 50 steps of the request (its logs and outgoing HTTP requests) go with its error. They are kept per
-	 * request, never for the whole process. On by default.
+	 * request, never for the whole process. On by default. A request's URL goes without the query, and its path
+	 * without what can be a secret (a webhook or bot path, a token, an e-mail, an id); `{ fullPaths: true }` keeps the
+	 * path whole.
 	 */
-	breadcrumbs?: boolean | undefined;
+	breadcrumbs?: boolean | { fullPaths?: boolean | undefined } | undefined;
 	/** The maximum size of the in-memory queue, in bytes: 10 MB by default. */
 	bufferBytes?: number | undefined;
 	/** How often to fetch the flag rules, in ms: 30 s by default. */
