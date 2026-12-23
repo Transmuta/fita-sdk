@@ -2,11 +2,13 @@
 // (contract/ignore_errors.json), `fita.span`, `wrapHandler` for function handlers, heartbeats through the Sentry
 // check-in, and `getAllFlags` for the browser's bootstrap.
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { ignoreMatchers, isIgnored } from '../../shared/src/ignore.ts';
 import { registry, TRACING, type TracingBridge } from '../../shared/src/tracing-link.ts';
 import { createClient } from '../src/client.ts';
+import { toHtmlJson } from '../src/html.ts';
 import { wrapHandler } from '../src/lambda.ts';
 import type { Fita, Options } from '../src/types.ts';
 import { fakeIngest, type FakeIngest } from './server.ts';
@@ -257,22 +259,60 @@ describe('getAllFlags (for the browser bootstrap)', () => {
 		expect(ingest.received.filter((r) => r.path === '/v1/events')).toHaveLength(0);
 	});
 
-	test('browser: only the flags Fita marks for the browser; with a server that does not say, none', async () => {
+	test('getBrowserFlags: only the flags Fita marks for the browser; with a server that does not say, none', async () => {
 		ingest.rules = [toggle('new-checkout', true), toggle('internal-limits', false)];
 		start();
 		await client.ready(2000);
-		expect(Object.keys(client.getAllFlags({ browser: true }))).toEqual(['new-checkout']);
+		expect(Object.keys(client.withUser('u_1', () => client.getBrowserFlags()))).toEqual([
+			'new-checkout'
+		]);
 		await client.close(500);
 
 		ingest.rules = [toggle('new-checkout'), toggle('internal-limits')];
 		start();
 		await client.ready(2000);
-		expect(client.getAllFlags({ browser: true })).toEqual({});
+		expect(client.getBrowserFlags()).toEqual({});
 		expect(warnings.join('\n')).toMatch(/browser/);
+	});
+
+	test('getAllFlags takes no browser option: the browser has a call of its own', async () => {
+		ingest.rules = [toggle('new-checkout', true), toggle('internal-limits', false)];
+		start();
+		await client.ready(2000);
+		// an option that no longer exists does not turn the server's call into the browser's, nor the other way
+		const all = (client.getAllFlags as (o?: unknown) => Record<string, unknown>)({ browser: true });
+		expect(Object.keys(all).sort()).toEqual(['internal-limits', 'new-checkout']);
 	});
 
 	test('without the rules, an empty object', () => {
 		start();
 		expect(client.getAllFlags()).toEqual({});
+		expect(client.getBrowserFlags()).toEqual({});
+	});
+});
+
+describe('toHtmlJson (the flags in the page, safely)', () => {
+	const evil = {
+		'new-checkout': { variant: 'on', value: '</script><script>alert(document.domain)</script>' },
+		'with-lines': { variant: 'a', value: 'one\u2028two\u2029three & <!-- -->' }
+	};
+
+	test('nothing in the output can close the script tag or open a comment', () => {
+		const out = toHtmlJson(evil);
+		expect(out).not.toMatch(/[<>&\u2028\u2029]/);
+		expect(out.toLowerCase()).not.toContain('</script');
+	});
+
+	test('it reads back as the same value, as JSON and as JavaScript', () => {
+		const out = toHtmlJson(evil);
+		expect(JSON.parse(out)).toEqual(evil);
+		expect(runInNewContext(`(${out})`)).toEqual(evil);
+	});
+
+	test('what JSON cannot say becomes null, and the call never throws', () => {
+		const loop: Record<string, unknown> = {};
+		loop['self'] = loop;
+		expect(toHtmlJson(undefined)).toBe('null');
+		expect(toHtmlJson(loop)).toBe('null');
 	});
 });

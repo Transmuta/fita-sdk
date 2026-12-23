@@ -204,8 +204,8 @@ export function createFlags(
 			const marked = (flag: FlagRules) => (flag as { client_side?: unknown }).client_side;
 			if (browser && all.length && all.every((flag) => marked(flag) === undefined)) {
 				guard.warn(
-					'getAllFlags:browser',
-					"this Fita doesn't say which flags the browser may see: getAllFlags({ browser: true }) gives none, so no flag meant for the server shows in the page."
+					'getBrowserFlags',
+					"this Fita doesn't say which flags the browser may see: getBrowserFlags() gives none, so no flag meant for the server shows in the page."
 				);
 				return {};
 			}

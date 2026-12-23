@@ -403,12 +403,11 @@ export function createClient(
 			return result;
 		},
 
-		getAllFlags: (o) =>
-			guard.run(
-				'getAllFlags',
-				{},
-				() => sdk?.flags.decideAll(scopes.current(), o?.browser === true) ?? {}
-			),
+		getAllFlags: () =>
+			guard.run('getAllFlags', {}, () => sdk?.flags.decideAll(scopes.current(), false) ?? {}),
+
+		getBrowserFlags: () =>
+			guard.run('getBrowserFlags', {}, () => sdk?.flags.decideAll(scopes.current(), true) ?? {}),
 
 		ready: (timeoutMs = 1000) => sdk?.flags.ready(timeoutMs) ?? Promise.resolve(false),
 

@@ -8,6 +8,8 @@
 import type { Fita } from './types.ts';
 import { createClient } from './client.ts';
 
+export { toHtmlJson } from './html.ts';
+
 export type { Fields, Fita, Level, Options, SendItem, Traits } from './types.ts';
 export type { Labels, MetricOptions, MetricsMode, MetricType } from './metrics.ts';
 export type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';

@@ -54,7 +54,7 @@ other languages copy the Node SDK), **later** (wait for someone to ask) or **no*
 
 | Gap                                          | What it is there                                                                                              | Recommendation                                                                                                                                              |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `getAllFlags(user)` to bootstrap the browser | The server decides every flag once and hands the result to the page, so the first paint has the right variant | **done (0.3)**: `fita.getAllFlags({ browser: true })` and `bootstrap` in `@fita-sh/browser`; `browser: true` needs Fita to send `client_side` in the rules. |
+| `getAllFlags(user)` to bootstrap the browser | The server decides every flag once and hands the result to the page, so the first paint has the right variant | **done (0.3)**: `fita.getBrowserFlags()` (only the flags marked for the browser), `toHtmlJson` to write them in the page, and `bootstrap` in `@fita-sh/browser`; `getBrowserFlags` needs Fita to send `client_side` in the rules. `fita.getAllFlags()` is the server's. Unlike PostHog's single `getAllFlags`, the page has a call of its own, so a server-only flag can't reach the HTML by accident. |
 | Groups (`groupIdentify`, flags by company)   | Analytics and rollouts per account                                                                            | **next** with product: the `company` trait already goes in `identify` and flags can target it; group analytics is a product decision first.                 |
 | `alias`                                      | Joins two ids of the same person                                                                              | **later.** The browser joins the visitor to the person on `identify`; on the server the id is already the person's.                                         |
 | Flag payloads per variant                    | JSON per variant                                                                                              | covered: `config` flags return their value in `variant`.                                                                                                    |
@@ -72,12 +72,12 @@ other languages copy the Node SDK), **later** (wait for someone to ask) or **no*
 - `fita.withFields` and per-request breadcrumbs (`contract/breadcrumbs.json`); each request the HTTP server receives
   opens its own context through the diagnostics channel, so no step goes on another user's error.
 - `ignoreErrors` (`contract/ignore_errors.json`), `fita.span`, `wrapHandler` (`@fita-sh/node/lambda`), heartbeats
-  through the Sentry check-in, and `getAllFlags` with the browser's `bootstrap`.
+  through the Sentry check-in, and `getBrowserFlags` with the browser's `bootstrap`.
 - Errors from Express, Fastify, Koa, Hono, Nest and Next carry the route's template, never the filled-in address;
   without a known route, only the method goes.
 
 Server gaps found in this round, closed on Fita's side and live from its next deploy: `GET /v1/flags/rules` now says
-which flags are for the browser (`client_side`), so `getAllFlags({ browser: true })` gives none against an older Fita;
+which flags are for the browser (`client_side`), so `getBrowserFlags()` gives none against an older Fita;
 and the heartbeat's option to accept the check-in by the project key now names the Fita SDK as well as Sentry Crons. It
 stays off by default on purpose: a leaked key alone can't silence a heartbeat.
 

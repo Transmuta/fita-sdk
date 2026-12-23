@@ -158,11 +158,17 @@ export interface Fita {
 	/** Runs the job and says how it went to the heartbeat `slug`, with the duration. Returns what `fn` returns. */
 	withHeartbeat<T>(slug: string, fn: () => T): T;
 	/**
-	 * Every flag decided for the request's user, in the shape the browser's `bootstrap` takes. Counts no exposure:
-	 * the browser counts it when the page reads the flag. `{ browser: true }` keeps only the flags Fita marks for the
-	 * browser: the others would show in the page's HTML.
+	 * Every flag decided for the request's user, for the server's own use. Counts no exposure. Never put it in the
+	 * page: it carries the flags meant only for the server; the page takes `getBrowserFlags()`.
 	 */
-	getAllFlags(options?: { browser?: boolean }): Record<string, { variant: string; value: string }>;
+	getAllFlags(): Record<string, { variant: string; value: string }>;
+	/**
+	 * The flags Fita marks for the browser, decided for the request's user, in the shape the browser's `bootstrap`
+	 * takes, so the page's first paint has the right variant. Counts no exposure: the browser counts it when the page
+	 * reads the flag. Against a Fita that doesn't say which flags are for the browser, none. In the page's HTML, write
+	 * it with `toHtmlJson`, never with `JSON.stringify` alone.
+	 */
+	getBrowserFlags(): Record<string, { variant: string; value: string }>;
 	/** Waits for the flag rules for up to `timeoutMs` (1 s). Never fails: `true` if they arrived. */
 	ready(timeoutMs?: number): Promise<boolean>;
 	/** Sends what is in the queue and waits up to `timeoutMs` (2 s). `true` if everything was sent. */
