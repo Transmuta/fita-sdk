@@ -14,13 +14,16 @@ defmodule FitaSh.LogLinesContractTest do
   # what the SDK itself puts in every log, which isn't the app's field
   @own ~w(dt level message service env release logger domain mfa file line pid time application)
   @level %{"debug" => :debug, "info" => :info, "warn" => :warning, "error" => :error}
+  # This SDK still follows version 1: the line without `message` or `msg` stays as text. Version 2 (the line is the
+  # message, with its level and fields) is in the JS SDK first, and comes here with the others (contract/README.md).
+  @version 1
 
   defp sent(fake) do
     assert FitaSh.flush(3000)
     items(FakeFita.requests(fake, "/v1/logs"))
   end
 
-  for c <- @contract["cases"] do
+  for c <- @contract["cases"], Map.get(c, "since", 1) <= @version do
     test c["name"], %{fake: fake} do
       c = unquote(Macro.escape(c))
       start(fake, log_level: :debug)

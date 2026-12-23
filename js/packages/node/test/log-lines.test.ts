@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { createClient } from '../src/client.ts';
 import { sendRecord } from '../src/records.ts';
+import {
+	LEVEL_NAMES,
+	LEVEL_OF_NAME,
+	MESSAGE_NAMES,
+	TIME_NAMES
+} from '../../shared/src/log-lines.ts';
 import type { Fita, Level } from '../src/types.ts';
 import { fakeIngest, type FakeIngest } from './server.ts';
 
@@ -18,7 +24,11 @@ type Case = {
 };
 const contract = JSON.parse(
 	readFileSync(new URL('../../../../contract/log-lines.json', import.meta.url), 'utf8')
-) as { max_bytes: number; cases: Case[] };
+) as {
+	max_bytes: number;
+	cases: Case[];
+	names: { message: string[]; level: string[]; time: string[]; levels: Record<string, Level> };
+};
 
 // the console method that writes at each level
 const METHOD = { debug: 'debug', info: 'log', warn: 'warn', error: 'error' } as const;
@@ -65,6 +75,18 @@ beforeEach(async () => {
 afterEach(async () => {
 	await client?.close(500);
 	await ingest.close();
+});
+
+describe('the names, the same as the contract and as Fita at the door', () => {
+	test('of the message, the level and the time, in order', () => {
+		expect([...MESSAGE_NAMES]).toEqual(contract.names.message);
+		expect([...LEVEL_NAMES]).toEqual(contract.names.level);
+		expect([...TIME_NAMES]).toEqual(contract.names.time);
+	});
+
+	test('of each logger level', () => {
+		expect({ ...LEVEL_OF_NAME }).toEqual(contract.names.levels);
+	});
 });
 
 describe('the contract, through the console', () => {
