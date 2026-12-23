@@ -5,7 +5,10 @@ CI builds and checks, and a person publishes, with the last click. Nothing goes 
 ## Day to day
 
 1. **Rehearse.** In Actions, choose `publish-<language>` and press **Run workflow**. It builds and checks the packages, and keeps the result for download. It never publishes.
-2. **Bump the version** through a PR, in every place the language has it. `scripts/publish/versions.py <language>` says whether one was left behind. The packages on the same row of the table below go out together, with the same version.
+2. **Bump the version** through a PR, in every place the language has it, the install text in the READMEs included. `scripts/publish/versions.py <language>` says whether one was left behind. The packages on the same row of the table below go out together, with the same version. In the same PR, the `## [Unreleased]` section of the language's `CHANGELOG.md` gets the number and the date (`## [0.3.0] - 2026-12-24`); `scripts/publish/changelog.py <language> <version>` says whether it is in order.
+
+   **Which number.** A patch (`0.2.0` to `0.2.1`) only fixes: an app that updates sees no change in what it relies on, and its `CHANGELOG.md` entry has no **Breaking** section (the gate refuses one). While in `0.x`, a minor version (`0.2.0` to `0.3.0`) may change behavior, and its entry has a `### Breaking` section that lists what changes and how to move, or says `- None.` on purpose (the gate refuses it without one). The same goes for any major version from `1.0.0` on. The READMEs pin a range that only takes patches, so an app only gets a minor version when someone changes the range: the promise is in [versioning.md](versioning.md).
+
 3. **Run the end-to-end test** of the language (`e2e/README.md`) against a real Fita. A package only goes out after it.
 4. **Create the tag** on the commit on `main`:
 
@@ -34,7 +37,7 @@ CI builds and checks, and a person publishes, with the last click. Nothing goes 
    | pub.dev           | the approval on GitHub: the site has no upload button. The first version goes out by hand                                                                                                |
    | PHP, Go and Swift | the approval on GitHub, which updates the mirror                                                                                                                                         |
 
-The gate (`scripts/publish/gate.sh`) rejects the tag if the repository is private, if the `publish` environment does not require approval, if the commit is not on `main` or if the version is not the one in the code.
+The gate (`scripts/publish/gate.sh`) rejects the tag if the repository is private, if the `publish` environment does not require approval, if the commit is not on `main`, if the version is not the one in the code (the install text in the READMEs included), or if the language's `CHANGELOG.md` has no entry for it, or one that breaks the promise above.
 
 A published version never changes. If it went out wrong, another one goes out.
 

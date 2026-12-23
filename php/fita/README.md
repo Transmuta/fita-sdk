@@ -3,7 +3,7 @@
 The [Fita](https://fita.sh) SDK for PHP: logs, errors, metrics, Analytics and Flags, in a package with no dependencies. PHP 8.2 or newer, with no required extension beyond the ones that ship with every PHP.
 
 ```sh
-composer require fita-sh/fita        # and fita-sh/fita-tracing, for traces
+composer require fita-sh/fita:~0.1.0        # and fita-sh/fita-tracing:~0.1.0, for traces
 ```
 
 ```php

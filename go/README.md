@@ -3,7 +3,7 @@
 The [Fita](https://fita.sh) SDK for Go: logs, errors, metrics, Analytics and Flags, in a module with no dependencies (only the standard library). It requires Go 1.26 or newer.
 
 ```sh
-go get fita.sh/go           # and fita.sh/go/tracing, with the traces
+go get fita.sh/go@v0.1.0           # and fita.sh/go/tracing@v0.1.0, with the traces
 ```
 
 The module path is Fita's domain, and not GitHub's: `fita.sh/go` answers `go get` by pointing to the mirror `github.com/Transmuta/fita-go`, where the code lives. If the code moves one day, the path stays the same, and nothing breaks for anyone using it.

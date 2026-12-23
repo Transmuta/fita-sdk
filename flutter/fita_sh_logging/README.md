@@ -3,7 +3,7 @@
 The [`logging`](https://pub.dev/packages/logging) package going to [Fita](https://fita.sh), through `fita_sh`. `logging` belongs to the app, within a version range (`>=1.2.0 <2.0.0`): this package does not bring in another copy.
 
 ```sh
-flutter pub add fita_sh fita_sh_logging
+flutter pub add 'fita_sh:>=0.1.0 <0.2.0' 'fita_sh_logging:>=0.1.0 <0.2.0'
 ```
 
 ```dart

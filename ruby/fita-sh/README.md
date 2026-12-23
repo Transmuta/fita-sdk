@@ -6,7 +6,7 @@ The Ruby SDK for [Fita](https://fita.sh), an observability platform that keeps l
 
 ```ruby
 # Gemfile
-gem "fita-sh"            # and "fita-sh-tracing", with traces
+gem "fita-sh", "~> 0.1.0"            # and "fita-sh-tracing", with traces
 ```
 
 ## Quick start

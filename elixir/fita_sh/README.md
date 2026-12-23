@@ -4,7 +4,7 @@ The [Fita](https://fita.sh) SDK for Elixir: logs, errors, metrics, Analytics and
 
 ```elixir
 # mix.exs
-{:fita_sh, "~> 0.1"}
+{:fita_sh, "~> 0.1.0"}
 ```
 
 ```elixir

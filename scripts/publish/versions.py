@@ -5,6 +5,9 @@ out together, with the same version.
 
     scripts/publish/versions.py python            # shows the version, and fails if the places disagree
     scripts/publish/versions.py python 0.1.0      # and fails if it is not this one
+
+The install text in the READMEs is one of those places: it pins a range that only takes patches of the version
+(docs/versioning.md), so it moves with the bump, and a README left on the old version stops the gate.
 """
 import pathlib
 import re
@@ -49,6 +52,36 @@ PLACES = {
 }
 
 
+# (file, the pinned version in the install text, how many times): the count keeps a pin from being dropped
+INSTALL = {
+    "js": [
+        *[(f"js/packages/{p}/README.md", rf"@fita-sh/[a-z-]+@~{N}", 1) for p in ("node", "browser", "edge")],
+        *[(f"js/packages/{p}/README.md", rf"@fita-sh/[a-z-]+@~{N}", 2) for p in ("node-tracing", "browser-replay")],
+    ],
+    "react-native": [("js/packages/react-native/README.md", rf"@fita-sh/react-native@~{N}", 1)],
+    "python": [("python/README.md", rf"~={N}", 2)],
+    "ruby": [("ruby/fita-sh/README.md", rf'"~> {N}"', 1), ("ruby/fita-sh-tracing/README.md", rf'"~> {N}"', 2)],
+    "elixir": [("elixir/fita_sh/README.md", rf'"~> {N}"', 1), ("elixir/fita_sh_tracing/README.md", rf'"~> {N}"', 2)],
+    "php": [(f"php/{p}/README.md", rf"fita-sh/fita(?:-tracing)?:~{N}", 2) for p in ("fita", "fita-tracing")],
+    "dotnet": [("dotnet/src/FitaSh/README.md", rf"--version {N}", 5)],
+    "java": [
+        ("java/README.md", rf"sh\.fita:fita[a-z0-9-]*:{N}|<version>{N}</version>|fita(?:-tracing)?-{N}\.jar", 6),
+        ("java/fita-ktor/README.md", rf"sh\.fita:fita[a-z0-9-]*:{N}", 2),
+        ("java/fita-log4j2/README.md", rf"sh\.fita:fita[a-z0-9-]*:{N}", 1),
+        ("java/fita-logback/README.md", rf"sh\.fita:fita[a-z0-9-]*:{N}", 1),
+        ("java/fita-spring-boot-starter/README.md", rf"sh\.fita:fita[a-z0-9-]*:{N}", 2),
+    ],
+    "android": [("android/README.md", rf'sh\.fita:fita-android[a-z-]*:{N}|id\("sh\.fita\.android"\) version "{N}"', 5)],
+    "flutter": [("flutter/fita_sh/README.md", rf"fita_sh:>={N} <", 1), ("flutter/fita_sh_logging/README.md", rf"fita_sh(?:_logging)?:>={N} <", 2)],
+    "go": [("go/README.md", rf"fita\.sh/go(?:/tracing)?@v{N}", 2)],
+    "swift": [(f, rf'from: \\?"{N}\\?"', 1) for f in ("swift/README.md", "swift/fita-swift-log/README.md")],
+}
+
+def files(language):
+    """Every file where the language's version is written."""
+    return [file for file, _ in PLACES[language]] + [file for file, _, _ in INSTALL.get(language, [])]
+
+
 def versions(language, root=ROOT):
     """[(file, version)], with None where the version is not written as expected."""
     found = []
@@ -66,6 +99,12 @@ def check(language, expected=None, root=ROOT):
     found = versions(language, root)
     expected = expected or found[0][1]
     wrong = [f"{file}: {version or 'version not found'}" for file, version in found if version != expected or version is None]
+    for file, pattern, count in INSTALL.get(language, []):
+        pinned = [next(v for v in m if v) if isinstance(m, tuple) else m
+                  for m in re.findall(pattern, (pathlib.Path(root) / file).read_text(encoding="utf-8"))]
+        if len(pinned) != count:
+            wrong.append(f"{file}: {len(pinned)} pinned install mentions, and {count} expected (a range that takes only patches)")
+        wrong += [f"{file}: {v} (the install text)" for v in sorted(set(pinned)) if v != expected]
     if wrong:
         raise SystemExit(f"{language}: the expected version is {expected}, and it is not the one in:\n  " + "\n  ".join(wrong))
     return expected

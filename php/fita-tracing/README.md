@@ -3,7 +3,7 @@
 Traces for the [Fita](https://fita.sh) SDK for PHP, through OpenTelemetry. Each request becomes a trace, with its logs, errors and flags.
 
 ```sh
-composer require fita-sh/fita fita-sh/fita-tracing
+composer require fita-sh/fita:~0.1.0 fita-sh/fita-tracing:~0.1.0
 ```
 
 ```php

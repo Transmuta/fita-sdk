@@ -26,6 +26,7 @@ How a new language gets in, and when it is ready: `docs/new-language.md`.
 - **`contract/`**: the cases every SDK has to pass. `flags.json` is computed by Fita's API, and every SDK that decides flags on the server has to reach the same answer in all of them.
 - **One folder per language**, with that language's tools. PHP, Go and Swift need the package at the root of a repository, so they get read-only mirrors (`fita-php` and `fita-php-tracing`, `fita-go`, `fita-swift` and `fita-swift-log`), which CI updates.
 - **A package only goes out through CI**, with a person's approval, and never from someone's machine. See `SECURITY.md` and `docs/publishing.md`.
+- **What an update may change**: a patch never changes behavior; while in 0.x, a minor version may, and says so under **Breaking** in the language's `CHANGELOG.md`. The install text pins a range that takes only patches. See `docs/versioning.md`.
 
 ## Running (JS)
 

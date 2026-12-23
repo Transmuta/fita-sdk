@@ -2,7 +2,11 @@
 
 The [Fita](https://fita.sh) SDK for iOS, in Swift: logs, errors, crashes, Analytics and Flags, with the project's **public** key. No dependencies.
 
-Swift Package Manager: `https://github.com/Transmuta/fita-swift`, product `Fita`.
+Swift Package Manager: `https://github.com/Transmuta/fita-swift`, product `Fita`, up to the next minor version:
+
+```swift
+.package(url: "https://github.com/Transmuta/fita-swift", .upToNextMinor(from: "0.1.0"))
+```
 
 ```swift
 import Fita

@@ -3,7 +3,7 @@
 Session replay for the [Fita](https://fita.sh) browser SDK: the visit becomes a video you can watch in Fita, linked to its user, pages, clicks and errors.
 
 ```sh
-npm install @fita-sh/browser @fita-sh/browser-replay
+npm install @fita-sh/browser@~0.2.0 @fita-sh/browser-replay@~0.2.0
 ```
 
 ```js

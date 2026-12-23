@@ -5,7 +5,7 @@ The Node.js SDK for [Fita](https://fita.sh), an observability platform that keep
 ## Install
 
 ```sh
-npm install @fita-sh/node
+npm install @fita-sh/node@~0.2.0
 ```
 
 ## Quick start
