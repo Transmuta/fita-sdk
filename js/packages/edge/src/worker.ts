@@ -2,7 +2,9 @@
  * `withFita`: the worker's handlers with Fita around them, in the shape of `@sentry/cloudflare`'s `withSentry`. On the
  * first call, the SDK starts with the options (from `env`, where Workers keep the secrets); each `fetch`, `scheduled`
  * and `queue` runs with a client bound to its `ctx`, so every send reaches Fita after the response; an error that
- * escapes goes as unhandled (with the request's method and path) and is thrown again, as if Fita weren't there.
+ * escapes goes as unhandled and is thrown again, as if Fita weren't there. It goes with the request's method, and not
+ * its path, which can carry a token or an e-mail (`/reset/<token>`): a worker has no route template to send instead.
+ * To send the route, catch the error and call `fita.captureError(error, fields, { method, path: '/orders/[id]' })`.
  *
  *   import { fita, withFita } from '@fita-sh/edge'
  *
@@ -54,10 +56,8 @@ export function withFita<Env, H extends object>(
 		try {
 			return await run();
 		} catch (error) {
-			const url = request ? new URL(request.url) : undefined;
 			captureUnhandled(client.withExecutionContext(ctx), error, mechanism, {
-				method: request?.method,
-				path: url?.pathname
+				method: request?.method
 			});
 			throw error;
 		} finally {

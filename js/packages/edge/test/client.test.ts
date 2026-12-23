@@ -387,7 +387,9 @@ describe('withFita', () => {
 		expect(inits).toBe(1);
 		expect(logs().map((l) => l['path'])).toEqual(['/ok', '/boom']);
 		const event = errors()[0]!;
-		expect(event).toMatchObject({ request: { method: 'POST', url: '/boom' } });
+		// the filled-in path can carry a token or an e-mail (/reset/<token>): without the app's route, it doesn't go
+		expect(event.request).toEqual({ method: 'POST' });
+		expect(JSON.stringify(event)).not.toContain('/boom');
 		expect(event.exception.values.at(-1).mechanism).toEqual({ type: 'cloudflare', handled: false });
 	});
 

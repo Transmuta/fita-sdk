@@ -28,7 +28,7 @@ export default withFita((env) => ({ key: env.FITA_KEY, service: 'checkout-worker
 });
 ```
 
-`withFita` starts the SDK on the first request, with the options from `env`, and at the end of every `fetch`, `scheduled` and `queue` hands the sends to `ctx.waitUntil`: they reach Fita after the response, without making it slower. An error that escapes the handler goes to Fita as unhandled, with the request's method and path, and is thrown again, as if Fita weren't there.
+`withFita` starts the SDK on the first request, with the options from `env`, and at the end of every `fetch`, `scheduled` and `queue` hands the sends to `ctx.waitUntil`: they reach Fita after the response, without making it slower. An error that escapes the handler goes to Fita as unhandled, with the request's method, and is thrown again, as if Fita weren't there. The path doesn't go: it can carry a token or an e-mail (`/reset/<token>`), and a worker has no route template to send instead. To send the route, catch the error and call `fita.captureError(error, fields, { method, path: '/orders/[id]' })`.
 
 Sends made outside `withFita`'s handlers (in a Durable Object, say) go through `fita.withExecutionContext(ctx)`, which does the same for that request.
 
