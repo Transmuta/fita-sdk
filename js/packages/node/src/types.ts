@@ -89,6 +89,16 @@ export type Options = {
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;
 	/** `false` turns everything off (for tests) without removing the calls from the code. */
 	enabled?: boolean | undefined;
+	/**
+	 * Errors never sent, as in Sentry: a text matches when it appears in the message or in `Type: message`, and a
+	 * regular expression when it finds itself in either (`['ECONNRESET', /^AbortError:/]`).
+	 */
+	ignoreErrors?: (string | RegExp)[] | undefined;
+	/**
+	 * The last 50 steps of the request (its logs and outgoing HTTP requests) go with its error. They are kept per
+	 * request, never for the whole process. On by default.
+	 */
+	breadcrumbs?: boolean | undefined;
 	/** The maximum size of the in-memory queue, in bytes: 10 MB by default. */
 	bufferBytes?: number | undefined;
 	/** How often to fetch the flag rules, in ms: 30 s by default. */
@@ -128,6 +138,11 @@ export interface Fita {
 	variant(name: string, fallback: string): string;
 	/** Runs `fn` as user `id`: the flags, logs, errors and events inside carry that user. */
 	withUser<T>(id: string | number, fn: () => T): T;
+	/**
+	 * Runs `fn` with `fields` on every log and error inside (Sentry's tags and context): `{ tenant: 'acme' }`. Nested
+	 * ones add up, the inner ones win, and a log's own fields win over all.
+	 */
+	withFields<T>(fields: Fields, fn: () => T): T;
 	/** Waits for the flag rules for up to `timeoutMs` (1 s). Never fails: `true` if they arrived. */
 	ready(timeoutMs?: number): Promise<boolean>;
 	/** Sends what is in the queue and waits up to `timeoutMs` (2 s). `true` if everything was sent. */

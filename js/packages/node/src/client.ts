@@ -18,6 +18,7 @@ import { LEVELS } from '../../shared/src/options.ts';
 import { redact } from '../../shared/src/redact.ts';
 import { attempt, readFields, UNREADABLE } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
+import { short } from '../../shared/src/trail.ts';
 import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
 import { registry, SINK, type SpanSink } from '../../shared/src/tracing-link.ts';
 import { waitMs } from '../../shared/src/transport.ts';
@@ -36,6 +37,7 @@ import { createNetwork, type Network } from './network.ts';
 import { createOutbox, type Outbox } from './outbox.ts';
 import { createFlags, type Flags } from './rules.ts';
 import { createScopes } from './scope.ts';
+import { watchSteps } from './steps.ts';
 import type { Fields, Fita, Level, Options, Traits } from './types.ts';
 
 /** The parts of a client that is on. */
@@ -49,6 +51,9 @@ type Running = {
 	flags: Flags;
 	meter: Meter | undefined;
 };
+
+/** The level of a step in Sentry's words (contract/breadcrumbs.json, `levels`). */
+const CRUMB_LEVEL = { debug: 'debug', info: 'info', warn: 'warning', error: 'error' } as const;
 
 type FlushOptions = {
 	/**
@@ -141,15 +146,21 @@ export function createClient(
 	function log(level: Level, message: unknown, fields?: Fields, origin?: string): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
+		const text = typeof message === 'string' ? message : messageText([message], on.config.policy);
+		const context = scopes.context();
+		// the step is the log's level and message, without its fields (contract/breadcrumbs.json)
+		if (on.config.breadcrumbs)
+			context?.trail.add({ category: 'log', level: CRUMB_LEVEL[level], message: short(text) });
 		const { keep, summary } = on.burst.admit(Date.now(), LEVELS[level] >= LEVELS.warn);
 		if (summary) sayDropped(on, summary);
 		if (!keep) return;
 		const data: Record<string, unknown> = {
+			...context?.fields,
 			...(fields && typeof fields === 'object' ? readFields(fields) : {}),
 			...base(on.config),
 			dt: new Date().toISOString(),
 			level,
-			message: typeof message === 'string' ? message : messageText([message], on.config.policy)
+			message: text
 		};
 		if (origin) data['logger'] = origin;
 		on.outbox.put({ type: 'log', data }, LEVELS[level]);
@@ -215,6 +226,7 @@ export function createClient(
 		};
 		sdk = running;
 		cleanups.push(() => flags.stop(), publishSink(c, outbox, guard));
+		if (c.breadcrumbs) cleanups.push(watchSteps(scopes, c.host));
 		if (c.console)
 			cleanups.push(
 				watchConsole(out, c.policy, guard, (level, message, fields) =>
@@ -329,6 +341,11 @@ export function createClient(
 			if (typeof fn !== 'function') return undefined as T;
 			const user = attempt(() => String(id), '');
 			return user ? scopes.run(user, fn) : fn();
+		},
+
+		withFields<T>(fields: Fields, fn: () => T): T {
+			if (typeof fn !== 'function') return undefined as T;
+			return scopes.withFields(fields, fn);
 		},
 
 		ready: (timeoutMs = 1000) => sdk?.flags.ready(timeoutMs) ?? Promise.resolve(false),

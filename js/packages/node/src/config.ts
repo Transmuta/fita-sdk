@@ -13,6 +13,7 @@ import {
 	type Batch
 } from '../../shared/src/options.ts';
 import { burstLimits, type BurstLimits } from '../../shared/src/burst.ts';
+import { ignoreMatchers, type Matcher } from '../../shared/src/ignore.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
 import { ignoredPaths, readPathList } from '../../shared/src/routine.ts';
 import { discoverRelease, discoverService, env } from './discover.ts';
@@ -44,6 +45,10 @@ export type Config = {
 	ignorePaths: string[];
 	/** The burst cap on logs (contract/burst.json). */
 	burst: BurstLimits;
+	/** The errors never sent (contract/ignore_errors.json). */
+	ignoreErrors: Matcher[];
+	/** The request's last steps go with its error (contract/breadcrumbs.json). */
+	breadcrumbs: boolean;
 };
 
 const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
@@ -147,6 +152,8 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 		captureUncaught: o.captureUncaught !== false,
 		flushOnExit: o.flushOnExit !== false,
 		ignorePaths: readIgnorePaths(o),
-		burst: burstLimits(o.burst, (m) => warn('init:burst', m))
+		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
+		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn('init:ignoreErrors', m)),
+		breadcrumbs: o.breadcrumbs !== false
 	};
 }

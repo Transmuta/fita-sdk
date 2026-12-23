@@ -7,6 +7,7 @@ import { hostname } from 'node:os';
 
 import { withDebugIds } from '../../shared/src/debug-ids.ts';
 import { createSentErrors, envelope, eventId, exceptionValues } from '../../shared/src/errors.ts';
+import { isIgnored } from '../../shared/src/ignore.ts';
 import { isObject, readFields } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import { traced } from './bridge.ts';
@@ -23,7 +24,10 @@ const SDK = { name: 'fita-sh.node', version: VERSION };
 export type Mechanism = { type: string; handled: boolean };
 
 export type Errors = {
-	/** Sends the error and returns the event id; an error already sent returns the earlier id. */
+	/**
+	 * Sends the error and returns the event id; an error already sent returns the earlier id, and one the app
+	 * chose to ignore (`ignoreErrors`), `undefined`.
+	 */
 	capture(
 		error: unknown,
 		mechanism: Mechanism,
@@ -56,9 +60,12 @@ export function createErrors(c: Config, scopes: Scopes, outbox: Outbox): Errors 
 		const values = exceptionValues(error, c.policy);
 		const last = values.at(-1);
 		if (last) Object.assign(last, { mechanism });
-		// the framework's error handler runs outside `withUser`: there, what was attached to the error is used
+		// the framework's error handler runs outside `withUser`: there, what was attached to the error is used. The
+		// context is the one the error left, the closest to where it happened
 		const kept = isObject(error) ? scopes.contextOf(error) : undefined;
 		const scope = scopes.current() ?? kept?.scope;
+		const context = kept?.context ?? scopes.context();
+		const crumbs = c.breadcrumbs ? (context?.trail.values() ?? []) : [];
 		const span = traced((t) => t.current()) ?? kept?.span;
 		const user = scope?.user;
 		const sent = requestOf(request);
@@ -75,13 +82,17 @@ export function createErrors(c: Config, scopes: Scopes, outbox: Outbox): Errors 
 			server_name: hostname(),
 			exception: { values },
 			tags: { service: c.service, ...Object.fromEntries(flags) },
-			extra: fields && typeof fields === 'object' ? readFields(fields) : {},
+			extra: {
+				...context?.fields,
+				...(fields && typeof fields === 'object' ? readFields(fields) : {})
+			},
 			contexts: {
 				runtime: { name: 'node', version: process.version },
 				os: { name: process.platform },
 				...(span ? { trace: { trace_id: span.traceId, span_id: span.spanId } } : {})
 			},
 			sdk: SDK,
+			...(crumbs.length ? { breadcrumbs: { values: crumbs } } : {}),
 			...(c.release ? { release: c.release } : {}),
 			...(sent ? { request: sent } : {}),
 			...(user ? { user: { id: user.id, ...(user.email ? { email: user.email } : {}) } } : {})
@@ -93,8 +104,12 @@ export function createErrors(c: Config, scopes: Scopes, outbox: Outbox): Errors 
 			const before = captured.idOf(error);
 			if (before) return before;
 			const id = eventId();
-			captured.remember(error, id);
 			const data = eventOf(id, error, mechanism, fields, request);
+			const seen = (data['exception'] as { values: { type?: string; value?: string }[] }).values.at(
+				-1
+			);
+			if (isIgnored(c.ignoreErrors, seen?.type ?? '', seen?.value ?? '')) return undefined;
+			captured.remember(error, id);
 			traced((t) => t.onError(error));
 			outbox.put({ type: 'error', data }, 3, (clean) =>
 				envelope(withDebugIds({ ...clean, event_id: id }, c.policy), SDK)

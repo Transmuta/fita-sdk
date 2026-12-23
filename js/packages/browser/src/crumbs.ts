@@ -8,38 +8,9 @@
  * redaction.
  */
 
-import { cut } from '../../shared/src/text.ts';
+import { short } from '../../shared/src/trail.ts';
 
-export type Crumb = {
-	timestamp: number;
-	category: string;
-	type?: string;
-	level?: 'info' | 'warning' | 'error' | 'debug';
-	message?: string;
-	data?: Record<string, unknown>;
-};
-
-const MAX = 100;
-const MAX_TEXT = 300;
-
-export class Trail {
-	private items: Crumb[] = [];
-
-	add(crumb: Omit<Crumb, 'timestamp'>): void {
-		this.items.push({ timestamp: Date.now() / 1000, ...crumb });
-		if (this.items.length > MAX) this.items.splice(0, this.items.length - MAX);
-	}
-
-	values(): Crumb[] {
-		return this.items.slice();
-	}
-}
-
-/** The text without line breaks or extra spaces, up to a limit. */
-export function short(text: string, max: number = MAX_TEXT): string {
-	const clean = text.replace(/\s+/g, ' ').trim();
-	return clean.length > max ? `${cut(clean, max - 1)}…` : clean;
-}
+export { short, Trail, type Crumb } from '../../shared/src/trail.ts';
 
 /**
  * The URL without the query and the `#`: the path, on the site itself; the origin and the path, outside it.

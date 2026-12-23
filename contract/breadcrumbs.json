@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "about": "The breadcrumbs of a server SDK: the last steps of a request before an error, which go along with the error in Sentry's format (`breadcrumbs.values`, oldest first). They are kept per request, never per process: a trail shared by the whole process would put one user's logs on another user's error. A request is the context the SDK opens for each request the HTTP server receives, a `withUser`, a `withFields` or a wrapped function handler (Lambda); outside one, nothing is kept and the error goes without breadcrumbs. The trail keeps the last `max` steps. A step is a log the app wrote (category `log`, with the level and the message, cut at `message_max` characters, and none of the log's fields) or an outgoing HTTP request (category `http`, type `http`, with the method, the URL without the query and the fragment, and the status code when the response came). The SDK's own requests to Fita are not steps. Everything still goes through redaction with the rest of the error event. `levels` maps the SDK's level to Sentry's; `urls` are the URLs as a step carries them.",
+  "max": 50,
+  "message_max": 300,
+  "levels": {
+    "debug": "debug",
+    "info": "info",
+    "warn": "warning",
+    "error": "error"
+  },
+  "urls": [
+    {
+      "name": "the query and the fragment go away",
+      "input": "https://api.example.com/v1/orders/7?token=abc&page=2#top",
+      "expected": "https://api.example.com/v1/orders/7"
+    },
+    {
+      "name": "the user and the password of the address go away",
+      "input": "https://ana:secret@example.com:8443/x",
+      "expected": "https://example.com:8443/x"
+    },
+    {
+      "name": "an address that can't be read becomes empty",
+      "input": "not a url",
+      "expected": ""
+    },
+    {
+      "name": "a protocol other than http keeps only its name",
+      "input": "file:///etc/passwd",
+      "expected": "file:"
+    }
+  ]
+}

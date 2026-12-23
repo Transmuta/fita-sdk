@@ -1,66 +1,118 @@
 /**
- * Whose the current request is (`withUser`): the user and the variants they got, through Node's `AsyncLocalStorage`,
- * so the logs, errors, events and flags inside carry them on their own.
+ * Whose the current request is (`withUser`), and what goes with everything inside it (`withFields`), through Node's
+ * `AsyncLocalStorage`, so the logs, errors, events and flags inside carry them on their own.
+ *
+ * Two stores, because they open in different places:
+ *   - **the user** (`withUser`): the user and the variants they got;
+ *   - **the request's context**: the fields of `withFields` and the breadcrumb trail (contract/breadcrumbs.json). It
+ *     opens on its own for each request the HTTP server receives, and in a `withUser` or a `withFields`. The trail
+ *     belongs to the request, never to the process: one shared by everything would put one user's steps on another
+ *     user's error.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { attempt, isObject } from '../../shared/src/safe.ts';
+import { attempt, isObject, readFields } from '../../shared/src/safe.ts';
 import type { SpanRef } from '../../shared/src/tracing-link.ts';
+import { Trail } from '../../shared/src/trail.ts';
 import { traced } from './bridge.ts';
-import type { Traits } from './types.ts';
+import type { Fields, Traits } from './types.ts';
 
 export type Scope = { user: { id: string } & Traits; flags: Record<string, string> };
 
-/** What is attached to an error that came out of a `withUser`: the user, the flags and the span it came from. */
-export type ErrorContext = { scope: Scope; span: SpanRef | undefined };
+/** The request's context: the fields of every `withFields` around, and the breadcrumbs. */
+export type Context = { fields: Fields; trail: Trail };
+
+/** What is attached to an error that came out of a scope: the user, the context and the span it came from. */
+export type ErrorContext = {
+	scope: Scope | undefined;
+	context: Context | undefined;
+	span: SpanRef | undefined;
+};
+
+/** How many steps a request keeps (contract/breadcrumbs.json, `max`). */
+export const MAX_CRUMBS = 50;
 
 const isPromise = (value: unknown): value is Promise<unknown> =>
 	attempt(() => value instanceof Promise, false);
 
+const freshContext = (fields: Fields = {}): Context => ({ fields, trail: new Trail(MAX_CRUMBS) });
+
 export type Scopes = {
 	/** The current user, or `undefined` outside a `withUser`. */
 	current(): Scope | undefined;
+	/** The current request's context, or `undefined` outside one. */
+	context(): Context | undefined;
 	/** Runs `fn` as user `id`, and returns whatever it returns (or throws). */
 	run<T>(id: string, fn: () => T): T;
-	/** Whose the error was, when it came out of a `withUser`. */
+	/** Runs `fn` with `fields` added to the context's (the inner ones win). */
+	withFields<T>(fields: Fields, fn: () => T): T;
+	/** Opens a context for the rest of what runs from here (the HTTP server's request, before the app sees it). */
+	enterRequest(): void;
+	/** Whose the error was, when it came out of a scope. */
 	contextOf(error: object): ErrorContext | undefined;
 };
 
 export function createScopes(): Scopes {
-	const storage = new AsyncLocalStorage<Scope>();
-	const contexts = new WeakMap<object, ErrorContext>();
+	const users = new AsyncLocalStorage<Scope>();
+	const contexts = new AsyncLocalStorage<Context>();
+	const errors = new WeakMap<object, ErrorContext>();
 
-	/** Keeps the user and the span of an error that leaves a `withUser`, for whoever catches it outside. */
-	function remember(error: unknown, scope: Scope): void {
-		if (!isObject(error) || contexts.has(error)) return;
-		contexts.set(error, { scope, span: traced((t) => t.current()) });
+	/** Keeps the user, the context and the span of an error that leaves a scope, for whoever catches it outside. */
+	function remember(error: unknown): void {
+		if (!isObject(error) || errors.has(error)) return;
+		errors.set(error, {
+			scope: users.getStore(),
+			context: contexts.getStore(),
+			span: traced((t) => t.current())
+		});
+	}
+
+	/**
+	 * Runs `fn`, and an error that leaves it carries what was around it: the framework's error handler runs outside,
+	 * and it is the one that sends the 500. The returned promise is another one, with the same result: the app's stays
+	 * unhandled if the app doesn't handle it.
+	 */
+	function keeping<T>(fn: () => T): T {
+		let result: T;
+		try {
+			result = fn();
+		} catch (error) {
+			remember(error);
+			throw error;
+		}
+		if (isPromise(result))
+			return result.then(undefined, (error: unknown) => {
+				remember(error);
+				throw error;
+			}) as T;
+		return result;
 	}
 
 	return {
-		current: () => storage.getStore(),
-		contextOf: (error) => contexts.get(error),
+		current: () => users.getStore(),
+		context: () => contexts.getStore(),
+		contextOf: (error) => errors.get(error),
 		run<T>(id: string, fn: () => T): T {
 			const scope: Scope = { user: { id }, flags: {} };
-			return storage.run(scope, () => {
-				traced((t) => t.onUser(id));
-				// An error that leaves here carries the user and the flags with it: the framework's error handler
-				// runs outside `withUser`, and it is the one that sends the 500. The returned promise is another one,
-				// with the same result: the app's stays unhandled if the app doesn't handle it.
-				let result: T;
-				try {
-					result = fn();
-				} catch (error) {
-					remember(error, scope);
-					throw error;
-				}
-				if (isPromise(result))
-					return result.then(undefined, (error: unknown) => {
-						remember(error, scope);
-						throw error;
-					}) as T;
-				return result;
-			});
-		}
+			const run = () =>
+				users.run(scope, () => {
+					traced((t) => t.onUser(id));
+					return keeping(fn);
+				});
+			// a user outside any request (a job, a script) gets a context too, for the breadcrumbs
+			return contexts.getStore() ? run() : contexts.run(freshContext(), run);
+		},
+		withFields<T>(fields: Fields, fn: () => T): T {
+			const around = contexts.getStore();
+			const added = isObject(fields) && !Array.isArray(fields) ? readFields(fields) : {};
+			// the trail is the request's: a `withFields` inside one adds fields, and the steps stay together
+			const inner: Context = {
+				fields: { ...around?.fields, ...added },
+				trail: around?.trail ?? new Trail(MAX_CRUMBS)
+			};
+			return contexts.run(inner, () => keeping(fn));
+		},
+		enterRequest: () => contexts.enterWith(freshContext())
 	};
 }
