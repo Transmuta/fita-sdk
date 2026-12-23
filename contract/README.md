@@ -2,18 +2,21 @@
 
 The cases every Fita SDK has to pass, in JSON, so the languages do not decide differently. Each file has an `about` with the rule; each language's tests read the file and check case by case. A change here runs the CI of all of them.
 
-| File | What it decides | What the reference is |
-|---|---|---|
-| `flags.json` | each user's variant | Fita, which computes the answers |
-| `redact.json` | what becomes `[redacted]`: in the text, by the field name, and the size caps | the redaction rule (credentials always, in the field and in the text; CPF, CNPJ and cards by default) |
-| `keys.json` | which key and which ingest host the SDK accepts | the key rule (HTTPS, except for the machine itself) |
-| `errors.json` | the order of the chain of causes and the size in bytes in the envelope | the Sentry format, which Fita reads |
-| `traces.json` | whether the trace is sampled, by the `trace_id` and the rate, and what goes out in the span and event names | the Node SDK's cutoff: the last 52 bits of the `trace_id` |
-| `metrics.json` | what each list of `fita.metric` calls becomes in points, the caps, the buckets, what turns on and the request labels | the rule written in the file itself, with answers worked out by hand |
-| `text.json` | text the SDK cuts, or that the app already sends split in the middle of a character, and what goes out in the JSON | the Node SDK and the browser one |
-| `browser.json` | the mark in the id of a span created on a device, and who wins between the choice made in Fita and the code | the browser SDK |
-| `routine.json` | the paths whose requests become neither a trace nor a request metric (the health probe, the metrics scrape), and how the app's list comes in | the paths orchestrators and scrapers use |
-| `log-lines.json` | a log line written as JSON, and the message, level and fields it becomes | the names structured loggers write (`message`, `msg`, `level`, `severity`) |
+| File                 | What it decides                                                                                                                              | What the reference is                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `flags.json`         | each user's variant                                                                                                                          | Fita, which computes the answers                                                                      |
+| `redact.json`        | what becomes `[redacted]`: in the text, by the field name, and the size caps                                                                 | the redaction rule (credentials always, in the field and in the text; CPF, CNPJ and cards by default) |
+| `keys.json`          | which key and which ingest host the SDK accepts                                                                                              | the key rule (HTTPS, except for the machine itself)                                                   |
+| `errors.json`        | the order of the chain of causes and the size in bytes in the envelope                                                                       | the Sentry format, which Fita reads                                                                   |
+| `traces.json`        | whether the trace is sampled, by the `trace_id` and the rate, and what goes out in the span and event names                                  | the Node SDK's cutoff: the last 52 bits of the `trace_id`                                             |
+| `metrics.json`       | what each list of `fita.metric` calls becomes in points, the caps, the buckets, what turns on and the request labels                         | the rule written in the file itself, with answers worked out by hand                                  |
+| `text.json`          | text the SDK cuts, or that the app already sends split in the middle of a character, and what goes out in the JSON                           | the Node SDK and the browser one                                                                      |
+| `browser.json`       | the mark in the id of a span created on a device, and who wins between the choice made in Fita and the code                                  | the browser SDK                                                                                       |
+| `routine.json`       | the paths whose requests become neither a trace nor a request metric (the health probe, the metrics scrape), and how the app's list comes in | the paths orchestrators and scrapers use                                                              |
+| `log-lines.json`     | a log line written as JSON, and the message, level and fields it becomes                                                                     | the names structured loggers write (`message`, `msg`, `level`, `severity`)                            |
+| `burst.json`         | which logs the burst cap keeps, and the warn log that says how many it dropped                                                               | Logtail's defaults                                                                                    |
+| `breadcrumbs.json`   | a server SDK's breadcrumbs: kept per request, how many, the level names and the URL a step carries                                           | Sentry's breadcrumbs, in the format Fita reads                                                        |
+| `ignore_errors.json` | which errors `ignoreErrors` keeps from being sent                                                                                            | Sentry's `ignoreErrors`                                                                               |
 
 What depends on the runtime (the stack format, cycles, the language's own types) stays in each package's tests, not here.
 
