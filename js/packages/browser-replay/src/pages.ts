@@ -11,6 +11,11 @@
 /** Up to how many paths each list carries, and how long each one can be. */
 const MAX_PATHS = 20;
 const MAX_LENGTH = 200;
+/**
+ * The longest page path compared: each comparison costs path × pattern, and a longer path (no page anyone needs
+ * recorded) is simply not recorded.
+ */
+const MAX_PAGE = 2048;
 
 export type Pages = { pages: string[]; ignorePages: string[] };
 
@@ -41,8 +46,9 @@ export function matches(pattern: string, path: string): boolean {
 	return p === pattern.length;
 }
 
-/** Is the page at `path` recorded? */
+/** Is the page at `path` recorded? A path longer than 2,048 characters never is. */
 export function recorded(path: string, { pages, ignorePages }: Pages): boolean {
+	if (path.length > MAX_PAGE) return false;
 	if (ignorePages.some((pattern) => matches(pattern, path))) return false;
 	return pages.length === 0 || pages.some((pattern) => matches(pattern, path));
 }

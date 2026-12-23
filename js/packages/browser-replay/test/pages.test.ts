@@ -67,3 +67,22 @@ describe('a pattern full of stars', () => {
 		expect(matches(pattern, path)).toBe(expected);
 	});
 });
+
+describe('a path too long to compare', () => {
+	// Each comparison costs path × pattern: with patterns of up to 200 characters from Fita, a path of 200,000 took
+	// about 10 s and froze the tab. A path that long is not a page anyone needs recorded.
+	it('is never recorded, and answers at once', () => {
+		const pages = pagesOf({}, { pages: [`/${'*a'.repeat(99)}`], ignorePages: [] });
+		const start = performance.now();
+		expect(recorded(`/${'a'.repeat(200_000)}`, pages)).toBe(false);
+		expect(recorded(`/${'a'.repeat(200_000)}`, pagesOf({}, undefined))).toBe(false);
+		expect(performance.now() - start).toBeLessThan(50);
+	});
+
+	it(`a path of up to ${2048} characters is still compared`, () => {
+		const path = `/${'a'.repeat(2047)}`;
+		expect(recorded(path, pagesOf({}, undefined))).toBe(true);
+		expect(recorded(path, pagesOf({ pages: ['/a*'] }, undefined))).toBe(true);
+		expect(recorded(`${path}a`, pagesOf({}, undefined))).toBe(false);
+	});
+});
