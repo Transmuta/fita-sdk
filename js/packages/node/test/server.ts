@@ -13,6 +13,8 @@ export type FakeIngest = {
 	url: string;
 	received: Received[];
 	rules: unknown[];
+	/** The `schema` of the rules' body; `undefined`, without the field (a Fita from before it). */
+	schema: unknown;
 	etag: string;
 	status: Partial<Record<string, number>>;
 	close: () => Promise<void>;
@@ -23,6 +25,7 @@ export async function fakeIngest(): Promise<FakeIngest> {
 	const state = {
 		received: [] as Received[],
 		rules: [] as unknown[],
+		schema: undefined as unknown,
 		etag: '"v1"',
 		status: {} as Partial<Record<string, number>>
 	};
@@ -54,7 +57,13 @@ export async function fakeIngest(): Promise<FakeIngest> {
 					return;
 				}
 				res.writeHead(200, { 'content-type': 'application/json', etag: state.etag });
-				res.end(JSON.stringify({ flags: state.rules }));
+				res.end(
+					JSON.stringify(
+						state.schema === undefined
+							? { flags: state.rules }
+							: { schema: state.schema, flags: state.rules }
+					)
+				);
 				return;
 			}
 			if (path.startsWith('/api/')) {
@@ -80,6 +89,12 @@ export async function fakeIngest(): Promise<FakeIngest> {
 		},
 		set rules(value) {
 			state.rules = value;
+		},
+		get schema() {
+			return state.schema;
+		},
+		set schema(value) {
+			state.schema = value;
 		},
 		get etag() {
 			return state.etag;

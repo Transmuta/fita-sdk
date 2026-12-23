@@ -9,6 +9,8 @@
 import {
 	citesCohort,
 	evaluate,
+	readRules,
+	RULES_SCHEMA_WARNING,
 	type Decision,
 	type FlagContext,
 	type FlagRules
@@ -38,18 +40,6 @@ export type Flags = {
 
 type Ask = (url: string, init: RequestInit) => Promise<Response>;
 
-function isFlagRules(value: unknown): value is FlagRules {
-	if (typeof value !== 'object' || value === null) return false;
-	const f = value as Record<string, unknown>;
-	return (
-		typeof f['key'] === 'string' &&
-		typeof f['fallback'] === 'string' &&
-		typeof f['on'] === 'boolean' &&
-		Array.isArray(f['variants']) &&
-		Array.isArray(f['rules'])
-	);
-}
-
 const contextOf = (user: FlagUser | undefined): FlagContext =>
 	user
 		? {
@@ -66,6 +56,8 @@ export function createFlags(
 	ask: Ask,
 	background: (work: Promise<unknown>) => void,
 	onRefused: (status: number) => void,
+	/** A warning for the app, once per topic. */
+	warn: (topic: string, message: string) => void,
 	/** The user saw this variant: once per flag and user every 24 h. */
 	onExposure: (flag: string, variant: string, personId: string) => void
 ): Flags {
@@ -85,8 +77,14 @@ export function createFlags(
 			headers: { ...auth, ...(etag ? { 'if-none-match': etag } : {}) }
 		});
 		if (response.ok) {
-			const { flags } = (await response.json()) as { flags?: unknown };
-			const valid = Array.isArray(flags) ? flags.filter(isFlagRules) : [];
+			const valid = readRules(await response.json());
+			if (valid === undefined) {
+				// a shape this SDK doesn't know: the last rules stay, and without the ETag, so that the next answer
+				// comes whole and not a 304 that keeps these out
+				warn('flags:schema', RULES_SCHEMA_WARNING);
+				nextAt = Date.now() + c.flagsIntervalMs * (0.9 + Math.random() * 0.2);
+				return;
+			}
 			rules = new Map(valid.map((flag) => [flag.key, flag]));
 			etag = response.headers.get('etag');
 		} else {

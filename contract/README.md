@@ -17,6 +17,7 @@ The cases every Fita SDK has to pass, in JSON, so the languages do not decide di
 | `burst.json`         | which logs the burst cap keeps, and the warn log that says how many it dropped                                                               | Logtail's defaults                                                                                    |
 | `breadcrumbs.json`   | a server SDK's breadcrumbs: kept per request, how many, the level names and the URL a step carries                                           | Sentry's breadcrumbs, in the format Fita reads                                                        |
 | `ignore_errors.json` | which errors `ignoreErrors` keeps from being sent                                                                                            | Sentry's `ignoreErrors`                                                                               |
+| `flag_rules.json`    | which bodies of `GET /v1/flags/rules` a server SDK uses: the `schema` it knows, and what it does with one it doesn't                         | the promise in `docs/versioning.md`: an SDK never evaluates rules it was not written for              |
 
 What depends on the runtime (the stack format, cycles, the language's own types) stays in each package's tests, not here.
 

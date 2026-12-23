@@ -356,6 +356,7 @@ export function createFita(
 				ask,
 				(work) => background(currentView ?? {}, work),
 				(status) => refused('flags')(status, 'flags'),
+				(topic, message) => guard.warn(topic, message),
 				(flag, variant, id) =>
 					sendEvent(currentView ?? {}, { type: 'exposure', flag, variant, ...person(id) }, 1)
 			)

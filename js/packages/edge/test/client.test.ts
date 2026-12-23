@@ -290,6 +290,20 @@ describe('flags', () => {
 		expect(ana.flag('new-checkout', false)).toBe(false);
 	});
 
+	test('rules in a newer schema are not used: the fallback answers, one warning, and the next ask has no ETag', async () => {
+		ingest.rules = [toggle('new-checkout', [everyone])];
+		ingest.schema = 2;
+		start({ flagsIntervalMs: 1 });
+		expect(await client.ready(300)).toBe(false);
+		await new Promise((r) => setTimeout(r, 10));
+		expect(client.forUser('u').flag('new-checkout', false)).toBe(false);
+		await client.flush(2000);
+		const asked = bodies('/v1/flags/rules');
+		expect(asked.length).toBeGreaterThanOrEqual(2);
+		expect(asked.every((r) => r.headers['if-none-match'] === undefined)).toBe(true);
+		expect(warnings.filter((w) => w.includes('schema'))).toHaveLength(1);
+	});
+
 	test('rejected rules (401) warn once and the flags answer the fallback; a failure backs off', async () => {
 		ingest.status['/v1/flags/rules'] = 401;
 		start();

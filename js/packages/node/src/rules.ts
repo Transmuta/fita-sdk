@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import {
 	citesCohort,
 	evaluate,
+	readRules,
+	RULES_SCHEMA_WARNING,
 	type Decision,
 	type FlagContext,
 	type FlagRules
@@ -49,18 +51,6 @@ export type Flags = {
 };
 
 const sha256 = (text: string): Uint8Array => createHash('sha256').update(text, 'utf8').digest();
-
-function isFlagRules(value: unknown): value is FlagRules {
-	if (typeof value !== 'object' || value === null) return false;
-	const f = value as Record<string, unknown>;
-	return (
-		typeof f['key'] === 'string' &&
-		typeof f['fallback'] === 'string' &&
-		typeof f['on'] === 'boolean' &&
-		Array.isArray(f['variants']) &&
-		Array.isArray(f['rules'])
-	);
-}
 
 function contextOf(scope: Scope | undefined): FlagContext {
 	if (!scope) return {};
@@ -153,8 +143,13 @@ export function createFlags(
 			}
 		);
 		if (response.ok) {
-			const { flags } = (await response.json()) as { flags?: unknown };
-			const valid = Array.isArray(flags) ? flags.filter(isFlagRules) : [];
+			const valid = readRules(await response.json());
+			if (valid === undefined) {
+				// a shape this SDK doesn't know: the last rules stay, and without the ETag, so that the next answer
+				// comes whole and not a 304 that keeps these out
+				guard.warn('flags:schema', RULES_SCHEMA_WARNING);
+				return c.flagsIntervalMs * (0.9 + Math.random() * 0.2);
+			}
 			rules = new Map(valid.map((flag) => [flag.key, flag]));
 			etag = response.headers.get('etag');
 		} else {

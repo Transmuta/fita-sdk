@@ -35,6 +35,40 @@ export type FlagContext = {
 
 export type Decision = { variant: string; value: string };
 
+/**
+ * The shape of the rules this SDK was written for (`schema` in GET /v1/flags/rules, `contract/flag_rules.json`). A body
+ * without the field comes from a Fita from before it, and is this one.
+ */
+export const RULES_SCHEMA = 1;
+
+function isFlagRules(value: unknown): value is FlagRules {
+	if (typeof value !== 'object' || value === null) return false;
+	const f = value as Record<string, unknown>;
+	return (
+		typeof f['key'] === 'string' &&
+		typeof f['fallback'] === 'string' &&
+		typeof f['on'] === 'boolean' &&
+		Array.isArray(f['variants']) &&
+		Array.isArray(f['rules'])
+	);
+}
+
+/**
+ * The flags of a body of GET /v1/flags/rules, or `undefined` when the body is a shape this SDK doesn't know (another
+ * `schema`, or not an object): then the rules are not used, because evaluating rules it doesn't understand could give
+ * a user the wrong variant. Inside a known body, a flag without the shape of a rule is skipped.
+ */
+export function readRules(body: unknown): FlagRules[] | undefined {
+	if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined;
+	const b = body as Record<string, unknown>;
+	if ('schema' in b && b['schema'] !== RULES_SCHEMA) return undefined;
+	return Array.isArray(b['flags']) ? b['flags'].filter(isFlagRules) : [];
+}
+
+/** The warning when Fita sends rules of a shape this SDK doesn't know. */
+export const RULES_SCHEMA_WARNING =
+	"flags: Fita sent the rules in a newer shape than this SDK knows (schema). The flags keep the last rules this SDK understood, or the app's fallback; update the SDK.";
+
 const encoder = new TextEncoder();
 
 /** The text of a value, like the API's `text/1`: numbers and booleans become text; anything else, empty. */

@@ -16,7 +16,7 @@ What is shared by all of them (`contract/`, `e2e/README.md`, `scripts/public-che
 ## Ready when
 
 ### The contract
-- [ ] it reads `contract/flags.json`, `redact.json`, `keys.json`, `errors.json`, `text.json`, `traces.json` and, on the server, `metrics.json` and `routine.json` in the test (the file, not a copy) and passes every case; where the language has a console or a logger that writes text, `log-lines.json` too;
+- [ ] it reads `contract/flags.json`, `redact.json`, `keys.json`, `errors.json`, `text.json`, `traces.json` and, on the server, `metrics.json` and `routine.json` in the test (the file, not a copy) and passes every case; where the language has a console or a logger that writes text, `log-lines.json` too; where it decides flags on the server, `flag_rules.json`;
 - [ ] the names are the contract's, in the language's style: `init`, `debug/info/warn/error`, `capture_error`, `identify`, `track`, `metric` (server), `flag`, `variant`, `with_user`, `ready`, `flush`, `close`;
 - [ ] the environment variables win over the code: `FITA_KEY`, `FITA_HOST`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_ENABLED`, `FITA_SAMPLE_RATE`, `FITA_METRICS` and, on the server, `FITA_IGNORE_PATHS` and `FITA_TRACE_ROUTINE`;
 - [ ] without a release (none given and none the deploy platform reports), it warns once at the start, outside `development`, and sends no version of its own: a fixed version (the package's, the build's) looks real and never changes, and Fita can't tell which deploy an error started in.
@@ -51,7 +51,7 @@ What is shared by all of them (`contract/`, `e2e/README.md`, `scripts/public-che
 | logs | `POST /v1/logs` | a JSON list; each log with `dt`, `level`, `message`, `service`, `env`, `release`, `user_id`, `flag.<name>`, `trace_id`, `span_id`, `logger` and the caller's fields |
 | errors | `POST /api/1/envelope/` | the Sentry envelope (`errors.json`), with `X-Sentry-Auth: Sentry sentry_version=7, sentry_key=<key>, sentry_client=<sdk>/<version>`; the event with `platform`, `environment`, `release`, `exception.values` (the last one with `mechanism`), `tags` (`service` and `flag.<name>`), `user`, `contexts.trace` |
 | events | `POST /v1/events` | a JSON list: `identify`, `event`, `exposure`; on the server, `visitor_id` is the user and `session_id` is `server` |
-| flag rules | `GET /v1/flags/rules?env=<environment>` | with `If-None-Match`, every 30 s (±10%); the decision is local, following `flags.json`; a cohort rule asks `POST /v1/flags`, with a 60 s cache |
+| flag rules | `GET /v1/flags/rules?env=<environment>` | with `If-None-Match`, every 30 s (±10%); the decision is local, following `flags.json`; a cohort rule asks `POST /v1/flags`, with a 60 s cache; a body in a `schema` other than 1 is not used, and its ETag is not kept (`flag_rules.json`) |
 | traces | `POST /v1/traces` | OTLP in JSON (`{"resourceSpans": [...]}`), through the same queue and redaction |
 | metrics | `POST /v1/metrics` | OTLP in JSON (`{"resourceMetrics": [...]}`), one send per minute, in a queue of its own (**Metrics**, below) |
 

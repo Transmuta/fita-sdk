@@ -197,6 +197,36 @@ describe('fetching the rules', () => {
 		expect(await ready).toBe(true);
 	});
 
+	test('rules in schema 1 apply', async () => {
+		ingest.schema = 1;
+		start();
+		expect(await client.ready(2000)).toBe(true);
+		expect(client.flag('simple', false)).toBe(true);
+	});
+
+	test('rules in a newer schema are not used: the fallback answers, one warning, and no ETag is kept', async () => {
+		ingest.schema = 2;
+		start({ flagsIntervalMs: 20 });
+		await ingest.waitFor('/v1/flags/rules', 3);
+		expect(client.flag('simple', false)).toBe(false);
+		expect(warnings.filter((w) => w.includes('schema'))).toHaveLength(1);
+		const asks = ingest.received.filter((r) => r.path === '/v1/flags/rules');
+		expect(asks.every((r) => r.headers['if-none-match'] === undefined)).toBe(true);
+	});
+
+	test('rules in a newer schema after good ones: the last good rules stay', async () => {
+		ingest.schema = 1;
+		start({ flagsIntervalMs: 20 });
+		expect(await client.ready(2000)).toBe(true);
+		ingest.schema = 2;
+		ingest.etag = '"v2"';
+		ingest.rules = [toggle('simple', [])];
+		const before = ingest.received.filter((r) => r.path === '/v1/flags/rules').length;
+		await ingest.waitFor('/v1/flags/rules', before + 2);
+		expect(client.flag('simple', false)).toBe(true);
+		expect(warnings.join()).toContain('schema');
+	});
+
 	test('in development, ready does not wait: there are no rules to arrive', async () => {
 		start({ env: 'development' });
 		expect(await client.ready(60_000)).toBe(false);

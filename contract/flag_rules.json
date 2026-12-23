@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "about": "The body of GET /v1/flags/rules, and whether a server SDK may use it. Fita writes `schema` at the top: the version of the shape of the rules. An SDK understands schema 1, and a body without `schema` (a Fita from before the field) is schema 1. Any other value (2, \"1\" as text, 0, null), or a body that is not an object, is a shape the SDK was not written for: it does not use those rules, keeps the last ones it understood (or, with none, every flag answers the app's fallback), warns once that it should be updated, and keeps asking at the normal interval, without saving the response's ETag (otherwise a 304 would keep the refused rules out forever). It never throws in the app. Inside an accepted body, a flag without the shape of a rule is skipped and the others apply. `expected.keys` are the flags the SDK keeps, in order; `null` means the body was refused.",
+  "cases": [
+    {
+      "name": "schema 1: the rules apply",
+      "body": {
+        "schema": 1,
+        "flags": [
+          {
+            "key": "a",
+            "variants": [
+              {
+                "key": "on"
+              },
+              {
+                "key": "off"
+              }
+            ],
+            "fallback": "off",
+            "on": true,
+            "rules": []
+          }
+        ]
+      },
+      "expected": {
+        "keys": ["a"]
+      }
+    },
+    {
+      "name": "no schema (a Fita from before the field): schema 1",
+      "body": {
+        "flags": [
+          {
+            "key": "a",
+            "variants": [
+              {
+                "key": "on"
+              },
+              {
+                "key": "off"
+              }
+            ],
+            "fallback": "off",
+            "on": true,
+            "rules": []
+          }
+        ]
+      },
+      "expected": {
+        "keys": ["a"]
+      }
+    },
+    {
+      "name": "schema 2: refused, the rules are not read",
+      "body": {
+        "schema": 2,
+        "flags": [
+          {
+            "key": "a",
+            "variants": [
+              {
+                "key": "on"
+              },
+              {
+                "key": "off"
+              }
+            ],
+            "fallback": "off",
+            "on": true,
+            "rules": []
+          }
+        ]
+      },
+      "expected": {
+        "keys": null
+      }
+    },
+    {
+      "name": "schema written as text: refused",
+      "body": {
+        "schema": "1",
+        "flags": [
+          {
+            "key": "a",
+            "variants": [
+              {
+                "key": "on"
+              },
+              {
+                "key": "off"
+              }
+            ],
+            "fallback": "off",
+            "on": true,
+            "rules": []
+          }
+        ]
+      },
+      "expected": {
+        "keys": null
+      }
+    },
+    {
+      "name": "schema 0: refused",
+      "body": {
+        "schema": 0,
+        "flags": []
+      },
+      "expected": {
+        "keys": null
+      }
+    },
+    {
+      "name": "schema null: refused",
+      "body": {
+        "schema": null,
+        "flags": []
+      },
+      "expected": {
+        "keys": null
+      }
+    },
+    {
+      "name": "schema 1 with a flag without the shape of a rule: that one is skipped",
+      "body": {
+        "schema": 1,
+        "flags": [
+          {
+            "key": "broken"
+          },
+          "garbage",
+          {
+            "key": "b",
+            "variants": [
+              {
+                "key": "on"
+              }
+            ],
+            "fallback": "on",
+            "on": false,
+            "rules": []
+          }
+        ]
+      },
+      "expected": {
+        "keys": ["b"]
+      }
+    },
+    {
+      "name": "schema 1 without a list of flags: no flag",
+      "body": {
+        "schema": 1
+      },
+      "expected": {
+        "keys": []
+      }
+    },
+    {
+      "name": "a body that is not an object: refused",
+      "body": ["a"],
+      "expected": {
+        "keys": null
+      }
+    }
+  ]
+}
