@@ -49,9 +49,11 @@ export function fitaFastify(client: Fita = fita): Plugin {
 				typeof reply?.statusCode === 'number' && reply.statusCode >= 400
 					? reply.statusCode
 					: statusOf(error);
+			// the route (`/orders/:id`), never the address
+			const route = request?.routeOptions?.url;
 			captureServerError(client, error, status, 'fastify', {
 				method: request?.method,
-				path: request?.url
+				path: typeof route === 'string' ? route : undefined
 			});
 			next();
 		});

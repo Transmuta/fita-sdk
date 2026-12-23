@@ -36,7 +36,14 @@ export function fitaOnRequestError(
 				const value = context?.[name];
 				if (typeof value === 'string') fields[name] = value;
 			}
-			internalOf(client)?.capture(error, 'nextjs', errorRequest(request ?? {}), fields);
+			// the route's path (`/orders/[id]`), never the address
+			const route = typeof context?.routePath === 'string' ? context.routePath : undefined;
+			internalOf(client)?.capture(
+				error,
+				'nextjs',
+				errorRequest({ method: request?.method, path: route }),
+				fields
+			);
 		} catch {
 			// the integration never takes the app down
 		}

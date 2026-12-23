@@ -12,6 +12,7 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 
 import { isIgnoredPath } from '../../shared/src/routine.ts';
+import { attempt } from '../../shared/src/safe.ts';
 import { requestLabels } from './metrics.ts';
 import type { Recorder } from './runtime.ts';
 
@@ -139,6 +140,15 @@ function mountOf(request: Request): string | undefined {
 		.map((rest) => start + rest)
 		.find((template) => fits(template, path));
 }
+
+/**
+ * The template of the route a Node request (or Express's) went to (`/u/:email/orders/:id`), or `undefined` when it
+ * can't be known. It is what errors carry, never the filled-in address. Never throws.
+ */
+export const routeOfRequest = (request: unknown): string | undefined =>
+	request && typeof request === 'object'
+		? attempt(() => routeOf(request as Request), undefined)
+		: undefined;
 
 function routeOf(request: Request): string | undefined {
 	if (typeof request[ROUTE] === 'string') return request[ROUTE];

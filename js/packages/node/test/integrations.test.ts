@@ -12,6 +12,7 @@ import express from 'express';
 import Fastify from 'fastify';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { routePath } from 'hono/route';
 import Koa from 'koa';
 import pino from 'pino';
 import winston from 'winston';
@@ -224,14 +225,18 @@ describe('the loggers', () => {
 });
 
 describe('the frameworks', () => {
-	const expectServerError = (event: Record<string, any>, mechanism: string, url: string) => {
+	const expectServerError = (
+		event: Record<string, any>,
+		mechanism: string,
+		url: string | undefined
+	) => {
 		expect(event.exception.values.at(-1)).toMatchObject({
 			value: 'gateway down',
 			mechanism: { type: mechanism, handled: false }
 		});
 		expect(event.user).toEqual({ id: 'u_4932' });
 		expect(event.tags['flag.new-checkout']).toBe('on');
-		expect(event.request).toEqual({ method: 'GET', url });
+		expect(event.request).toEqual(url === undefined ? { method: 'GET' } : { method: 'GET', url });
 	};
 
 	test("Express: the 500 goes only once, and the app's handler keeps answering", async () => {
@@ -350,13 +355,14 @@ describe('the frameworks', () => {
 		expect((await fetch(`${url}/forbidden`)).status).toBe(403);
 		const got = await errors();
 		expect(got).toHaveLength(1);
-		expectServerError(got[0]!, 'koa', '/order');
+		// without a router there is no route, and the address doesn't go (`/reset/<token>`)
+		expectServerError(got[0]!, 'koa', undefined);
 	});
 
 	test("Hono: the 500 goes only once, and the app's onError keeps answering", async () => {
 		await start();
 		const app = new Hono();
-		app.use(fitaHono(client));
+		app.use(fitaHono(client, { routePath }));
 		app.get('/order', () =>
 			client.withUser('u_4932', async () => {
 				client.flag('new-checkout', false);
@@ -452,6 +458,79 @@ describe('the frameworks', () => {
 		expectServerError(got[0]!, 'nextjs', '/order');
 		expect(got[0]!.extra).toEqual(context);
 		expect(JSON.stringify(got[0])).not.toContain('must-not-leak');
+	});
+
+	// the route, never the address: a segment can carry a token or an email (`/reset/<token>`, `/u/<email>`)
+	describe('the route, not the filled-in path', () => {
+		const urlOf = async () => (await errors()).map((e) => e['request']?.url as string | undefined);
+		const boom = () => {
+			throw new Error('gateway down');
+		};
+
+		test('Express: the template, with where the router is mounted', async () => {
+			await start();
+			const app = express();
+			const router = express.Router();
+			router.get('/orders/:id', boom);
+			app.use('/u/:email', router);
+			app.use(fitaErrorHandler(client));
+			app.use(
+				(_e: unknown, _q: unknown, res: { status(n: number): { end(): void } }, _n: unknown) =>
+					res.status(500).end()
+			);
+			const url = await listen(app);
+			await fetch(`${url}/u/ana@example.com/orders/7`).then((r) => r.text());
+			expect(await urlOf()).toEqual(['/u/:email/orders/:id']);
+		});
+
+		test('Fastify: the route', async () => {
+			await start();
+			const app = Fastify();
+			await app.register(fitaFastify(client));
+			app.get('/orders/:id', async () => boom());
+			await app.inject({ method: 'GET', url: '/orders/7' });
+			await app.close();
+			expect(await urlOf()).toEqual(['/orders/:id']);
+		});
+
+		test("Koa: @koa/router's route, and without a router, no address at all", async () => {
+			await start();
+			const app = new Koa();
+			app.silent = true;
+			app.use(fitaKoa(client));
+			app.use(async (ctx, next) => {
+				// what @koa/router notes on the context
+				if (ctx.path.startsWith('/orders/'))
+					(ctx as { _matchedRoute?: string })._matchedRoute = '/orders/:id';
+				await next();
+			});
+			app.use(boom);
+			const url = await listen(app.callback());
+			await fetch(`${url}/orders/7`).then((r) => r.text());
+			await fetch(`${url}/reset/secret-token`).then((r) => r.text());
+			expect(await urlOf()).toEqual(['/orders/:id', undefined]);
+			expect(JSON.stringify(await errors())).not.toContain('secret-token');
+		});
+
+		test('Hono: the route', async () => {
+			await start();
+			const app = new Hono();
+			app.use(fitaHono(client, { routePath }));
+			app.get('/orders/:id', boom);
+			app.onError((_e, c) => c.text('sorry', 500));
+			await app.request('/orders/7');
+			expect(await urlOf()).toEqual(['/orders/:id']);
+		});
+
+		test("Next: the route's path", async () => {
+			await start();
+			fitaOnRequestError(client)(
+				new Error('gateway down'),
+				{ path: '/orders/7?token=x', method: 'GET' },
+				{ routerKind: 'App Router', routePath: '/orders/[id]', routeType: 'route' }
+			);
+			expect(await urlOf()).toEqual(['/orders/[id]']);
+		});
 	});
 
 	test('nothing in an integration takes the app down, not even with the SDK off', async () => {

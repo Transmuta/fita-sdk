@@ -24,8 +24,9 @@ type Context = {
 
 export type HonoOptions = {
 	/**
-	 * The `routePath` from `hono/route`, so the request duration can be split by route. Only Hono 5 needs it: 4 gives
-	 * it in the request itself.
+	 * The `routePath` from `hono/route`, so the request duration can be split by route and an error carries the route
+	 * (`/orders/:id`). Only Hono 5 needs it: 4 gives it in the request itself. Without it, in Hono 5, errors go without
+	 * the path: the filled-in address can carry a token or an email.
 	 */
 	routePath?: ((c: never, index?: number) => string) | undefined;
 };
@@ -53,9 +54,13 @@ export function fitaHono(
 		const error = c?.error;
 		if (!error) return;
 		const status = typeof c.res?.status === 'number' ? c.res.status : statusOf(error);
-		captureServerError(client, error, status, 'hono', {
-			method: c.req?.method,
-			path: c.req?.path
-		});
+		// the route, never the address: a segment can carry a token or an email
+		let route: string | undefined;
+		try {
+			route = routeOf(c, options);
+		} catch {
+			// without the route, no path goes
+		}
+		captureServerError(client, error, status, 'hono', { method: c.req?.method, path: route });
 	};
 }

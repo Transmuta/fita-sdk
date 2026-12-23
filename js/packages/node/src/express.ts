@@ -15,6 +15,7 @@
 import type { Fita } from './types.ts';
 import { fita } from './index.ts';
 import { captureServerError, statusOf } from './records.ts';
+import { routeOfRequest } from './requests.ts';
 
 type Request = { method?: unknown; originalUrl?: unknown; url?: unknown };
 type Next = (error?: unknown) => void;
@@ -25,9 +26,10 @@ export function fitaErrorHandler(
 ): (error: unknown, req: Request, res: unknown, next: Next) => void {
 	// the four arguments are what tells Express this handles errors
 	return function fitaErrorHandler(error: unknown, req: Request, _res: unknown, next: Next): void {
+		// the route's template, never the address: a segment can carry a token or an email
 		captureServerError(client, error, statusOf(error), 'express', {
 			method: req?.method,
-			path: req?.originalUrl ?? req?.url
+			path: routeOfRequest(req)
 		});
 		next(error);
 	};

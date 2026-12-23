@@ -25,9 +25,10 @@ export function fitaKoa(
 		try {
 			await next();
 		} catch (error) {
+			// the route @koa/router found, never the address; without a router, no path goes
 			captureServerError(client, error, statusOf(error), 'koa', {
 				method: ctx?.method,
-				path: ctx?.path
+				path: typeof ctx?._matchedRoute === 'string' ? ctx._matchedRoute : undefined
 			});
 			throw error;
 		} finally {

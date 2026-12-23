@@ -22,6 +22,7 @@ import * as nestCore from '@nestjs/core';
 
 import { fita } from './index.ts';
 import { captureServerError, statusOf } from './records.ts';
+import { routeOfRequest } from './requests.ts';
 
 // Nest up to 11 is CommonJS, and 12 is ESM: what Node puts in `default` in the first case
 type Core = typeof nestCore;
@@ -53,9 +54,10 @@ export class FitaExceptionFilter extends core.BaseExceptionFilter {
 				originalUrl?: unknown;
 				url?: unknown;
 			} | null;
+			// the route's template (Nest on Express), never the address
 			captureServerError(fita, exception, statusOfNest(exception), 'nestjs', {
 				method: req?.method,
-				path: req?.originalUrl ?? req?.url
+				path: routeOfRequest(req)
 			});
 		} catch {
 			// the integration never takes the app down
