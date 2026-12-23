@@ -261,6 +261,26 @@ describe('the breadcrumb trail', () => {
 		expect(JSON.stringify(crumbs)).not.toContain('fita.sh');
 	});
 
+	test('a secret in the path stays out: the webhook host whole, and a token segment on the site', async () => {
+		start({});
+		await fetch('https://hooks.slack.com/services/T0000/B0000/XXXXslackWEBHOOKsecret', {
+			method: 'post'
+		});
+		await fetch('/reset-password/7f9c2ba4e88f827d6162/ana@example.com');
+		await fetch('/orders/42/items');
+		client.captureError(new Error('x'));
+		await client.flush(1000);
+		const crumbs = errorEvents()[0]!['breadcrumbs']['values'] as Record<string, any>[];
+		const urls = crumbs.filter((c) => c['category'] === 'fetch').map((c) => c['data']['url']);
+		expect(urls).toEqual([
+			'https://hooks.slack.com/[redacted]',
+			'/reset-password/[redacted]/[redacted]',
+			'/orders/42/items'
+		]);
+		expect(JSON.stringify(crumbs)).not.toContain('secret');
+		expect(JSON.stringify(crumbs)).not.toContain('ana@');
+	});
+
 	test('keeps only the last 100, and a failing request still fails for the site', async () => {
 		const console = fakeConsole();
 		start({}, console);

@@ -8,19 +8,23 @@
  * redaction.
  */
 
-import { short } from '../../shared/src/trail.ts';
+import { cleanUrl as cleanAbsolute, short } from '../../shared/src/trail.ts';
 
 export { short, Trail, type Crumb } from '../../shared/src/trail.ts';
 
 /**
  * The URL without the query and the `#`: the path, on the site itself; the origin and the path, outside it.
- * Any other scheme (`mailto:`, `tel:`) keeps only the scheme: the rest belongs to the user.
+ * The path goes through the same rule as the server SDKs (contract/breadcrumbs.json): on a webhook or bot
+ * host the whole path is hidden, and elsewhere each segment that looks like a token, a key, an e-mail or an
+ * id. Any other scheme (`mailto:`, `tel:`) keeps only the scheme: the rest belongs to the user.
  */
 export function cleanUrl(raw: string): string {
 	try {
 		const url = new URL(raw, location.href);
-		if (url.protocol !== 'http:' && url.protocol !== 'https:') return url.protocol;
-		return url.origin === location.origin ? url.pathname : `${url.origin}${url.pathname}`;
+		const clean = cleanAbsolute(url.href);
+		return url.origin === location.origin && clean.startsWith(url.origin)
+			? clean.slice(url.origin.length) || '/'
+			: clean;
 	} catch {
 		return '';
 	}
