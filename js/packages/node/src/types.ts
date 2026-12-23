@@ -143,6 +143,24 @@ export interface Fita {
 	 * ones add up, the inner ones win, and a log's own fields win over all.
 	 */
 	withFields<T>(fields: Fields, fn: () => T): T;
+	/**
+	 * Times `fn` as a span named `name`, inside the request's trace, with `@fita-sh/node-tracing` on; without it, only
+	 * runs `fn`. Returns what `fn` returns (or its promise), and lets its error through.
+	 */
+	span<T>(name: string, fn: () => T, attributes?: Record<string, string | number | boolean>): T;
+	/**
+	 * Says a job ran (`status` `ok`) or failed (`error`), to the heartbeat with this slug in Monitors, through the
+	 * Sentry check-in. The heartbeat must accept the Sentry check-in (an option in it, off by default).
+	 */
+	heartbeat(slug: string, status?: 'ok' | 'error', options?: { durationMs?: number }): void;
+	/** Runs the job and says how it went to the heartbeat `slug`, with the duration. Returns what `fn` returns. */
+	withHeartbeat<T>(slug: string, fn: () => T): T;
+	/**
+	 * Every flag decided for the request's user, in the shape the browser's `bootstrap` takes. Counts no exposure:
+	 * the browser counts it when the page reads the flag. `{ browser: true }` keeps only the flags Fita marks for the
+	 * browser: the others would show in the page's HTML.
+	 */
+	getAllFlags(options?: { browser?: boolean }): Record<string, { variant: string; value: string }>;
 	/** Waits for the flag rules for up to `timeoutMs` (1 s). Never fails: `true` if they arrived. */
 	ready(timeoutMs?: number): Promise<boolean>;
 	/** Sends what is in the queue and waits up to `timeoutMs` (2 s). `true` if everything was sent. */

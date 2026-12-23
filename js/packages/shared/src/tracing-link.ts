@@ -24,6 +24,8 @@ export type TracingBridge = {
 	suppress<T>(fn: () => T): T;
 	/** hands over the spans still in OpenTelemetry's batch */
 	flush?(): Promise<void>;
+	/** runs `fn` inside a new active span named `name`, ended when `fn` (or its promise) ends; added in 0.3 */
+	span?<T>(name: string, fn: () => T, attributes?: Record<string, string | number | boolean>): T;
 };
 
 /** What the main package offers the tracing one: the send queue, redaction and which service this is. */

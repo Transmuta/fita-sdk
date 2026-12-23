@@ -20,7 +20,7 @@ import { attempt, readFields, UNREADABLE } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import { short } from '../../shared/src/trail.ts';
 import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
-import { registry, SINK, type SpanSink } from '../../shared/src/tracing-link.ts';
+import { registry, SINK, TRACING, type SpanSink } from '../../shared/src/tracing-link.ts';
 import { waitMs } from '../../shared/src/transport.ts';
 import { traced } from './bridge.ts';
 import { readConfig, type Config } from './config.ts';
@@ -38,6 +38,7 @@ import { createOutbox, type Outbox } from './outbox.ts';
 import { createFlags, type Flags } from './rules.ts';
 import { createScopes } from './scope.ts';
 import { watchSteps } from './steps.ts';
+import { createHeartbeats, type Heartbeats } from './heartbeats.ts';
 import type { Fields, Fita, Level, Options, Traits } from './types.ts';
 
 /** The parts of a client that is on. */
@@ -50,6 +51,7 @@ type Running = {
 	errors: Errors;
 	flags: Flags;
 	meter: Meter | undefined;
+	heartbeats: Heartbeats;
 };
 
 /** The level of a step in Sentry's words (contract/breadcrumbs.json, `levels`). */
@@ -222,7 +224,8 @@ export function createClient(
 			errors,
 			flags,
 			meter: undefined,
-			burst: createBurst(c.burst)
+			burst: createBurst(c.burst),
+			heartbeats: createHeartbeats(c, outbox, guard)
 		};
 		sdk = running;
 		cleanups.push(() => flags.stop(), publishSink(c, outbox, guard));
@@ -348,6 +351,65 @@ export function createClient(
 			return scopes.withFields(fields, fn);
 		},
 
+		span<T>(name: string, fn: () => T, attributes?: Record<string, string | number | boolean>): T {
+			if (typeof fn !== 'function') return undefined as T;
+			// a tracing package that breaks before running `fn` doesn't keep it from running, once
+			let ran = false;
+			const once = () => {
+				ran = true;
+				return fn();
+			};
+			const bridge = registry[TRACING];
+			if (!bridge?.span || typeof name !== 'string' || !name) return fn();
+			try {
+				return bridge.span(cut(name, 200), once, attributes);
+			} catch (error) {
+				if (ran) throw error;
+				return fn();
+			}
+		},
+
+		heartbeat: (slug, status = 'ok', o) =>
+			guard.run('heartbeat', undefined, () =>
+				live()?.heartbeats.send(slug, status === 'error' ? 'error' : 'ok', o?.durationMs)
+			),
+
+		withHeartbeat<T>(slug: string, fn: () => T): T {
+			if (typeof fn !== 'function') return undefined as T;
+			const started = performance.now();
+			const say = (status: 'ok' | 'error') =>
+				guard.run('heartbeat', undefined, () =>
+					live()?.heartbeats.send(slug, status, performance.now() - started)
+				);
+			let result: T;
+			try {
+				result = fn();
+			} catch (error) {
+				say('error');
+				throw error;
+			}
+			if (attempt(() => result instanceof Promise, false))
+				return (result as Promise<unknown>).then(
+					(value) => {
+						say('ok');
+						return value;
+					},
+					(error: unknown) => {
+						say('error');
+						throw error;
+					}
+				) as T;
+			say('ok');
+			return result;
+		},
+
+		getAllFlags: (o) =>
+			guard.run(
+				'getAllFlags',
+				{},
+				() => sdk?.flags.decideAll(scopes.current(), o?.browser === true) ?? {}
+			),
+
 		ready: (timeoutMs = 1000) => sdk?.flags.ready(timeoutMs) ?? Promise.resolve(false),
 
 		flush: (timeoutMs = 2000) => flush(timeoutMs, { hold: true, last: false }).catch(() => false),
@@ -367,7 +429,9 @@ export function createClient(
 		log: (level, message, fields, origin) =>
 			guard.run(origin, undefined, () => log(level, message, fields, origin)),
 		capture: (error, type, request, fields) =>
-			guard.run(type, undefined, () => capture(error, { type, handled: false }, fields, request))
+			guard.run(type, undefined, () => capture(error, { type, handled: false }, fields, request)),
+		request: (fn) => scopes.request(fn),
+		flush: (timeoutMs) => flush(timeoutMs, { hold: true, last: false }).catch(() => false)
 	};
 	Object.defineProperty(api, INTERNAL, { value: internal });
 	return api;

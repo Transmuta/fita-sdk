@@ -35,6 +35,11 @@ export type Flags = {
 		name: string,
 		scope: Scope | undefined
 	): (Decision & { kind: string | undefined }) | undefined;
+	/**
+	 * Every flag decided for the user, as the browser takes them (`bootstrap`), without counting exposure. `browser`
+	 * keeps only those Fita marks for the browser (`client_side`); a server that doesn't say which ones gives none.
+	 */
+	decideAll(scope: Scope | undefined, browser: boolean): Record<string, Decision>;
 	/** Starts fetching the rules, and repeats at the interval. */
 	start(): void;
 	/** Waits for the rules for up to `timeoutMs`: `true` if they arrived. */
@@ -198,6 +203,26 @@ export function createFlags(
 			traced((t) => t.onFlag(name, decision.variant));
 			if (scope) expose(name, decision.variant, scope.user.id);
 			return { ...decision, kind: flag.kind };
+		},
+		decideAll(scope, browser) {
+			const all = [...rules.values()];
+			const marked = (flag: FlagRules) => (flag as { client_side?: unknown }).client_side;
+			if (browser && all.length && all.every((flag) => marked(flag) === undefined)) {
+				guard.warn(
+					'getAllFlags:browser',
+					"this Fita doesn't say which flags the browser may see: getAllFlags({ browser: true }) gives none, so no flag meant for the server shows in the page."
+				);
+				return {};
+			}
+			const context = contextOf(scope);
+			const out: Record<string, Decision> = {};
+			for (const flag of all) {
+				if (browser && marked(flag) !== true) continue;
+				const decision =
+					(citesCohort(flag) && cohorts.answer(flag, context)) || evaluate(sha256, flag, context);
+				out[flag.key] = { variant: decision.variant, value: decision.value };
+			}
+			return out;
 		},
 		start: () => void load(),
 		ready(timeoutMs) {

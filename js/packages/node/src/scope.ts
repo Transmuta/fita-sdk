@@ -5,9 +5,9 @@
  * Two stores, because they open in different places:
  *   - **the user** (`withUser`): the user and the variants they got;
  *   - **the request's context**: the fields of `withFields` and the breadcrumb trail (contract/breadcrumbs.json). It
- *     opens on its own for each request the HTTP server receives, and in a `withUser` or a `withFields`. The trail
- *     belongs to the request, never to the process: one shared by everything would put one user's steps on another
- *     user's error.
+ *     opens on its own for each request the HTTP server receives, and in a `withUser`, a `withFields` or a wrapped
+ *     function handler. The trail belongs to the request, never to the process: one shared by everything would put
+ *     one user's steps on another user's error.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -47,6 +47,8 @@ export type Scopes = {
 	run<T>(id: string, fn: () => T): T;
 	/** Runs `fn` with `fields` added to the context's (the inner ones win). */
 	withFields<T>(fields: Fields, fn: () => T): T;
+	/** Runs `fn` in a context of its own (a function handler's invocation). */
+	request<T>(fn: () => T): T;
 	/** Opens a context for the rest of what runs from here (the HTTP server's request, before the app sees it). */
 	enterRequest(): void;
 	/** Whose the error was, when it came out of a scope. */
@@ -113,6 +115,7 @@ export function createScopes(): Scopes {
 			};
 			return contexts.run(inner, () => keeping(fn));
 		},
+		request: <T>(fn: () => T): T => contexts.run(freshContext(), () => keeping(fn)),
 		enterRequest: () => contexts.enterWith(freshContext())
 	};
 }

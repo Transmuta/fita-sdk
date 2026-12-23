@@ -3,6 +3,7 @@
  * safe public key and host there is no configuration at all (the SDK does not start).
  */
 
+import { readAnswers, type FlagAnswer } from '../../shared/src/answers.ts';
 import type { Guard } from '../../shared/src/guard.ts';
 import { parseKey, regionHost, safeHost } from '../../shared/src/keys.ts';
 import {
@@ -14,6 +15,7 @@ import {
 	type Batch
 } from '../../shared/src/options.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
+import { attempt } from '../../shared/src/safe.ts';
 import type { Options } from './types.ts';
 
 export type Config = {
@@ -36,6 +38,8 @@ export type Config = {
 	/** Keeps the last steps, for the error. */
 	crumbs: boolean;
 	batch: Batch;
+	/** The flags the server decided, until Fita answers (`bootstrap`). */
+	bootstrap: Map<string, FlagAnswer>;
 };
 
 // the browser's keepalive carries at most 64 KB per request: the batch does not go over that
@@ -82,6 +86,7 @@ export function readConfig(o: Options, guard: Guard): Config | undefined {
 		dryRun: env === 'development',
 		sessionRate: sessionRate ?? 1,
 		crumbs: o.breadcrumbs !== false,
-		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m))
+		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m)),
+		bootstrap: readAnswers(attempt(() => o.bootstrap?.flags, undefined))
 	};
 }

@@ -24,6 +24,7 @@ import { DEFAULT_IGNORED_PATHS, isIgnoredPath } from '../../shared/src/routine.t
 import { attempt, isError, messageOf } from '../../shared/src/safe.ts';
 import { registry, TRACING, type TracingBridge } from '../../shared/src/tracing-link.ts';
 import { FitaExporter } from './exporter.ts';
+import { VERSION } from './version.ts';
 import { isLocalRoot, TraceBuffer } from './sampling.ts';
 import { sink, warn } from './sink.ts';
 
@@ -132,7 +133,39 @@ function createBridge(roots: Roots, flush: () => Promise<void>): TracingBridge {
 			if (isError(error)) attempt(() => span.recordException(error), undefined);
 		},
 		suppress: (fn) => context.with(suppressTracing(context.active()), fn),
-		flush
+		flush,
+		span<T>(name: string, fn: () => T, attributes?: Record<string, string | number | boolean>): T {
+			const tracer = trace.getTracer('fita-sh.node', VERSION);
+			return tracer.startActiveSpan(name, { attributes: attributes ?? {} }, (span) => {
+				const failed = (error: unknown) => {
+					attempt(() => {
+						span.setStatus({ code: SpanStatusCode.ERROR, message: messageOf(error) });
+						if (isError(error)) span.recordException(error);
+						span.end();
+					}, undefined);
+				};
+				let result: T;
+				try {
+					result = fn();
+				} catch (error) {
+					failed(error);
+					throw error;
+				}
+				if (attempt(() => result instanceof Promise, false))
+					return (result as Promise<unknown>).then(
+						(value) => {
+							span.end();
+							return value;
+						},
+						(error: unknown) => {
+							failed(error);
+							throw error;
+						}
+					) as T;
+				span.end();
+				return result;
+			});
+		}
 	};
 }
 

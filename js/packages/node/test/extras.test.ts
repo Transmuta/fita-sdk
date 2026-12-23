@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { ignoreMatchers, isIgnored } from '../../shared/src/ignore.ts';
 import { registry, TRACING, type TracingBridge } from '../../shared/src/tracing-link.ts';
 import { createClient } from '../src/client.ts';
+import { wrapHandler } from '../src/lambda.ts';
 import type { Fita, Options } from '../src/types.ts';
 import { fakeIngest, type FakeIngest } from './server.ts';
 
@@ -93,5 +94,185 @@ describe('ignoreErrors (contract/ignore_errors.json)', () => {
 		start({ ignoreErrors: ['ok', 42 as never] });
 		expect(warnings.join('\n')).toMatch(/ignoreErrors/);
 		expect(client.captureError(new Error('ok then'))).toBeUndefined();
+	});
+});
+
+describe('fita.span', () => {
+	test('without tracing it only runs the function, sync or async, and lets the error through', async () => {
+		start();
+		expect(client.span('charge', () => 42)).toBe(42);
+		await expect(client.span('charge', async () => 'later')).resolves.toBe('later');
+		expect(() =>
+			client.span('charge', () => {
+				throw new Error('declined');
+			})
+		).toThrow('declined');
+	});
+
+	test('with tracing, the function runs inside the span the tracing package opens', () => {
+		start();
+		const opened: [string, unknown][] = [];
+		registry[TRACING] = {
+			span: (name: string, fn: () => unknown, attributes?: unknown) => {
+				opened.push([name, attributes]);
+				return fn();
+			}
+		} as unknown as TracingBridge;
+		expect(client.span('charge', () => 'paid', { 'order.id': 7 })).toBe('paid');
+		expect(opened).toEqual([['charge', { 'order.id': 7 }]]);
+	});
+
+	test('a tracing package that breaks before running the function still runs it, once', () => {
+		start();
+		registry[TRACING] = {
+			span: () => {
+				throw new Error('tracing broke');
+			}
+		} as unknown as TracingBridge;
+		let runs = 0;
+		expect(client.span('charge', () => ++runs)).toBe(1);
+		expect(runs).toBe(1);
+	});
+
+	test('without a function, nothing happens', () => {
+		start();
+		expect(client.span('charge', undefined as never)).toBeUndefined();
+	});
+});
+
+describe('wrapHandler (AWS Lambda and other function handlers)', () => {
+	test("what the invocation sent is at Fita before the handler's promise resolves", async () => {
+		start();
+		const handler = wrapHandler(async (event: { order: number }, _context: unknown) => {
+			client.info('charging', { order: event.order });
+			return { status: 'paid' };
+		}, client);
+		await expect(handler({ order: 7 }, { awsRequestId: 'req-1' })).resolves.toEqual({
+			status: 'paid'
+		});
+		const logs = ingest.received.filter((r) => r.path === '/v1/logs');
+		expect(logs).toHaveLength(1);
+		expect(JSON.parse(logs[0]!.body)[0]).toMatchObject({ message: 'charging', order: 7 });
+	});
+
+	test('an error that escapes goes as unhandled, is at Fita, and is thrown again', async () => {
+		start();
+		const handler = wrapHandler(async (_event: unknown, _context: unknown) => {
+			client.info('a step');
+			throw new Error('charge failed');
+		}, client);
+		await expect(handler({}, { awsRequestId: 'req-2' })).rejects.toThrow('charge failed');
+		const [envelope] = envelopes();
+		const event = envelope![2] as Record<string, any>;
+		expect(event['exception'].values.at(-1).mechanism).toEqual({
+			type: 'aws-lambda',
+			handled: false
+		});
+		// each invocation is a request: its steps go with its error
+		expect(event['breadcrumbs'].values.map((c: { message: string }) => c.message)).toEqual([
+			'a step'
+		]);
+	});
+
+	test('a handler that is not a function comes back as it is', () => {
+		start();
+		expect(wrapHandler(undefined as never, client)).toBeUndefined();
+	});
+});
+
+describe('heartbeats (the Sentry check-in, contract-free: Fita reads Sentry Crons)', () => {
+	test('heartbeat sends an ok check-in with the slug, the environment and the release', async () => {
+		start();
+		client.heartbeat('backup-nightly');
+		await client.flush(2000);
+		const [header, item, body] = envelopes()[0] as Record<string, any>[];
+		expect(item).toEqual({ type: 'check_in' });
+		expect(header!['sdk']).toMatchObject({ name: 'fita-sh.node' });
+		expect(body).toMatchObject({
+			monitor_slug: 'backup-nightly',
+			status: 'ok',
+			environment: 'production',
+			release: 'r9'
+		});
+		expect(body!['check_in_id']).toMatch(/^[0-9a-f]{32}$/);
+	});
+
+	test('withHeartbeat says ok with the duration, or error, and gives back what the job did', async () => {
+		start();
+		await expect(client.withHeartbeat('import', async () => 'done')).resolves.toBe('done');
+		await expect(
+			client.withHeartbeat('import', async () => {
+				throw new Error('feed down');
+			})
+		).rejects.toThrow('feed down');
+		expect(client.withHeartbeat('sync', () => 3)).toBe(3);
+		await client.flush(2000);
+		const bodies = envelopes()
+			.filter((e) => (e[1] as { type?: string }).type === 'check_in')
+			.map((e) => e[2] as Record<string, any>);
+		expect(bodies.map((b) => [b['monitor_slug'], b['status']])).toEqual([
+			['import', 'ok'],
+			['import', 'error'],
+			['sync', 'ok']
+		]);
+		expect(typeof bodies[0]!['duration']).toBe('number');
+	});
+
+	test('a slug that is not text, empty or too long sends nothing, with a warning', async () => {
+		start();
+		client.heartbeat('');
+		client.heartbeat(7 as never);
+		client.heartbeat('x'.repeat(200));
+		await client.flush(2000);
+		expect(envelopes()).toHaveLength(0);
+		expect(warnings.join('\n')).toMatch(/heartbeat/);
+	});
+});
+
+describe('getAllFlags (for the browser bootstrap)', () => {
+	const toggle = (key: string, clientSide?: boolean) => ({
+		key,
+		kind: 'toggle',
+		variants: [
+			{ key: 'off', value: 'false' },
+			{ key: 'on', value: 'true' }
+		],
+		fallback: 'off',
+		on: true,
+		rules: [{ who: { kind: 'everyone' }, percent: 100, split: { on: 100 } }],
+		rest: 'off',
+		...(clientSide === undefined ? {} : { client_side: clientSide })
+	});
+
+	test("every flag decided for the request's user, in the shape the browser takes, without exposures", async () => {
+		ingest.rules = [toggle('new-checkout'), toggle('dark-mode')];
+		start();
+		await client.ready(2000);
+		const all = client.withUser('u_1', () => client.getAllFlags());
+		expect(all).toEqual({
+			'new-checkout': { variant: 'on', value: 'true' },
+			'dark-mode': { variant: 'on', value: 'true' }
+		});
+		await client.flush(2000);
+		expect(ingest.received.filter((r) => r.path === '/v1/events')).toHaveLength(0);
+	});
+
+	test('browser: only the flags Fita marks for the browser; with a server that does not say, none', async () => {
+		ingest.rules = [toggle('new-checkout', true), toggle('internal-limits', false)];
+		start();
+		await client.ready(2000);
+		expect(Object.keys(client.getAllFlags({ browser: true }))).toEqual(['new-checkout']);
+		await client.close(500);
+
+		ingest.rules = [toggle('new-checkout'), toggle('internal-limits')];
+		start();
+		await client.ready(2000);
+		expect(client.getAllFlags({ browser: true })).toEqual({});
+		expect(warnings.join('\n')).toMatch(/browser/);
+	});
+
+	test('without the rules, an empty object', () => {
+		start();
+		expect(client.getAllFlags()).toEqual({});
 	});
 });

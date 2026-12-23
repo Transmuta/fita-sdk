@@ -62,6 +62,10 @@
 			"types": "./dist/sveltekit.d.ts",
 			"default": "./dist/sveltekit.js"
 		},
+		"./lambda": {
+			"types": "./dist/lambda.d.ts",
+			"default": "./dist/lambda.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"files": [

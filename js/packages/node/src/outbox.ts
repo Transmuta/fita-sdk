@@ -26,6 +26,8 @@ export type Outbox = {
 	put(item: SendItem, priority: number, toText?: (data: Data) => string): void;
 	/** Spans or metrics, already in JSON and already redacted by whoever built them. */
 	putReady(what: 'spans' | 'metrics', json: string): void;
+	/** A Sentry envelope built by the SDK with nothing of the app's (the check-in), in the errors' queue. */
+	putEnvelope(text: string, label: string): void;
 	/** How many items haven't gone out yet. */
 	pending(): number;
 	/** Sends everything and waits up to `timeoutMs` (`hold` and `once` are those of `Lane.flush`). */
@@ -108,6 +110,11 @@ export function createOutbox(c: Config, send: Transport, guard: Guard): Outbox {
 		},
 		putReady(what, json) {
 			if (!closed) lanes[what].push(json, 1);
+		},
+		putEnvelope(text, label) {
+			if (closed) return;
+			if (c.dryRun) guard.print(`(development, not sent) ${label}`);
+			else lanes.error.push(text, 3);
 		},
 		pending: () => all.reduce((sum, lane) => sum + lane.size, 0),
 		async flush(timeoutMs, hold, once) {

@@ -253,6 +253,40 @@ describe('flags', () => {
 		expect(client.flag('new-checkout', true)).toBe(true);
 	});
 
+	test("bootstrap: the server's answers apply on the first paint, before Fita answers, and Fita's replace them", async () => {
+		let arrive: (() => void) | undefined;
+		client = createClient({
+			console: fakeConsole(),
+			transport: async () => ({ ok: true }),
+			fetch: (async (url: string) => {
+				if (url.startsWith(`${HOST}/v1/browser`)) return new Response('{}');
+				return new Promise<Response>((resolve) => {
+					arrive = () =>
+						resolve(
+							new Response(
+								JSON.stringify({ flags: { 'new-checkout': { variant: 'off', value: 'false' } } })
+							)
+						);
+				});
+			}) as unknown as typeof fetch
+		});
+		client.init({
+			key: PUB,
+			bootstrap: {
+				flags: {
+					'new-checkout': { variant: 'on', value: 'true' },
+					broken: { variant: 7 } as never
+				}
+			}
+		});
+		expect(client.flag('new-checkout', false)).toBe(true);
+		expect(client.variant('broken', 'fallback')).toBe('fallback');
+		expect(await client.ready(10)).toBe(true);
+		arrive?.();
+		await settled();
+		expect(client.flag('new-checkout', true)).toBe(false);
+	});
+
 	test('identify asks again, with the user', async () => {
 		start();
 		await client.ready(1000);

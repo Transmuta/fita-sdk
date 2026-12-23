@@ -39,9 +39,11 @@ export function createFlags(
 	guard: Guard,
 	onExposure: (flag: string, variant: string) => void
 ): Flags {
-	let answers = new Map<string, FlagAnswer>();
+	// what the server decided (`bootstrap`) applies at once, until Fita's answer replaces it
+	let answers = new Map<string, FlagAnswer>(c.bootstrap);
 	const consulted: Record<string, string> = {};
 	const gate = createGate();
+	if (answers.size) gate.open();
 	// the ones already exposed in this visit: in memory and on the device
 	let exposed = new Set<string>();
 	let exposedIn = '';
@@ -63,7 +65,8 @@ export function createFlags(
 	function load(): void {
 		if (c.dryRun || stopped) return;
 		const key = keyOf();
-		if (visit.consented) remembered(key);
+		// the device's answers are older than the server's of this very page
+		if (visit.consented && !c.bootstrap.size) remembered(key);
 		const { email, company } = visit.person ?? {};
 		const context = {
 			id: visit.who,

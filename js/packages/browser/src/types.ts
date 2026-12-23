@@ -63,6 +63,11 @@ export type Options = {
 	service?: string | undefined;
 	/** `pending` holds back Analytics until `fita.consent(true)`. `granted` by default. */
 	consent?: Consent | undefined;
+	/**
+	 * The flags the server already decided for this user (`fita.getAllFlags({ browser: true })` in `@fita-sh/node`),
+	 * so the first paint has the right variant. They apply until Fita's answer arrives, which replaces them.
+	 */
+	bootstrap?: { flags?: Record<string, { variant: string; value?: string }> } | undefined;
 	/** What is sent from the console: `warn` (warnings and errors, the default), `all` or `false`. */
 	console?: 'warn' | 'all' | false | undefined;
 	/** Sends the site's unhandled errors. On by default. */

@@ -21,6 +21,10 @@ export type Internal = {
 		request?: ErrorRequest,
 		fields?: Fields
 	): string | undefined;
+	/** Runs `fn` in a request context of its own (a function handler's invocation); added in 0.3. */
+	request?<T>(fn: () => T): T;
+	/** Sends what is queued and waits up to `timeoutMs`, holding the process; added in 0.3. */
+	flush?(timeoutMs: number): Promise<boolean>;
 };
 
 export const INTERNAL: unique symbol = Symbol.for('fita.sh/node/internal') as never;

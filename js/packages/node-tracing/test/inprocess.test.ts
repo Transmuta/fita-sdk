@@ -139,6 +139,56 @@ describe('the span linked to the main package', () => {
 	test('turning it on again returns the one already on', () => {
 		expect(startTracing()).toBe(tracing);
 	});
+
+	test('fita.span: a child of the active span, with its attributes, closed when the function ends', async () => {
+		const bridge = registry[TRACING]!;
+		tracer().startActiveSpan('GET /order', { kind: SpanKind.SERVER }, (root) => {
+			expect(bridge.span!('charge', () => 'paid', { 'order.id': 7 })).toBe('paid');
+			root.end();
+		});
+		await registry[TRACING]!.flush!();
+		const [charge, root] = spansSent();
+		expect(charge!['name']).toBe('charge');
+		expect(charge!['parentSpanId']).toBe(root!['spanId']);
+		expect(charge!['attributes']).toEqual(
+			expect.arrayContaining([{ key: 'order.id', value: { intValue: '7' } }])
+		);
+	});
+
+	test('fita.span: async, the span closes when the promise does, and an error marks it and goes on', async () => {
+		const bridge = registry[TRACING]!;
+		const later = bridge.span!('slow', async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			return 'done';
+		});
+		await expect(later).resolves.toBe('done');
+		await expect(
+			bridge.span!('broken', async () => {
+				throw new Error('gateway down');
+			})
+		).rejects.toThrow('gateway down');
+		expect(() =>
+			bridge.span!('sync broken', () => {
+				throw new Error('declined');
+			})
+		).toThrow('declined');
+		await registry[TRACING]!.flush!();
+		const byName = Object.fromEntries(spansSent().map((s) => [s['name'], s]));
+		const slow = byName['slow']!;
+		const ms =
+			(Number(BigInt(slow['endTimeUnixNano'] as string)) -
+				Number(BigInt(slow['startTimeUnixNano'] as string))) /
+			1e6;
+		expect(ms).toBeGreaterThanOrEqual(15);
+		expect(byName['broken']!['status']).toEqual({
+			code: SpanStatusCode.ERROR,
+			message: 'gateway down'
+		});
+		expect(byName['sync broken']!['status']).toEqual({
+			code: SpanStatusCode.ERROR,
+			message: 'declined'
+		});
+	});
 });
 
 describe('an instrumentation that breaks', () => {
