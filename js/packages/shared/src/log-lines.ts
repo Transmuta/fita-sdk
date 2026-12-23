@@ -10,7 +10,8 @@ import type { Level } from './options.ts';
 /** Lines over this stay as text, unread: parsing is paid in the app's process, inside its `console`. */
 export const MAX_LINE_BYTES = 65_536;
 
-const NAMES: Record<string, Level> = {
+/** Fita's level for each logger's level name (contract/log-lines.json, `names.levels`). */
+export const LEVEL_OF_NAME: Readonly<Record<string, Level>> = {
 	debug: 'debug',
 	dbug: 'debug',
 	trace: 'debug',
@@ -58,7 +59,7 @@ export const LEVEL_NAMES: readonly string[] = [
 	'log.level'
 ];
 /** The names of the time, which leave the fields: the log already has its own. */
-const TIME_NAMES: readonly string[] = ['timestamp', 'time', 'ts', '@t', '@timestamp'];
+export const TIME_NAMES: readonly string[] = ['timestamp', 'time', 'ts', '@t', '@timestamp'];
 
 /** The keys the log already carries by other means: they don't become fields. */
 export const LINE_ENVELOPE: ReadonlySet<string> = new Set([
@@ -75,7 +76,7 @@ export function levelName(raw: unknown): Level | undefined {
 		if (raw >= 30) return 'info';
 		return 'debug';
 	}
-	return typeof raw === 'string' ? NAMES[raw.toLowerCase()] : undefined;
+	return typeof raw === 'string' ? LEVEL_OF_NAME[raw.toLowerCase()] : undefined;
 }
 
 /** The message of a record: the first of its names that holds non-empty text. */

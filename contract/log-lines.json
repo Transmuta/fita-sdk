@@ -1,7 +1,51 @@
 {
   "version": 2,
-  "about": "A log line the app wrote as JSON (one object per line, the way structured loggers write to the console) becomes a log with its own level and fields, and not a text with nothing to filter. The line, with the spaces around it trimmed, has to be a JSON object (not a list, not a number). The message is the first non-empty text in 'message', 'msg', '@m' (Serilog) or 'short_message' (GELF), in that order; without one, the message is the line itself, trimmed, so a logger that writes only an event and its data needs no change (version 2). The level is the first of 'level', 'severity', 'lvl', 'levelname', 'loglevel', '@l' and 'log.level' (ECS) whose value is on the list, by name with letter case ignored: debug, dbug, trace, verbose, silly, fine, finer and finest become debug; info, information, informational, notice, http, log and config become info; warn and warning become warn; error, eror, err, severe, fatal, panic, dpanic, crit, critical, alert, emerg and emergency become error. A number reads as pino's: 50 and up error, 40 warn, 30 info, below that debug. Without a level, or with one that isn't on the list, the level is the one the line came with (the console method). The fields are the rest of the object, without those names of the message and the level and without the time ('timestamp', 'time', 'ts', '@t', '@timestamp'), and go through the same redaction as any field. A line that isn't an object stays as it came: the text is the message, with no fields. Fita does the same at the door, for the line that arrives from a collector. Lines over 65,536 bytes stay as text, unread. A case with 'since' came in that version of the contract: an SDK that still follows an older one skips it.",
+  "about": "A log line the app wrote as JSON (one object per line, the way structured loggers write to the console) becomes a log with its own level and fields, and not a text with nothing to filter. The line, with the spaces around it trimmed, has to be a JSON object (not a list, not a number). The message is the first non-empty text in 'message', 'msg', '@m' (Serilog) or 'short_message' (GELF), in that order; without one, the message is the line itself, trimmed, so a logger that writes only an event and its data needs no change (version 2). The level is the first of 'level', 'severity', 'lvl', 'levelname', 'loglevel', '@l' and 'log.level' (ECS) whose value is on the list, by name with letter case ignored: debug, dbug, trace, verbose, silly, fine, finer and finest become debug; info, information, informational, notice, http, log and config become info; warn and warning become warn; error, eror, err, severe, fatal, panic, dpanic, crit, critical, alert, emerg and emergency become error. A number reads as pino's: 50 and up error, 40 warn, 30 info, below that debug. Without a level, or with one that isn't on the list, the level is the one the line came with (the console method). The fields are the rest of the object, without those names of the message and the level and without the time ('timestamp', 'time', 'ts', '@t', '@timestamp'), and go through the same redaction as any field. A line that isn't an object stays as it came: the text is the message, with no fields. Fita does the same at the door, for the line that arrives from a collector. Lines over 65,536 bytes stay as text, unread. The 'names' are the whole table of those names and of the level names, in order: each SDK and Fita check theirs against it, so no side learns a name the others don't. A case with 'since' came in that version of the contract: an SDK that still follows an older one skips it.",
   "max_bytes": 65536,
+  "names": {
+    "message": ["message", "msg", "@m", "short_message"],
+    "level": [
+      "level",
+      "severity",
+      "lvl",
+      "levelname",
+      "loglevel",
+      "@l",
+      "log.level"
+    ],
+    "time": ["timestamp", "time", "ts", "@t", "@timestamp"],
+    "levels": {
+      "debug": "debug",
+      "dbug": "debug",
+      "trace": "debug",
+      "verbose": "debug",
+      "silly": "debug",
+      "fine": "debug",
+      "finer": "debug",
+      "finest": "debug",
+      "info": "info",
+      "information": "info",
+      "informational": "info",
+      "notice": "info",
+      "http": "info",
+      "log": "info",
+      "config": "info",
+      "warn": "warn",
+      "warning": "warn",
+      "error": "error",
+      "eror": "error",
+      "err": "error",
+      "severe": "error",
+      "fatal": "error",
+      "panic": "error",
+      "dpanic": "error",
+      "crit": "error",
+      "critical": "error",
+      "alert": "error",
+      "emerg": "error",
+      "emergency": "error"
+    }
+  },
   "cases": [
     {
       "name": "the line of a structured logger",
