@@ -16,7 +16,11 @@ import { wellFormedJson } from './text.ts';
 
 export type SendResult =
 	| { ok: true }
-	| { ok: false; retry: true; retryAfterMs?: number }
+	/**
+	 * `keptAlive`: the request had `keepalive` and got no answer. If the page is going away, the browser still delivers
+	 * it (`Lane`).
+	 */
+	| { ok: false; retry: true; retryAfterMs?: number; keptAlive?: true }
 	| { ok: false; retry: false; status: number; code: string };
 
 export type Request = { url: string; headers: Record<string, string>; body: string };
@@ -109,7 +113,7 @@ export function fetchTransport(options: {
 				...(keepalive ? { keepalive } : {})
 			});
 		} catch {
-			return { ok: false, retry: true };
+			return keepalive ? { ok: false, retry: true, keptAlive: true } : { ok: false, retry: true };
 		} finally {
 			if (keepalive) keptAlive -= bytes;
 		}
@@ -306,6 +310,11 @@ export class Lane {
 		} catch {
 			result = { ok: false, retry: true };
 		}
+		// As the page goes away, the browser rejects the request in flight right before `pagehide`, and still delivers
+		// it when it had `keepalive`. Back in the queue now, `leave` would send it a second time; after a task, the page
+		// that left runs nothing more, and the one that stayed tries again as always.
+		if (!result.ok && result.retry && result.keptAlive)
+			await new Promise((resolve) => setTimeout(resolve, 0));
 		for (const item of batch) this.flying.delete(item);
 		if (!result.ok && result.retry) {
 			// requests that went together and failed together are one failure: the wait doubles once

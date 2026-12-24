@@ -362,6 +362,54 @@ describe('timeouts and sending', () => {
 		expect(bodies[1]).toContain('after');
 	});
 
+	// As the page goes away, Chromium rejects the `fetch` in flight ("Failed to fetch") right before `pagehide`, but the
+	// browser still delivers a `keepalive` request: if the error went back to the queue, `pagehide` sent it a second
+	// time. Fita answers only once it has written (about a second), so the error right before a click to another page
+	// arrived twice.
+	test('a keepalive request the page lets go of as it leaves is not sent again: the browser delivers it', async () => {
+		const sent: string[] = [];
+		const fail: (() => void)[] = [];
+		client = createClient({
+			console: fita.console,
+			fetch: ((url: string, init: RequestInit) => {
+				if (!url.includes('/envelope/'))
+					return Promise.resolve(new Response(url.includes('/v1/flags') ? '{"flags":{}}' : '{}'));
+				sent.push(init.keepalive === true ? 'keepalive' : 'plain');
+				return new Promise((_resolve, reject) =>
+					fail.push(() => reject(new TypeError('Failed to fetch')))
+				);
+			}) as unknown as typeof fetch
+		});
+		client.init({ key: PUB, vitals: false, pageviews: false, console: false });
+		client.captureError(new Error('right before leaving'));
+		await vi.waitFor(() => expect(sent).toEqual(['keepalive']));
+		// the page goes away: the rejection, then `pagehide`, in the same task
+		fail.shift()!();
+		for (let i = 0; i < 10; i++) await Promise.resolve();
+		window.dispatchEvent(new Event('pagehide'));
+		expect(sent).toEqual(['keepalive']);
+	});
+
+	test('a keepalive request that fails while the page stays is tried again', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		const sent: string[] = [];
+		let calls = 0;
+		client = createClient({
+			console: fita.console,
+			fetch: (async (url: string) => {
+				if (!url.includes('/envelope/'))
+					return new Response(url.includes('/v1/flags') ? '{"flags":{}}' : '{}');
+				sent.push(url);
+				if (++calls === 1) throw new TypeError('Failed to fetch');
+				return new Response('{}');
+			}) as unknown as typeof fetch
+		});
+		client.init({ key: PUB, vitals: false, pageviews: false, console: false });
+		client.captureError(new Error('offline for a moment'));
+		await vi.advanceTimersByTimeAsync(1500);
+		expect(sent).toHaveLength(2);
+	});
+
 	test('a page that goes away sends everything right away; if it comes back and the request failed, it is retried', async () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 		client = fita.start({ console: false, vitals: false });

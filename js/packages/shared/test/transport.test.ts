@@ -271,6 +271,17 @@ describe('sending through fetch', () => {
 		expect(kept).toEqual([true, undefined, true]);
 	});
 
+	test('a keepalive request without an answer says so: the browser may still deliver it', async () => {
+		const send = (keepalive: boolean) =>
+			fetchTransport({
+				timeoutMs: 1000,
+				keepalive,
+				fetch: () => Promise.reject(new TypeError('Failed to fetch'))
+			})({ url: 'https://in-br.fita.sh/x', headers: {}, body: 'x' });
+		expect(await send(true)).toEqual({ ok: false, retry: true, keptAlive: true });
+		expect(await send(false)).toEqual({ ok: false, retry: true });
+	});
+
 	const call = (status: number, init: { body?: string; headers?: Record<string, string> } = {}) => {
 		const seen: { url: string; init: RequestInit }[] = [];
 		const fetch = (async (url: string, req: RequestInit) => {
