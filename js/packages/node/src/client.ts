@@ -198,6 +198,8 @@ export function createClient(
 		// the spans still in OpenTelemetry's batch enter the queue first, with a time limit
 		const spans = traced((t) => t.flush?.());
 		if (spans) {
+			// what is already queued doesn't wait for them: an app that ends on its own signal may exit first
+			void sdk?.outbox.flush(timeoutMs, false, once);
 			await Promise.race([
 				spans.catch(() => {}),
 				new Promise<void>((resolve) => {

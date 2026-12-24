@@ -161,6 +161,8 @@ export function createFita(
 			error: lane('errors', {
 				maxItems: 1,
 				intervalMs: 0,
+				// a worker opens at most six connections at once
+				parallel: 6,
 				send: ([item]) =>
 					send({
 						url: `${c.host}/api/1/envelope/`,

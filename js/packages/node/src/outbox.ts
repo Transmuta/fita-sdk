@@ -35,7 +35,13 @@ export type Outbox = {
 	close(): void;
 };
 
-/** The five queues. Errors go one per request and at once; spans and metrics, inside the OTLP list. */
+/**
+ * Fita answers an error only once it is stored, about a second later: one at a time, a burst would still be in the
+ * queue when the process ends (contract/sending.json).
+ */
+const ERRORS_AT_ONCE = 20;
+
+/** The five queues. Errors go one per request and at once, up to `ERRORS_AT_ONCE` together; spans and metrics, inside the OTLP list. */
 function createLanes(c: Config, send: Transport, guard: Guard): Lanes {
 	const { batch, bufferBytes } = c;
 	const bearer = {
@@ -69,6 +75,7 @@ function createLanes(c: Config, send: Transport, guard: Guard): Lanes {
 		error: lane('errors', {
 			maxItems: 1,
 			intervalMs: 0,
+			parallel: ERRORS_AT_ONCE,
 			send: ([item]) =>
 				send({
 					url: `${c.host}/api/1/envelope/`,

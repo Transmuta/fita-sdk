@@ -90,6 +90,7 @@ export function createOutbox(c: Config, send: Transport, device: Device, guard: 
 		error: lane('errors', 1 / 5, {
 			maxItems: 1,
 			intervalMs: 0,
+			parallel: 4,
 			send: ([item]) =>
 				send({
 					url: `${c.host}/api/1/envelope/`,

@@ -65,6 +65,8 @@ export function createOutbox(
 		error: lane('errors', {
 			maxItems: 1,
 			intervalMs: 0,
+			// the page's own requests share the browser's six connections per host
+			parallel: 4,
 			send: ([item]) =>
 				send({
 					url: `${c.host}/api/1/envelope/`,

@@ -96,9 +96,11 @@ test("the app's loggers", async () => {
 test('the error: the message, the cause, the object in place of it and the fields', async () => {
 	client.captureError(new Error(json, { cause: account }), { body: json });
 	client.captureError(json);
+	// they go together, and may arrive in any order
 	const events = (await bodies('/api/1/envelope/')).map(
 		(body) => JSON.parse(body.split('\n')[2]!) as Record<string, any>
 	);
+	events.sort((a, b) => b['exception'].values.length - a['exception'].values.length);
 	expect(
 		events.map((e) => (e['exception'].values as { value: string }[]).map((v) => v.value))
 	).toEqual([[clean, clean], [clean]]);
