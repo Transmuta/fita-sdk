@@ -16,14 +16,15 @@
  *   `user`, runs the request as that user (`withUser`): the logs, errors, events and flags inside carry them.
  * - `handleError` sends the error SvelteKit didn't expect, once: in SvelteKit 3, the `unknown` kind (the app's
  *   `error()`, the framework's 404 and a validation failure are answers, not failures); in SvelteKit 2, a status of 500
- *   or above. It goes with the method and the route id (`/orders/[id]`), never the filled-in path. Then it calls the app's `handleError`, if any,
- *   and returns what it returns.
+ *   or above. It goes with the method and the route id (`/orders/[id]`), never the filled-in path. Then it calls the app's
+ *   `handleError` and returns what it returns; without one, it prints the error's stack, as SvelteKit's own hook does.
  *
  * Traces come from SvelteKit itself (`kit.experimental.tracing.server`, with `@fita-sh/node-tracing`), which already
  * names its spans by the route. Nothing here imports SvelteKit: the shapes are read as they come, and nothing throws
  * into the app, except the app's own `handleError` and `resolve`.
  */
 
+import { svelteKitFailure } from '../../shared/src/frameworks.ts';
 import type { Fita } from './types.ts';
 import { fita } from './index.ts';
 import { internalOf } from './internal.ts';
@@ -80,10 +81,10 @@ export function fitaHandle<E extends SvelteKitEvent>(
 	};
 }
 
-/** Whether SvelteKit's error is a failure, and not an answer the app (or the framework) chose. */
-function unexpected(input: HandleErrorInput<unknown>): boolean {
-	if (input.kind !== undefined) return input.kind === 'unknown';
-	return typeof input.status !== 'number' || input.status >= 500;
+/** What SvelteKit's own `handleError` prints, for the app that has none: the stack of each error in the chain. */
+function print(error: unknown): void {
+	for (let e = error, i = 0; e instanceof Error && i < 10; e = e.cause, i++)
+		if (e.stack) console.error(e.stack);
 }
 
 type AppHandleError<E> = (input: HandleErrorInput<E>) => unknown;
@@ -96,8 +97,9 @@ export function fitaHandleError<E extends SvelteKitEvent = SvelteKitEvent, R = u
 	return async function fitaHandleError(
 		input: HandleErrorInput<E>
 	): Promise<Awaited<R> | undefined> {
+		const failure = read(() => svelteKitFailure(input)) === true;
 		read(() => {
-			if (!input || !unexpected(input)) return;
+			if (!failure) return;
 			const event = input.event as SvelteKitEvent | undefined;
 			internalOf(client)?.capture(input.error, 'sveltekit', {
 				method: read(() => event?.request?.method),
@@ -106,8 +108,8 @@ export function fitaHandleError<E extends SvelteKitEvent = SvelteKitEvent, R = u
 				path: read(() => event?.route?.id ?? undefined)
 			});
 		});
-		return handleError
-			? ((await (handleError as AppHandleError<E>)(input)) as Awaited<R>)
-			: undefined;
+		if (handleError) return (await (handleError as AppHandleError<E>)(input)) as Awaited<R>;
+		if (failure) read(() => print(input.error));
+		return undefined;
 	};
 }

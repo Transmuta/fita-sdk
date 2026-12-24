@@ -2,7 +2,7 @@
 // real Node server as adapter-node runs it (the Node request in `event.platform.req`). The whole app, built and
 // served, is in e2e/sveltekit.
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createClient } from '../src/client.ts';
 import { fitaHandle, fitaHandleError } from '../src/sveltekit.ts';
@@ -136,6 +136,24 @@ describe('handleError', () => {
 		expect(
 			await lenient({ kind: 'unknown', error: 'a string', event: null } as never)
 		).toBeUndefined();
+	});
+
+	test("without the app's hook, the unknown error's stack is printed, as SvelteKit's own hook does", async () => {
+		const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const handleError = fitaHandleError(client);
+			const cause = new Error('database timeout');
+			const error = new Error('gateway down', { cause });
+			await handleError({ kind: 'unknown', error, event: eventOf('/', '/') });
+			await handleError({
+				kind: 'framework',
+				error: { status: 404, message: 'x' },
+				event: eventOf('/', null)
+			});
+			expect(printed.mock.calls).toEqual([[error.stack], [cause.stack]]);
+		} finally {
+			printed.mockRestore();
+		}
 	});
 });
 
