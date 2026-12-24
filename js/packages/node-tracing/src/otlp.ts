@@ -8,10 +8,11 @@
  * `[redacted]`, as in the logs.
  */
 
-import type { HrTime } from '@opentelemetry/api';
+import { SpanKind, type HrTime } from '@opentelemetry/api';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 
 import { attempt } from '../../shared/src/safe.ts';
+import { cleanUrl } from '../../shared/src/trail.ts';
 
 export type Clean = (attributes: Record<string, unknown>) => Record<string, unknown>;
 type AnyValue =
@@ -54,7 +55,39 @@ function text(value: string, clean: Clean): string {
 	return typeof m === 'string' ? m : '';
 }
 
-function span(s: ReadableSpan, clean: Clean): Record<string, unknown> {
+const URLS = ['url.full', 'http.url'];
+const PATHS = ['url.path', 'http.target'];
+
+/**
+ * The address of a request the app makes, without what can be a secret in its path, as in the breadcrumbs
+ * (contract/breadcrumbs.json): a Slack webhook or a Telegram bot has the secret there. The query stays, and goes
+ * through the redaction by name. The request the app receives keeps its own path: there the route is the app's.
+ */
+export function safeAddress(attributes: Record<string, unknown>): Record<string, unknown> {
+	const out = { ...attributes };
+	let path: string | undefined;
+	for (const name of URLS) {
+		const raw = out[name];
+		if (typeof raw !== 'string') continue;
+		const clean = cleanUrl(raw);
+		if (!clean) continue;
+		const query = raw.split('#')[0]!.indexOf('?');
+		out[name] = query < 0 ? clean : clean + raw.split('#')[0]!.slice(query);
+		path = attempt(() => decodeURI(new URL(clean).pathname), undefined);
+	}
+	for (const name of PATHS) {
+		const raw = out[name];
+		if (typeof raw !== 'string') continue;
+		const query = raw.indexOf('?');
+		const host = out['server.address'] ?? out['net.peer.name'];
+		const own = cleanUrl(`https://${typeof host === 'string' && host ? host : 'x'}${raw}`);
+		const safe = path ?? attempt(() => decodeURI(new URL(own).pathname), '/[redacted]');
+		out[name] = query < 0 ? safe : safe + raw.slice(query);
+	}
+	return out;
+}
+
+function span(s: ReadableSpan, clean: Clean, fullPaths: boolean): Record<string, unknown> {
 	const context = s.spanContext();
 	const out: Record<string, unknown> = {
 		traceId: context.traceId,
@@ -63,7 +96,10 @@ function span(s: ReadableSpan, clean: Clean): Record<string, unknown> {
 		kind: s.kind + 1,
 		startTimeUnixNano: nanos(s.startTime),
 		endTimeUnixNano: nanos(s.endTime),
-		attributes: attributes(s.attributes, clean),
+		attributes: attributes(
+			s.kind === SpanKind.CLIENT && !fullPaths ? safeAddress(s.attributes) : s.attributes,
+			clean
+		),
 		events: s.events.map((e) => ({
 			timeUnixNano: nanos(e.time),
 			name: text(e.name, clean),
@@ -84,14 +120,15 @@ function span(s: ReadableSpan, clean: Clean): Record<string, unknown> {
 export function resourceSpans(
 	spans: readonly ReadableSpan[],
 	resource: Record<string, unknown>,
-	clean: Clean
+	clean: Clean,
+	fullPaths = false
 ): Record<string, unknown> {
 	const scopes = new Map<
 		string,
 		{ scope: { name: string; version?: string }; spans: Record<string, unknown>[] }
 	>();
 	for (const s of spans) {
-		const converted = attempt(() => span(s, clean), undefined);
+		const converted = attempt(() => span(s, clean, fullPaths), undefined);
 		if (!converted) continue;
 		const { name, version } = s.instrumentationScope;
 		const key = `${name}@${version ?? ''}`;

@@ -31,7 +31,11 @@ import { TracerProvider } from '@opentelemetry/sdk-trace';
 
 import { messageOf } from '../../shared/src/safe.ts';
 import { registry, STARTED } from '../../shared/src/tracing-link.ts';
-import { installedInstrumentations, KNOWN_INSTRUMENTATIONS } from './instrumentations.ts';
+import {
+	installedInstrumentations,
+	KNOWN_INSTRUMENTATIONS,
+	warnUnsupported
+} from './instrumentations.ts';
 import { fitaSpanProcessor } from './processor.ts';
 import { FitaSampler } from './sampling.ts';
 import { sampleRate, warn } from './sink.ts';
@@ -98,6 +102,7 @@ function instrument(provider: TracerProvider, given: Instrumentation[] | undefin
 		try {
 			const stop = registerInstrumentations({ tracerProvider: provider, instrumentations: [one] });
 			remember(one);
+			warnUnsupported(one);
 			return stop;
 		} catch (e) {
 			warn(

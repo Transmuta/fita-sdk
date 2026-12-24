@@ -31,7 +31,8 @@ export class FitaExporter implements SpanExporter {
 			const all = [...this.waiting, ...spans];
 			const s = sink();
 			this.waiting = s ? [] : all.slice(-MAX_WAITING);
-			if (s) s.sendSpans(resourceSpans(all, resourceOf(s), (a) => s.clean(a)));
+			if (s)
+				s.sendSpans(resourceSpans(all, resourceOf(s), (a) => s.clean(a), s.fullPaths?.() === true));
 		} catch {
 			// tracing never takes the app down
 		}

@@ -37,6 +37,8 @@ export type SpanSink = {
 	sampleRate?(): number | undefined;
 	/** The paths whose requests don't become traces (contract/routine.json); added in 0.3. */
 	ignoredPaths?(): readonly string[];
+	/** The app asked for the whole path of each URL (`breadcrumbs: { fullPaths: true }`); added in 0.3. */
+	fullPaths?(): boolean;
 	/** Warns on the console, at most once a minute for each topic. */
 	warn?(topic: string, message: string): void;
 };

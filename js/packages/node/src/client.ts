@@ -87,6 +87,7 @@ function publishSink(c: Config, outbox: Outbox, guard: Guard): () => void {
 		resource: () => ({ service: c.service, env: c.env, release: c.release }),
 		sampleRate: () => c.sampleRate,
 		ignoredPaths: () => c.ignorePaths,
+		fullPaths: () => c.breadcrumbPaths === 'full',
 		warn: guard.warn
 	};
 	registry[SINK] = sink;
