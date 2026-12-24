@@ -33,7 +33,9 @@ const freePort = () =>
  */
 export async function drive({ cwd, args, env = () => ({}), browser, survives = false }) {
 	const mode = process.argv[2];
-	const port = await freePort();
+	// FITA_SITE_PORT, when the test Fita has to know the page's address (it accepts the public key's logs only from the
+	// addresses set in the project), as in the browser's scenario
+	const port = Number(process.env.FITA_SITE_PORT) || (await freePort());
 	const base = `http://127.0.0.1:${port}`;
 	// `{port}` in the arguments is the port chosen here
 	const argv = args.map((arg) => (arg === '{port}' ? String(port) : arg));
