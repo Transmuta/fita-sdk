@@ -27,6 +27,7 @@
  * | `data-vitals` | `off` doesn't measure Web Vitals | measured |
  * | `data-traces` | `off` turns browser traces off on this site | the fraction chosen in Fita |
  * | `data-breadcrumbs` | `off` sends errors without the last steps | with the steps |
+ * | `data-keep-properties` | the properties of `identify` that Fita keeps, by name, separated by commas | none; they only decide flags |
  * | `data-batch-interval-ms`, `data-batch-max-items`, `data-batch-max-bytes` | the batch | 1000, 100, 61440 |
  */
 
@@ -88,6 +89,8 @@ export function readTag(script: Attributes | null): TagConfig | null {
 	if (off(read('data-vitals'))) options.vitals = false;
 	if (off(read('data-traces'))) options.traces = false;
 	if (off(read('data-breadcrumbs'))) options.breadcrumbs = false;
+	const keep = paths(read('data-keep-properties'));
+	if (keep) options.keepProperties = keep;
 	const batch = {
 		intervalMs: number(read('data-batch-interval-ms')),
 		maxItems: number(read('data-batch-max-items')),

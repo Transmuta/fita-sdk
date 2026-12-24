@@ -22,6 +22,14 @@ import { prepare } from '../../shared/src/outgoing.ts';
 import { attempt, isObject, readFields, UNREADABLE } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import {
+	keptTraits,
+	mergeTraits,
+	readTraits,
+	type Device,
+	type PropertyValue,
+	type Traits
+} from '../../shared/src/person.ts';
+import {
 	fetchTransport,
 	Lane,
 	type LaneOptions,
@@ -32,11 +40,7 @@ import { createFlags, type FlagUser, type Flags } from './flags.ts';
 import { VERSION } from './version.ts';
 
 export type Fields = Record<string, unknown>;
-export type Traits = {
-	email?: string | undefined;
-	name?: string | undefined;
-	company?: string | undefined;
-};
+export type { Device, PropertyValue, Traits };
 
 /** What the runtime gives a request to keep working after the response (Workers' `ctx`, Vercel's `event`). */
 export type ExecutionContext = { waitUntil(promise: Promise<unknown>): void };
@@ -61,6 +65,8 @@ export interface EdgeFita {
 	forUser(id: string | number, traits?: Traits): EdgeFita;
 	/** Runs `fn` as user `id` (through `AsyncLocalStorage` where the runtime has it). */
 	withUser<T>(id: string | number, fn: () => T): T;
+	/** The same, saying who the user is for the flags: `{ email, company, properties, device }`. */
+	withUser<T>(id: string | number, traits: Traits, fn: () => T): T;
 	/** A client whose sends the request's `waitUntil` keeps alive until they reach Fita. */
 	withExecutionContext(ctx: ExecutionContext): EdgeFita;
 	/** Waits for the flag rules for up to `timeoutMs` (1 s). Never fails: `true` if they arrived. */
@@ -78,7 +84,7 @@ const SDK = { name: 'fita-sh.edge', version: VERSION };
 const TIMEOUT_MS = 10_000;
 
 /** Who the calls are about, and the variant each flag gave them: their logs and errors carry it (`flag.<name>`). */
-type Scope = { user: FlagUser & Traits; flags: Record<string, string> };
+type Scope = { user: FlagUser; flags: Record<string, string> };
 type View = { scope?: Scope | undefined; ctx?: ExecutionContext | undefined };
 type Store<T> = { getStore(): T | undefined; run<R>(store: T, fn: () => R): R };
 type Running = {
@@ -425,14 +431,12 @@ export function createFita(
 				guard.run('identify', undefined, () => {
 					const pid = String(id);
 					if (!pid) return;
-					const known = Object.fromEntries(
-						Object.entries(readFields(traits)).filter(([, v]) => v !== UNREADABLE)
-					) as Traits;
+					const known = readTraits(traits);
 					const user = scopeOf(view)?.user;
-					if (user?.id === pid) Object.assign(user, known);
+					if (user?.id === pid) mergeTraits(user, known);
 					sendEvent(view, {
 						type: 'identify',
-						traits: { email: known.email, company: known.company },
+						traits: keptTraits(known, live()?.config.keepProperties ?? []),
 						...person(pid)
 					});
 				});
@@ -464,16 +468,16 @@ export function createFita(
 			forUser(id, traits = {}) {
 				const user = attempt(() => String(id), '');
 				if (!user) return self;
-				const known = Object.fromEntries(
-					Object.entries(readFields(traits)).filter(([, v]) => v !== UNREADABLE)
-				) as Traits;
+				const known = readTraits(traits);
 				return api({ ...view, scope: { user: { ...known, id: user }, flags: {} } });
 			},
-			withUser<T>(id: string | number, fn: () => T): T {
+			withUser<T>(id: string | number, second: Traits | (() => T), third?: () => T): T {
+				const fn = typeof second === 'function' ? second : third;
 				if (typeof fn !== 'function') return undefined as T;
 				const user = attempt(() => String(id), '');
 				if (!user) return fn();
-				const scope: Scope = { user: { id: user }, flags: {} };
+				const traits = typeof second === 'function' ? {} : attempt(() => readTraits(second), {});
+				const scope: Scope = { user: { ...traits, id: user }, flags: {} };
 				if (storage) return storage.run(scope, fn);
 				const before = syncScope;
 				syncScope = scope;

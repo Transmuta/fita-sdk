@@ -28,7 +28,8 @@ import { consoleText, watchConsole } from '../../shared/src/console.ts';
 import { createGuard } from '../../shared/src/guard.ts';
 import { undoAll } from '../../shared/src/listen.ts';
 import { LEVELS } from '../../shared/src/options.ts';
-import { attempt, readFields } from '../../shared/src/safe.ts';
+import { decisive, keptTraits, readTraits } from '../../shared/src/person.ts';
+import { readFields } from '../../shared/src/safe.ts';
 import { cut, wellFormedJson } from '../../shared/src/text.ts';
 import type { Transport } from '../../shared/src/transport.ts';
 import { createApp, type App } from './app.ts';
@@ -261,17 +262,16 @@ export function createClient(deps: {
 				if (!on || (typeof id !== 'string' && typeof id !== 'number')) return;
 				const pid = cut(String(id), 128);
 				if (!pid) return;
-				// a field that cannot be read, or that is not text, is left out
-				const trait = (name: 'email' | 'company') => {
-					const value = attempt<unknown>(() => traits?.[name], undefined);
-					return typeof value === 'string' ? value : undefined;
-				};
-				const email = trait('email');
-				const company = trait('company');
-				const changed = on.visit.person?.id !== pid;
-				on.visit.person = { id: pid, email, company };
+				const known = readTraits(traits);
+				// what is not text is left out
+				for (const name of ['email', 'company'] as const)
+					if (typeof known[name] !== 'string') delete known[name];
+				const person = { ...known, id: pid };
+				// the same user with another plan may get other flags
+				const changed = decisive(on.visit.person) !== decisive(person);
+				on.visit.person = person;
 				on.device.call(undefined, (n) => n.identify(wellFormed(pid)));
-				sendEvent({ type: 'identify', traits: { email, company } });
+				sendEvent({ type: 'identify', traits: keptTraits(known, on.config.keepProperties) });
 				if (changed) on.flags.reload();
 			});
 		},

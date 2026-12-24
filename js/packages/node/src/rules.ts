@@ -14,6 +14,7 @@ import {
 	type FlagContext,
 	type FlagRules
 } from '../../shared/src/flags.ts';
+import { contextOf } from '../../shared/src/person.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import { wellFormedJson } from '../../shared/src/text.ts';
 import { waitMs } from '../../shared/src/transport.ts';
@@ -35,13 +36,15 @@ export type Flags = {
 	/** The user's variant, with the kind of flag, or `undefined` without its rule. */
 	decide(
 		name: string,
-		scope: Scope | undefined
+		scope: Scope | undefined,
+		/** The device the request came from, for whom the app didn't say one. */
+		device?: string
 	): (Decision & { kind: string | undefined }) | undefined;
 	/**
 	 * Every flag decided for the user, as the browser takes them (`bootstrap`), without counting exposure. `browser`
 	 * keeps only those Fita marks for the browser (`client_side`); a server that doesn't say which ones gives none.
 	 */
-	decideAll(scope: Scope | undefined, browser: boolean): Record<string, Decision>;
+	decideAll(scope: Scope | undefined, browser: boolean, device?: string): Record<string, Decision>;
 	/** Starts fetching the rules, and repeats at the interval. */
 	start(): void;
 	/** Waits for the rules for up to `timeoutMs`: `true` if they arrived. */
@@ -51,12 +54,6 @@ export type Flags = {
 };
 
 const sha256 = (text: string): Uint8Array => createHash('sha256').update(text, 'utf8').digest();
-
-function contextOf(scope: Scope | undefined): FlagContext {
-	if (!scope) return {};
-	const { id, email, company } = scope.user;
-	return { id, ...(email ? { email } : {}), ...(company ? { company } : {}) };
-}
 
 /** Lets go of the connection of a response whose body doesn't matter. */
 const discard = (response: Response): void => void response.body?.cancel().catch(() => {});
@@ -71,10 +68,10 @@ function createCohorts(c: Config, network: Network) {
 	const asking = new Set<string>();
 	let stopped = false;
 
-	function ask(id: string, context: FlagContext): void {
+	function ask(key: string, context: FlagContext): void {
 		const body = attempt(() => wellFormedJson(JSON.stringify({ env: c.env, context })), undefined);
 		if (body === undefined) return;
-		asking.add(id);
+		asking.add(key);
 		network
 			.ask(`${c.host}/v1/flags`, {
 				method: 'POST',
@@ -85,19 +82,21 @@ function createCohorts(c: Config, network: Network) {
 				if (!response.ok) return;
 				const { flags } = (await response.json()) as { flags?: Record<string, Decision> };
 				if (answers.size > MAX_COHORTS) answers.clear();
-				answers.set(id, { at: Date.now(), flags: flags ?? {} });
+				answers.set(key, { at: Date.now(), flags: flags ?? {} });
 			})
 			.catch(() => {})
-			.finally(() => asking.delete(id));
+			.finally(() => asking.delete(key));
 	}
 
 	return {
 		answer(flag: FlagRules, context: FlagContext): Decision | undefined {
 			const id = typeof context.id === 'string' ? context.id : '';
 			if (!id) return undefined;
-			const cached = answers.get(id);
+			// the answer is for the whole context: the same user on another plan or device may get another one
+			const key = attempt(() => JSON.stringify(context), id);
+			const cached = answers.get(key);
 			const fresh = cached !== undefined && cached.at > Date.now() - COHORT_TTL_MS;
-			if (!fresh && !stopped && !asking.has(id) && asking.size < MAX_ASKING) ask(id, context);
+			if (!fresh && !stopped && !asking.has(key) && asking.size < MAX_ASKING) ask(key, context);
 			return cached?.flags[flag.key];
 		},
 		stop() {
@@ -188,10 +187,10 @@ export function createFlags(
 	}
 
 	return {
-		decide(name, scope) {
+		decide(name, scope, device) {
 			const flag = rules.get(name);
 			if (!flag) return undefined;
-			const context = contextOf(scope);
+			const context = contextOf(scope?.user, device);
 			const decision =
 				(citesCohort(flag) && cohorts.answer(flag, context)) || evaluate(sha256, flag, context);
 			if (scope) scope.flags[name] = decision.variant;
@@ -199,7 +198,7 @@ export function createFlags(
 			if (scope) expose(name, decision.variant, scope.user.id);
 			return { ...decision, kind: flag.kind };
 		},
-		decideAll(scope, browser) {
+		decideAll(scope, browser, device) {
 			const all = [...rules.values()];
 			const marked = (flag: FlagRules) => (flag as { client_side?: unknown }).client_side;
 			if (browser && all.length && all.every((flag) => marked(flag) === undefined)) {
@@ -209,7 +208,7 @@ export function createFlags(
 				);
 				return {};
 			}
-			const context = contextOf(scope);
+			const context = contextOf(scope?.user, device);
 			const out: Record<string, Decision> = {};
 			for (const flag of all) {
 				if (browser && marked(flag) !== true) continue;

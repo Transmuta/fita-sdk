@@ -24,6 +24,7 @@ import { consoleText, watchConsole } from '../../shared/src/console.ts';
 import { createGuard } from '../../shared/src/guard.ts';
 import { undoAll } from '../../shared/src/listen.ts';
 import { LEVELS } from '../../shared/src/options.ts';
+import { decisive, keptTraits, readTraits } from '../../shared/src/person.ts';
 import { attempt, readFields } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import { fetchTransport, type Transport } from '../../shared/src/transport.ts';
@@ -306,14 +307,22 @@ export function createClient(
 			guard.run('identify', undefined, () => {
 				const pid = cut(String(id), 128);
 				if (!pid) return;
-				// a field that cannot be read is left out: `[unreadable]` would become the user's email in Fita
-				const email = attempt(() => traits?.email, undefined);
-				const company = attempt(() => traits?.company, undefined);
-				const changed = visit.person?.id !== pid;
-				visit.person = { id: pid, email, company };
+				const known = readTraits(traits);
+				const person = { ...known, id: pid };
+				// the same user with another plan may get other flags
+				const changed = decisive(visit.person) !== decisive(person);
+				visit.person = person;
 				const on = live();
 				on?.recording.identify(pid);
-				sendEvent({ type: 'identify', traits: { email, company }, url: location.href }, 2, false);
+				sendEvent(
+					{
+						type: 'identify',
+						traits: keptTraits(known, on?.config.keepProperties ?? []),
+						url: location.href
+					},
+					2,
+					false
+				);
 				if (changed) on?.flags.reload();
 			});
 		},

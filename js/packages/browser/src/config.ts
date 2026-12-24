@@ -14,6 +14,7 @@ import {
 	readLevel,
 	type Batch
 } from '../../shared/src/options.ts';
+import { keepNames } from '../../shared/src/person.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import type { Options } from './types.ts';
@@ -38,6 +39,8 @@ export type Config = {
 	/** Keeps the last steps, for the error. */
 	crumbs: boolean;
 	batch: Batch;
+	/** The user's properties Fita keeps; the others only decide flags. */
+	keepProperties: string[];
 	/** The flags the server decided, until Fita answers (`bootstrap`). */
 	bootstrap: Map<string, FlagAnswer>;
 };
@@ -86,6 +89,7 @@ export function readConfig(o: Options, guard: Guard): Config | undefined {
 		dryRun: env === 'development',
 		sessionRate: sessionRate ?? 1,
 		crumbs: o.breadcrumbs !== false,
+		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
 		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m)),
 		bootstrap: readAnswers(attempt(() => o.bootstrap?.flags, undefined))
 	};

@@ -11,7 +11,16 @@ import { VERSION } from './version.ts';
 
 export { toHtmlJson } from './html.ts';
 
-export type { Fields, Fita, Level, Options, SendItem, Traits } from './types.ts';
+export type {
+	Device,
+	Fields,
+	Fita,
+	Level,
+	Options,
+	PropertyValue,
+	SendItem,
+	Traits
+} from './types.ts';
 export type { Labels, MetricOptions, MetricsMode, MetricType } from './metrics.ts';
 export type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
 export type { BatchOptions, Region } from '../../shared/src/options.ts';

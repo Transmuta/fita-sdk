@@ -1,16 +1,13 @@
 /** The package's public types: the `init` options and what `fita` offers. */
 
 import type { BatchOptions, Region } from '../../shared/src/options.ts';
+import type { Traits } from '../../shared/src/person.ts';
 import type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
 import type { Settings } from './settings.ts';
 
 export type Fields = Record<string, unknown>;
 export type Level = 'debug' | 'info' | 'warn' | 'error';
-export type Traits = {
-	email?: string | undefined;
-	name?: string | undefined;
-	company?: string | undefined;
-};
+export type { Device, PropertyValue, Traits } from '../../shared/src/person.ts';
 export type SendItem = { type: 'log' | 'error' | 'event' | 'span'; data: Record<string, unknown> };
 export type Consent = 'granted' | 'pending';
 
@@ -68,6 +65,11 @@ export type Options = {
 	 * so the first paint has the right variant. They apply until Fita's answer arrives, which replaces them.
 	 */
 	bootstrap?: { flags?: Record<string, { variant: string; value?: string }> } | undefined;
+	/**
+	 * The user's properties (`identify(id, { properties })`) that Fita keeps, shown on the person's page and usable in
+	 * cohorts: a list of names (`['plan', 'country']`). The others only decide flags. None by default.
+	 */
+	keepProperties?: string[] | undefined;
 	/** What is sent from the console: `warn` (warnings and errors, the default), `all` or `false`. */
 	console?: 'warn' | 'all' | false | undefined;
 	/** Sends the site's unhandled errors. On by default. */

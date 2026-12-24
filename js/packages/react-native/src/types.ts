@@ -1,15 +1,12 @@
 /** The package's public types: the `init` options and what `fita` offers. */
 
 import type { BatchOptions, Region } from '../../shared/src/options.ts';
+import type { Traits } from '../../shared/src/person.ts';
 import type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
 
 export type Fields = Record<string, unknown>;
 export type Level = 'debug' | 'info' | 'warn' | 'error';
-export type Traits = {
-	email?: string | undefined;
-	name?: string | undefined;
-	company?: string | undefined;
-};
+export type { Device, PropertyValue, Traits } from '../../shared/src/person.ts';
 export type SendItem = { type: 'log' | 'error' | 'event'; data: Record<string, unknown> };
 export type Consent = 'granted' | 'pending';
 
@@ -49,6 +46,11 @@ export type Options = {
 	navigation?: NavigationRef | undefined;
 	/** `pending` holds back Analytics until `fita.consent(true)`. `granted` by default. */
 	consent?: Consent | undefined;
+	/**
+	 * The user's properties (`identify(id, { properties })`) that Fita keeps, shown on the person's page and usable in
+	 * cohorts: a list of names (`['plan', 'country']`). The others only decide flags. None by default.
+	 */
+	keepProperties?: string[] | undefined;
 	/** What is sent from the console: `warn` (warnings and errors, the default), `all` or `false`. */
 	console?: 'warn' | 'all' | false | undefined;
 	/** Sends the app's unhandled JavaScript errors and promises rejected without a `catch`. On by default. */

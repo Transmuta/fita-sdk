@@ -21,7 +21,12 @@ import type { Fields, Traits } from './types.ts';
 export type Scope = { user: { id: string } & Traits; flags: Record<string, string> };
 
 /** The request's context: the fields of every `withFields` around, and the breadcrumbs. */
-export type Context = { fields: Fields; trail: Trail };
+export type Context = {
+	fields: Fields;
+	trail: Trail;
+	/** The device the request came from (contract/devices.json), for the flag rules by device. */
+	device?: string | undefined;
+};
 
 /** What is attached to an error that came out of a scope: the user, the context and the span it came from. */
 export type ErrorContext = {
@@ -44,13 +49,13 @@ export type Scopes = {
 	/** The current request's context, or `undefined` outside one. */
 	context(): Context | undefined;
 	/** Runs `fn` as user `id`, and returns whatever it returns (or throws). */
-	run<T>(id: string, fn: () => T): T;
+	run<T>(id: string, traits: Traits, fn: () => T): T;
 	/** Runs `fn` with `fields` added to the context's (the inner ones win). */
 	withFields<T>(fields: Fields, fn: () => T): T;
 	/** Runs `fn` in a context of its own (a function handler's invocation). */
 	request<T>(fn: () => T): T;
 	/** Opens a context for the rest of what runs from here (the HTTP server's request, before the app sees it). */
-	enterRequest(): void;
+	enterRequest(device?: string): void;
 	/** Whose the error was, when it came out of a scope. */
 	contextOf(error: object): ErrorContext | undefined;
 };
@@ -95,8 +100,8 @@ export function createScopes(): Scopes {
 		current: () => users.getStore(),
 		context: () => contexts.getStore(),
 		contextOf: (error) => errors.get(error),
-		run<T>(id: string, fn: () => T): T {
-			const scope: Scope = { user: { id }, flags: {} };
+		run<T>(id: string, traits: Traits, fn: () => T): T {
+			const scope: Scope = { user: { ...traits, id }, flags: {} };
 			const run = () =>
 				users.run(scope, () => {
 					traced((t) => t.onUser(id));
@@ -111,11 +116,12 @@ export function createScopes(): Scopes {
 			// the trail is the request's: a `withFields` inside one adds fields, and the steps stay together
 			const inner: Context = {
 				fields: { ...around?.fields, ...added },
-				trail: around?.trail ?? new Trail(MAX_CRUMBS)
+				trail: around?.trail ?? new Trail(MAX_CRUMBS),
+				device: around?.device
 			};
 			return contexts.run(inner, () => keeping(fn));
 		},
 		request: <T>(fn: () => T): T => contexts.run(freshContext(), () => keeping(fn)),
-		enterRequest: () => contexts.enterWith(freshContext())
+		enterRequest: (device) => contexts.enterWith({ ...freshContext(), device })
 	};
 }

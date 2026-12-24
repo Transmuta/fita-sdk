@@ -16,6 +16,7 @@ import {
 	type FlagRules
 } from '../../shared/src/flags.ts';
 import { sha256 } from '../../shared/src/sha256.ts';
+import { contextOf, type Traits } from '../../shared/src/person.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import { wellFormedJson } from '../../shared/src/text.ts';
 import { waitMs } from '../../shared/src/transport.ts';
@@ -28,7 +29,7 @@ const MAX_EXPOSURES = 50_000;
 const MAX_COHORTS = 10_000;
 const MAX_ASKING = 100;
 
-export type FlagUser = { id: string; email?: string | undefined; company?: string | undefined };
+export type FlagUser = { id: string } & Traits;
 
 export type Flags = {
 	decide(
@@ -39,15 +40,6 @@ export type Flags = {
 };
 
 type Ask = (url: string, init: RequestInit) => Promise<Response>;
-
-const contextOf = (user: FlagUser | undefined): FlagContext =>
-	user
-		? {
-				id: user.id,
-				...(user.email ? { email: user.email } : {}),
-				...(user.company ? { company: user.company } : {})
-			}
-		: {};
 
 const discard = (response: Response): void => void response.body?.cancel().catch(() => {});
 
@@ -122,15 +114,17 @@ export function createFlags(
 	function cohortAnswer(flag: FlagRules, context: FlagContext): Decision | undefined {
 		const id = typeof context.id === 'string' ? context.id : '';
 		if (!id) return undefined;
-		const cached = cohorts.get(id);
+		// the answer is for the whole context: the same user on another plan or device may get another one
+		const key = attempt(() => JSON.stringify(context), id);
+		const cached = cohorts.get(key);
 		const fresh = cached !== undefined && cached.at > Date.now() - COHORT_TTL_MS;
-		if (!fresh && !asking.has(id) && asking.size < MAX_ASKING) {
+		if (!fresh && !asking.has(key) && asking.size < MAX_ASKING) {
 			const body = attempt(
 				() => wellFormedJson(JSON.stringify({ env: c.env, context })),
 				undefined
 			);
 			if (body !== undefined) {
-				asking.add(id);
+				asking.add(key);
 				background(
 					ask(`${c.host}/v1/flags`, {
 						method: 'POST',
@@ -141,10 +135,10 @@ export function createFlags(
 							if (!response.ok) return discard(response);
 							const { flags } = (await response.json()) as { flags?: Record<string, Decision> };
 							if (cohorts.size > MAX_COHORTS) cohorts.clear();
-							cohorts.set(id, { at: Date.now(), flags: flags ?? {} });
+							cohorts.set(key, { at: Date.now(), flags: flags ?? {} });
 						})
 						.catch(() => {})
-						.finally(() => asking.delete(id))
+						.finally(() => asking.delete(key))
 				);
 			}
 		}

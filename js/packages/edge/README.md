@@ -52,9 +52,9 @@ Without a `waitUntil`, call `await fita.flush()` before returning.
 
 - **Logs:** `debug/info/warn/error(message, fields)`, in batches, gzipped where the runtime has `CompressionStream`, capped at 10,000 logs per 5 s (`burst`).
 - **Errors:** `captureError(error, fields, { method, path })`, with the `cause` chain, as Sentry envelopes. The same error goes once.
-- **Product analytics:** `identify(id, traits)` and `track(event, properties)`.
+- **Product analytics:** `identify(id, { email, company, properties })` and `track(event, properties)`. The properties decide the flag rules by property; only those named in `keepProperties` are sent and kept.
 - **Flags:** `flag(name, fallback)` and `variant(name, fallback)` decide on the spot, with the same rules and the same result as every other Fita SDK. The rules are fetched on the first call and again after `flagsIntervalMs` (30 s), in the background, while the ones in memory keep answering; `await fita.ready()` waits for the first ones.
-- **The user:** `forUser(id, traits)` gives a client whose logs, errors, events and flags are that user's, on any runtime. `withUser(id, fn)` does the same through `AsyncLocalStorage` where the runtime has it (Vercel Edge; Workers with the `nodejs_als` flag).
+- **The user:** `forUser(id, traits)` gives a client whose logs, errors, events and flags are that user's, on any runtime. `withUser(id, fn)` (or `withUser(id, traits, fn)`) does the same through `AsyncLocalStorage` where the runtime has it (Vercel Edge; Workers with the `nodejs_als` flag).
 
 ## What is hidden before it leaves the app
 
@@ -72,6 +72,7 @@ Passwords, tokens, keys, `authorization` and cookies are replaced by `[redacted]
 | `logLevel`             | `info` in production                                     | the minimum level                         |
 | `batch`                | `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }` |                                           |
 | `burst`                | `{ max: 10000, periodMs: 5000 }`                         | `false` turns it off                      |
+| `keepProperties`       | `[]`                                                     | the user's properties Fita keeps          |
 | `redact`, `beforeSend` |                                                          | see above                                 |
 | `flagsIntervalMs`      | `30000`                                                  |                                           |
 | `enabled`              | `true`                                                   | `false` turns everything off              |

@@ -5,6 +5,7 @@
 
 import { createGate, readAnswers, type FlagAnswer } from '../../shared/src/answers.ts';
 import type { Guard } from '../../shared/src/guard.ts';
+import { contextOf } from '../../shared/src/person.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import { localStore, readJson, writeJson } from '../../shared/src/store.ts';
 import { wellFormedJson } from '../../shared/src/text.ts';
@@ -49,6 +50,9 @@ export function createFlags(
 	let exposedIn = '';
 	let stopped = false;
 
+	// only the latest question's answer applies: the user, or what is known of them, may have changed meanwhile
+	let asked = 0;
+
 	const keyOf = () => `${c.env}:${visit.who}`;
 
 	function remembered(key: string): void {
@@ -65,14 +69,10 @@ export function createFlags(
 	function load(): void {
 		if (c.dryRun || stopped) return;
 		const key = keyOf();
+		const turn = ++asked;
 		// the device's answers are older than the server's of this very page
 		if (visit.consented && !c.bootstrap.size) remembered(key);
-		const { email, company } = visit.person ?? {};
-		const context = {
-			id: visit.who,
-			...(email ? { email } : {}),
-			...(company ? { company } : {})
-		};
+		const context = contextOf({ ...visit.person, id: visit.who });
 		const body = attempt(() => JSON.stringify({ env: c.env, context }), undefined);
 		if (body === undefined) return;
 		ask(`${c.host}/v1/flags`, {
@@ -91,8 +91,7 @@ export function createFlags(
 					return;
 				}
 				const { flags } = (await response.json()) as { flags?: unknown };
-				// the user changed in the meantime: the new request applies
-				if (stopped || keyOf() !== key) return;
+				if (stopped || turn !== asked || keyOf() !== key) return;
 				answers = readAnswers(flags);
 				if (visit.consented)
 					writeJson(localStore(), FLAGS, {

@@ -5,6 +5,7 @@
 
 import { createGate, readAnswers, type FlagAnswer } from '../../shared/src/answers.ts';
 import type { Guard } from '../../shared/src/guard.ts';
+import { contextOf } from '../../shared/src/person.ts';
 import { wellFormedJson } from '../../shared/src/text.ts';
 import { resultOf } from '../../shared/src/transport.ts';
 import type { Config } from './config.ts';
@@ -66,13 +67,7 @@ export function createFlags(
 	/** One fetch. `false`: Fita did not answer, and it should be retried. */
 	async function fetchAnswers(generation: number): Promise<boolean> {
 		const key = keyOf();
-		const { email, company } = visit.person ?? {};
-		const context = {
-			id: visit.who,
-			...(email ? { email } : {}),
-			...(company ? { company } : {}),
-			device: 'app'
-		};
+		const context = contextOf({ ...visit.person, id: visit.who }, 'app');
 		const raw = await device.call(undefined, (n) =>
 			n.send(
 				`${c.host}/v1/flags`,

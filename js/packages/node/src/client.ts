@@ -16,7 +16,8 @@
 
 import { LEVELS } from '../../shared/src/options.ts';
 import { redact } from '../../shared/src/redact.ts';
-import { attempt, readFields, UNREADABLE } from '../../shared/src/safe.ts';
+import { keptTraits, mergeTraits, readTraits } from '../../shared/src/person.ts';
+import { attempt, readFields } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import { short } from '../../shared/src/trail.ts';
 import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
@@ -232,7 +233,13 @@ export function createClient(
 		};
 		sdk = running;
 		cleanups.push(() => flags.stop(), publishSink(c, outbox, guard));
-		if (c.breadcrumbs) cleanups.push(watchSteps(scopes, c.host, c.breadcrumbPaths === 'full'));
+		// with breadcrumbs off, each request still has a context of its own: the device its flags are decided for
+		cleanups.push(
+			watchSteps(scopes, c.host, {
+				outgoing: c.breadcrumbs,
+				fullPaths: c.breadcrumbPaths === 'full'
+			})
+		);
 		if (c.console)
 			cleanups.push(
 				watchConsole(out, c.policy, guard, (level, message, fields) =>
@@ -296,15 +303,12 @@ export function createClient(
 			guard.run('identify', undefined, () => {
 				const pid = String(id);
 				if (!pid) return;
-				// a field that can't be read is left out: `[unreadable]` would become the user's email in Fita
-				const known = Object.fromEntries(
-					Object.entries(readFields(traits)).filter(([, value]) => value !== UNREADABLE)
-				) as Traits;
+				const known = readTraits(traits);
 				const user = scopes.current()?.user;
-				if (user?.id === pid) Object.assign(user, known);
+				if (user?.id === pid) mergeTraits(user, known);
 				sendEvent({
 					type: 'identify',
-					traits: { email: known.email, company: known.company },
+					traits: keptTraits(known, live()?.config.keepProperties ?? []),
 					...person(pid)
 				});
 			});
@@ -332,21 +336,24 @@ export function createClient(
 
 		flag: (name, fallback) =>
 			guard.run('flag', fallback, () => {
-				const d = sdk?.flags.decide(name, scopes.current());
+				const d = sdk?.flags.decide(name, scopes.current(), scopes.context()?.device);
 				return d ? d.variant === 'on' : fallback;
 			}),
 
 		variant: (name, fallback) =>
 			guard.run('variant', fallback, () => {
-				const d = sdk?.flags.decide(name, scopes.current());
+				const d = sdk?.flags.decide(name, scopes.current(), scopes.context()?.device);
 				if (!d) return fallback;
 				return d.kind === 'config' ? d.value : d.variant;
 			}),
 
-		withUser<T>(id: string | number, fn: () => T): T {
+		withUser<T>(id: string | number, second: Traits | (() => T), third?: () => T): T {
+			const fn = typeof second === 'function' ? second : third;
 			if (typeof fn !== 'function') return undefined as T;
 			const user = attempt(() => String(id), '');
-			return user ? scopes.run(user, fn) : fn();
+			if (!user) return fn();
+			const traits = typeof second === 'function' ? {} : attempt(() => readTraits(second), {});
+			return scopes.run(user, traits, fn);
 		},
 
 		withFields<T>(fields: Fields, fn: () => T): T {
@@ -407,10 +414,18 @@ export function createClient(
 		},
 
 		getAllFlags: () =>
-			guard.run('getAllFlags', {}, () => sdk?.flags.decideAll(scopes.current(), false) ?? {}),
+			guard.run(
+				'getAllFlags',
+				{},
+				() => sdk?.flags.decideAll(scopes.current(), false, scopes.context()?.device) ?? {}
+			),
 
 		getBrowserFlags: () =>
-			guard.run('getBrowserFlags', {}, () => sdk?.flags.decideAll(scopes.current(), true) ?? {}),
+			guard.run(
+				'getBrowserFlags',
+				{},
+				() => sdk?.flags.decideAll(scopes.current(), true, scopes.context()?.device) ?? {}
+			),
 
 		ready: (timeoutMs = 1000) => sdk?.flags.ready(timeoutMs) ?? Promise.resolve(false),
 

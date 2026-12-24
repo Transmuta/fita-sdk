@@ -14,6 +14,7 @@
 
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 
+import { deviceOf } from '../../shared/src/device.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import { cleanUrl, type Trail } from '../../shared/src/trail.ts';
 import type { Scopes } from './scope.ts';
@@ -25,9 +26,13 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 
 /**
  * Watches until the returned function is called. `fita` is the origin of Fita's host, whose requests are left out;
- * `fullPaths` keeps the whole path of each URL, with what can be a secret in it (contract/breadcrumbs.json).
+ * without `outgoing` only the contexts open, for what goes without breadcrumbs; `fullPaths` keeps the whole path of each URL, with what can be a secret in it (contract/breadcrumbs.json).
  */
-export function watchSteps(scopes: Scopes, host: string, fullPaths = false): () => void {
+export function watchSteps(
+	scopes: Scopes,
+	host: string,
+	{ outgoing = true, fullPaths = false }: { outgoing?: boolean; fullPaths?: boolean } = {}
+): () => void {
 	const fita = attempt(() => new URL(host).origin, host);
 	const pending = new WeakMap<object, Pending>();
 
@@ -57,7 +62,10 @@ export function watchSteps(scopes: Scopes, host: string, fullPaths = false): () 
 
 	// each handler is its own `try`: another message format, in another version of Node, only loses the step
 	const handlers: Record<string, (message: unknown) => void> = {
-		'http.server.request.start': () => scopes.enterRequest(),
+		'http.server.request.start': (m) => {
+			const r = (m as Message).request as { headers?: Record<string, unknown> } | undefined;
+			scopes.enterRequest(attempt(() => deviceOf(r?.headers?.['user-agent']), undefined));
+		},
 		'http.client.request.start': (m) => {
 			const r = (m as Message).request as {
 				method?: unknown;
@@ -86,7 +94,10 @@ export function watchSteps(scopes: Scopes, host: string, fullPaths = false): () 
 			),
 		'undici:request:error': (m) => end((m as Message).request, undefined)
 	};
-	const wrapped = Object.entries(handlers).map(([name, handler]) => {
+	const watched = Object.entries(handlers).filter(
+		([name]) => outgoing || name === 'http.server.request.start'
+	);
+	const wrapped = watched.map(([name, handler]) => {
 		const safe = (message: unknown) => {
 			try {
 				handler(message);

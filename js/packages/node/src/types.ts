@@ -5,15 +5,12 @@
 
 import type { BatchOptions, Region } from '../../shared/src/options.ts';
 import type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
+import type { Traits } from '../../shared/src/person.ts';
 import type { Labels, MetricOptions, MetricsMode } from './metrics.ts';
 
 export type Level = 'debug' | 'info' | 'warn' | 'error';
 export type Fields = Record<string, unknown>;
-export type Traits = {
-	email?: string | undefined;
-	name?: string | undefined;
-	company?: string | undefined;
-};
+export type { Device, PropertyValue, Traits } from '../../shared/src/person.ts';
 
 /** What `beforeSend` receives: a log, an error (the Sentry event) or an Analytics event. */
 export type SendItem = { type: 'log' | 'error' | 'event'; data: Record<string, unknown> };
@@ -101,6 +98,11 @@ export type Options = {
 	 * path whole.
 	 */
 	breadcrumbs?: boolean | { fullPaths?: boolean | undefined } | undefined;
+	/**
+	 * The user's properties (`identify(id, { properties })`) that Fita keeps, shown on the person's page and usable in
+	 * cohorts: a list of names (`['plan', 'country']`). The others only decide flags. None by default.
+	 */
+	keepProperties?: string[] | undefined;
 	/** The maximum size of the in-memory queue, in bytes: 10 MB by default. */
 	bufferBytes?: number | undefined;
 	/** How often to fetch the flag rules, in ms: 30 s by default. */
@@ -124,7 +126,10 @@ export interface Fita {
 	error(message: string, fields?: Fields): void;
 	/** Sends an error. Returns the event id (the same one Fita shows), or `undefined`. */
 	captureError(error: unknown, fields?: Fields): string | undefined;
-	/** Says who the user is. Inside a `withUser` for the same user, the email and company also apply to flags. */
+	/**
+	 * Says who the user is, for Analytics. Inside a `withUser` for the same user, the email, the company and the
+	 * properties also apply to flags. The properties are not kept in Fita, except those in `keepProperties`.
+	 */
 	identify(id: string | number, traits?: Traits): void;
 	/** A custom event. The `revenue` property, in BRL, becomes revenue. */
 	track(event: string, properties?: Fields): void;
@@ -140,6 +145,11 @@ export interface Fita {
 	variant(name: string, fallback: string): string;
 	/** Runs `fn` as user `id`: the flags, logs, errors and events inside carry that user. */
 	withUser<T>(id: string | number, fn: () => T): T;
+	/**
+	 * The same, saying who the user is for the flags of this request: `{ email, company, properties: { plan: 'pro' } }`.
+	 * Sends nothing to Analytics (that is `identify`).
+	 */
+	withUser<T>(id: string | number, traits: Traits, fn: () => T): T;
 	/**
 	 * Runs `fn` with `fields` on every log and error inside (Sentry's tags and context): `{ tenant: 'acme' }`. Nested
 	 * ones add up, the inner ones win, and a log's own fields win over all.

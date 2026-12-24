@@ -17,6 +17,7 @@ import {
 	type Level,
 	type Region
 } from '../../shared/src/options.ts';
+import { keepNames } from '../../shared/src/person.ts';
 import {
 	makePolicy,
 	type Policy,
@@ -50,6 +51,11 @@ export type EdgeOptions = {
 	redact?: RedactRule[] | RedactOptions | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. */
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;
+	/**
+	 * The user's properties (`identify(id, { properties })`) that Fita keeps, shown on the person's page and usable in
+	 * cohorts: a list of names (`['plan', 'country']`). The others only decide flags. None by default.
+	 */
+	keepProperties?: string[] | undefined;
 	/** How often to fetch the flag rules again, in ms: 30 s by default. */
 	flagsIntervalMs?: number | undefined;
 	/** `false` turns everything off (for tests) without removing the calls from the code. */
@@ -69,6 +75,8 @@ export type Config = {
 	batch: Batch;
 	burst: BurstLimits;
 	flagsIntervalMs: number;
+	/** The user's properties Fita keeps; the others only decide flags. */
+	keepProperties: string[];
 };
 
 const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
@@ -128,6 +136,7 @@ export function readConfig(
 		beforeSend: typeof o.beforeSend === 'function' ? o.beforeSend : undefined,
 		policy,
 		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m)),
+		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
 		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
 		flagsIntervalMs:
 			typeof o.flagsIntervalMs === 'number' && o.flagsIntervalMs > 0 ? o.flagsIntervalMs : 30_000

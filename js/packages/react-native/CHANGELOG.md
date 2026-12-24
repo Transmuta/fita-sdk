@@ -11,6 +11,14 @@ All notable changes to this line of packages. The format follows [Keep a Changel
   - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` and `cardNumber` are still hidden, and `discard` and `cardinality` go out.
   - `allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your `allow` list before updating**, because a `password` or `token` in it now goes out in the clear. `Bearer …` and a JWT never do.
 
+### Added
+
+- Properties of the user, for the flag rules by property: `fita.identify(id, { properties: { plan: 'pro' } })`. They only decide flags; those named in `keepProperties: ['plan']` also go to Fita, which shows them on the person's page.
+
+### Changed
+
+- Errors go up to 4 at a time, so a burst arrives before the app closes.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

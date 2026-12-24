@@ -3,6 +3,7 @@
  * the visit are stored on it; without it, only in memory, and Analytics is not sent.
  */
 
+import type { Traits } from '../../shared/src/person.ts';
 import { localStore, randomId, readJson, writeJson } from '../../shared/src/store.ts';
 
 const VISITOR = 'fita_visitor';
@@ -10,7 +11,7 @@ const SESSION = 'fita_session';
 /** With nothing for this long, the visit ends, and the next page opens another. */
 const IDLE_MS = 30 * 60_000;
 
-export type Person = { id: string; email?: string | undefined; company?: string | undefined };
+export type Person = { id: string } & Traits;
 
 export class Visit {
 	visitorId: string = randomId();

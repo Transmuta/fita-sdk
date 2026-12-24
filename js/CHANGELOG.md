@@ -27,10 +27,16 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - `fita.heartbeat(slug)` and `fita.withHeartbeat(slug, fn)`, for a heartbeat in Monitors that has the project-key option on.
 - `fita.getBrowserFlags()`, `toHtmlJson` and the browser's `init({ bootstrap: { flags } })`, so a server-rendered page shows the right variant at once; only the flags Fita marks for the browser go, written so no value can break out of the page's `<script>`. `fita.getAllFlags()` gives every flag, for the server's own use.
 - A warning at `init` when no release is set, outside development.
+- Properties of the user, for the flag rules by property: `fita.identify(id, { properties: { plan: 'pro' } })` and, on the server, `fita.withUser(id, { properties }, fn)`, which lasts for the request and sends nothing. Before, a rule by property never matched. They only decide flags; those named in `keepProperties: ['plan']` (the tag's `data-keep-properties`) also go to Fita, which shows them on the person's page (`contract/person.json`).
+- Flag rules by device: on the server, the device comes from the `User-Agent` of the request (`contract/devices.json`); `device` in the traits says another.
+- `@fita-sh/node-tracing` warns when the app has a library in a major version its instrumentation doesn't support yet (mongodb 8, today): OpenTelemetry leaves its calls out of the traces without a word.
 
 ### Changed
 
 - Flag rules in a shape this SDK doesn't know (a `schema` other than 1) are not used: the last rules it understood stay, or the app's fallback, with one warning (`contract/flag_rules.json`).
+- Errors go several at a time (up to 20 requests on the server, 4 on a device). Fita answers an error once it is stored, about a second later, and one at a time a burst was lost when the process ended (`contract/sending.json`).
+- The address of an outgoing request goes to its span with the path cleaned as in the breadcrumbs: a webhook or bot path, a token, an e-mail or an id in it becomes `[redacted]`. `breadcrumbs: { fullPaths: true }` keeps it whole. The path of the requests the app receives stays.
+- A BullMQ job continues the trace of the request that queued it.
 
 ### Fixed
 
@@ -39,6 +45,7 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - Browser: Fita's answer is applied even when one of its parts fails to apply.
 - Browser: a breadcrumb's URL path goes without what can be a secret, as on the server: a webhook or bot path whole (Slack, Discord, Telegram, Teams), and a segment that looks like a token, a key, an e-mail or an id, on the site or outside it.
 - Session replay page patterns are matched without a regular expression, so a pattern full of `*` can't freeze the page, and a path longer than 2,048 characters is not recorded.
+- Next: `fita` was off inside the routes when the bundler copied the package into them. There is one client per process and version, whatever the number of copies.
 
 ## [0.2.0] - 2026-12-20
 

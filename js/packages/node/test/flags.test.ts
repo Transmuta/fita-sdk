@@ -1,5 +1,7 @@
 // The client's flags: the cohort, which only the API knows, the failures when fetching and what they answer after
 // `close`.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { createClient } from '../src/client.ts';
@@ -231,5 +233,80 @@ describe('fetching the rules', () => {
 		start({ env: 'development' });
 		expect(await client.ready(60_000)).toBe(false);
 		expect(ingest.received).toEqual([]);
+	});
+});
+
+describe('rules by property and by device (contract/person.json)', () => {
+	const rule = (who: object) => ({ who, percent: 100, split: { on: 100 } });
+	const property = (op: string) => rule({ kind: 'property', prop: 'plan', op, value: 'pro' });
+
+	beforeEach(async () => {
+		ingest.rules = [
+			toggle('pro', [property('=')]),
+			toggle('not-pro', [property('!=')]),
+			toggle('phone', [rule({ kind: 'device', value: 'mobile' })]),
+			toggle('by-cohort', [vip, everyone])
+		];
+		start({ keepProperties: ['plan'] });
+		await client.ready();
+	});
+	const both = () => [client.flag('pro', false), client.flag('not-pro', false)];
+
+	test('withUser says the properties, and each request has its own', () => {
+		expect(client.withUser('u1', { properties: { plan: 'pro' } }, both)).toEqual([true, false]);
+		expect(client.withUser('u1', { properties: { plan: 'free' } }, both)).toEqual([false, true]);
+		expect(client.withUser('u1', both)).toEqual([false, true]);
+	});
+
+	test('identify says them too, inside withUser, and joins them to the ones already said', () => {
+		client.withUser('u1', { properties: { seats: 3 } }, () => {
+			client.identify('u1', { properties: { plan: 'pro' } });
+			expect(both()).toEqual([true, false]);
+		});
+	});
+
+	test('identify only sends the ones in keepProperties; withUser sends none', async () => {
+		client.withUser('u1', { properties: { plan: 'pro', phone: '+55' } }, () => {
+			client.identify('u1', { company: 'Shop X', properties: { plan: 'pro', phone: '+55' } });
+		});
+		await client.flush(1000);
+		const events = (await ingest.waitFor('/v1/events')).flatMap((r) => JSON.parse(r.body));
+		expect(events).toHaveLength(1);
+		expect(events[0].traits).toEqual({ company: 'Shop X', properties: { plan: 'pro' } });
+	});
+
+	test('the device comes from the request, and the one the app says wins', async () => {
+		const seen: boolean[][] = [];
+		const server = createServer((_req, res) => {
+			seen.push([
+				client.withUser('u1', () => client.flag('phone', false)),
+				client.withUser('u1', { device: 'desktop' }, () => client.flag('phone', false))
+			]);
+			res.end();
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		const { port } = server.address() as AddressInfo;
+		const agent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) Mobile/15E148';
+		for (const ua of [agent, 'Mozilla/5.0 (Windows NT 10.0)'])
+			await fetch(`http://127.0.0.1:${port}/`, { headers: { 'user-agent': ua } });
+		await new Promise((resolve) => server.close(resolve));
+		expect(seen).toEqual([
+			[true, false],
+			[false, false]
+		]);
+	});
+
+	test('the answer about a cohort is for the user as they were: with another plan, asks again', async () => {
+		const ask = (plan: string) =>
+			client.withUser('u1', { properties: { plan } }, () => client.flag('by-cohort', false));
+		ask('free');
+		await tick();
+		ask('free');
+		ask('pro');
+		await tick();
+		expect(asked.map((a) => (a as { context: object }).context)).toEqual([
+			{ id: 'u1', properties: { plan: 'free' } },
+			{ id: 'u1', properties: { plan: 'pro' } }
+		]);
 	});
 });

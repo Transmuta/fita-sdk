@@ -12,6 +12,7 @@ import {
 	readLevel,
 	type Batch
 } from '../../shared/src/options.ts';
+import { keepNames } from '../../shared/src/person.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
 import type { DeviceInfo } from './native.ts';
 import type { Options } from './types.ts';
@@ -33,6 +34,8 @@ export type Config = {
 	/** In `development`: writes to the console, and nothing is sent. */
 	dryRun: boolean;
 	batch: Batch;
+	/** The user's properties Fita keeps; the others only decide flags. */
+	keepProperties: string[];
 };
 
 const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
@@ -95,6 +98,7 @@ export function readConfig(
 		targets: Array.isArray(o.tracePropagationTargets) ? o.tracePropagationTargets : [],
 		minLevel: LEVELS[level],
 		dryRun: env === 'development',
+		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
 		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m))
 	};
 }

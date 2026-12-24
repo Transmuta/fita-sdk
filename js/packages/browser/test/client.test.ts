@@ -136,6 +136,26 @@ describe('Analytics and consent', () => {
 		expect(bodies('/v1/logs').at(-1)).toMatchObject({ message: 'after', user_id: 'u1' });
 	});
 
+	test('the properties decide the flags, and only those in keepProperties are kept', async () => {
+		start({ keepProperties: ['plan'] });
+		const contexts = () => flagAsks.map((a) => a['context']);
+		client.identify('u1', { properties: { plan: 'free', phone: '+55' } });
+		client.identify('u1', { properties: { plan: 'free', phone: '+55' } });
+		client.identify('u1', { properties: { plan: 'pro', phone: '+55' } });
+		await client.flush(1000);
+		// one question for the device, and one each time what decides the flags changes
+		expect(contexts().slice(1)).toEqual([
+			{ id: 'u1', properties: { plan: 'free', phone: '+55' } },
+			{ id: 'u1', properties: { plan: 'pro', phone: '+55' } }
+		]);
+		const kept = bodies('/v1/events').filter((e) => e['type'] === 'identify');
+		expect(kept.map((e) => e['traits'])).toEqual([
+			{ properties: { plan: 'free' } },
+			{ properties: { plan: 'free' } },
+			{ properties: { plan: 'pro' } }
+		]);
+	});
+
 	test('consent(false) deletes what was left on the device', () => {
 		start();
 		expect(localStorage.getItem('fita_visitor')).not.toBeNull();
