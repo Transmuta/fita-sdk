@@ -63,8 +63,25 @@ function endOfBare(text: string, start: number, value: RegExp): number {
 	return end;
 }
 
+const NUMBER = /^-?\d+(?:\.\d+)?$/;
+
+/**
+ * What a value written with no quotes is: `true` and `false` (`True`, in Python), a number, or the text itself. What
+ * comes after it in a sentence or closes the object (`500,`, `500}`) is not part of it.
+ */
+export function bareValue(text: string): unknown {
+	let end = text.length;
+	while (end > 0 && ',;)}]'.includes(text[end - 1]!)) end--;
+	const value = text.slice(0, end);
+	if (/^(?:true|false)$/i.test(value)) return /^t/i.test(value);
+	return NUMBER.test(value) ? Number(value) : text;
+}
+
 /** The text without the value of the fields whose name is secret. */
-export function hideFields(text: string, isSecretName: (name: string) => boolean): string {
+export function hideFields(
+	text: string,
+	isSecretName: (name: string, value?: unknown) => boolean
+): string {
 	let out = '';
 	let from = 0;
 	FIELD.lastIndex = 0;
@@ -97,7 +114,10 @@ export function hideFields(text: string, isSecretName: (name: string) => boolean
 			hidden = mark + REDACTED + (end < 0 ? '' : mark);
 			if (end < 0) end = text.length;
 		} else if (text[start] === '{' || text[start] === '[') end = endOfGroup(text, start);
-		else end = endOfBare(text, start, listed ? LINE : close || glued ? WORD : PHRASE);
+		else {
+			end = endOfBare(text, start, listed ? LINE : close || glued ? WORD : PHRASE);
+			if (!isSecretName(name, bareValue(text.slice(start, end)))) continue;
+		}
 		if (end === start) continue;
 		out += text.slice(from, start) + hidden;
 		from = end;

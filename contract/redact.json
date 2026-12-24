@@ -1794,5 +1794,274 @@
         "span_id": "[redacted]"
       }
     }
-  ]
+  ],
+  "v2": {
+    "about": "Version 2 of the rule (December 24, 2026): hiding by name stops hiding what cannot be a secret, and the app has the last word. Only JS follows it for now; the other languages run the cases above, which are version 1, until the next round of SDK work, and then the cases here take the place of the ones in `replaces`. Three changes. (1) A value that cannot be a secret stays, under a name hidden by the built-in lists: true and false, always; and a number (or, in a text, a bare number), when the name has the word `tokens`, in the plural, and nothing else of a credential (prompt_tokens, maxTokens). Any other number is still hidden (password: 123456, reset_token: 482913, password_reset_tokens: 5), and so are a quoted number and a list. It applies to a field, to the field of an object in the text and to a parameter in the text, whose value is compared without the comma, semicolon or closing bracket at its end. A name the app added in `fields` hides every value. (2) The names of personal data (cartao, card, cvv, cpf, cnpj) count as a whole word of the name, in the singular or the plural, and not as a piece of one: words are split at anything that is not an ASCII letter and at a capital (cardNumber, CPFCliente, card_number, cpf2), and creditcard, debitcard and cardnumber, written together, count too. discard, cardinality and scorecard stay. Credentials still count anywhere in the name (accesstoken). (3) `allow` releases any exact name, credentials included, in a field, in an object in the text and in a parameter; `released` lists the credentials it released, and the SDK warns about them once. Only the exact name: token_count does not release token. The value released still goes through the text redaction, so Bearer and a JWT never go out.",
+    "replaces": [
+      "the name contains the word",
+      "allow does not release credentials",
+      "allow releases personal data, not credentials"
+    ],
+    "text": [
+      {
+        "name": "a count of tokens in a parameter stays",
+        "input": "done model=x max_tokens=500 total_tokens=812, ok",
+        "expected": "done model=x max_tokens=500 total_tokens=812, ok"
+      },
+      {
+        "name": "true and false in a parameter stay",
+        "input": "has_password=true&token=abc",
+        "expected": "has_password=true&token=[redacted]"
+      },
+      {
+        "name": "a number in a secret parameter does not go out",
+        "input": "reset_token=482913 tokens=5a",
+        "expected": "reset_token=[redacted] tokens=[redacted]"
+      },
+      {
+        "name": "a second parameter inside the value does not go out",
+        "input": "max_tokens=5;key=abc",
+        "expected": "max_tokens=[redacted]"
+      },
+      {
+        "name": "allow releases the exact parameter, and only it",
+        "options": {
+          "allow": [
+            "code"
+          ]
+        },
+        "input": "/cb?code=ENOENT&zip_code=1",
+        "expected": "/cb?code=ENOENT&zip_code=[redacted]"
+      },
+      {
+        "name": "a field the app added hides the count",
+        "options": {
+          "fields": [
+            "max_tokens"
+          ]
+        },
+        "input": "max_tokens=500 {max_tokens: 500}",
+        "expected": "max_tokens=[redacted] {max_tokens: [redacted]}"
+      }
+    ],
+    "objects": [
+      {
+        "name": "counts and booleans in a JSON",
+        "input": "{\"hasPassword\":true,\"prompt_tokens\":812,\"password\":1234}",
+        "expected": "{\"hasPassword\":true,\"prompt_tokens\":812,\"password\":[redacted]}"
+      },
+      {
+        "name": "a quoted number does not go out",
+        "input": "{\"tokens\":\"812\",\"hasToken\":\"true\"}",
+        "expected": "{\"tokens\":\"[redacted]\",\"hasToken\":\"[redacted]\"}"
+      },
+      {
+        "name": "bare values of other languages",
+        "input": "map[maxTokens:500 token:500] {csrf_enabled=false, csrf=1}",
+        "expected": "map[maxTokens:500 token:[redacted]] {csrf_enabled=false, csrf=[redacted]}"
+      },
+      {
+        "name": "personal data as a whole word",
+        "input": "{\"discard\":\"a\",\"cardNumber\":\"b\"}",
+        "expected": "{\"discard\":\"a\",\"cardNumber\":\"[redacted]\"}"
+      },
+      {
+        "name": "allow releases a credential's exact name",
+        "options": {
+          "allow": [
+            "cpf",
+            "senha"
+          ]
+        },
+        "input": "{\"cpf\":\"1\",\"senha\":\"2\",\"senha2\":\"3\"}",
+        "expected": "{\"cpf\":\"1\",\"senha\":\"2\",\"senha2\":\"[redacted]\"}"
+      }
+    ],
+    "fields": [
+      {
+        "name": "true and false stay under any built-in name",
+        "options": {},
+        "input": {
+          "hasPassword": true,
+          "csrf_enabled": false,
+          "cpf": true
+        },
+        "expected": {
+          "hasPassword": true,
+          "csrf_enabled": false,
+          "cpf": true
+        },
+        "released": []
+      },
+      {
+        "name": "a count of tokens stays",
+        "options": {},
+        "input": {
+          "prompt_tokens": 812,
+          "maxTokens": 4096,
+          "tokens": 0.5
+        },
+        "expected": {
+          "prompt_tokens": 812,
+          "maxTokens": 4096,
+          "tokens": 0.5
+        },
+        "released": []
+      },
+      {
+        "name": "any other number under a credential's name does not go out",
+        "options": {},
+        "input": {
+          "password": 123456,
+          "reset_token": 482913,
+          "token_count": 3,
+          "password_reset_tokens": 5,
+          "secretTokens": 5,
+          "token_secret": 5
+        },
+        "expected": {
+          "password": "[redacted]",
+          "reset_token": "[redacted]",
+          "token_count": "[redacted]",
+          "password_reset_tokens": "[redacted]",
+          "secretTokens": "[redacted]",
+          "token_secret": "[redacted]"
+        },
+        "released": []
+      },
+      {
+        "name": "tokens in a text or in a list do not go out",
+        "options": {},
+        "input": {
+          "tokens": [
+            "abc",
+            5
+          ],
+          "access_tokens": "abc",
+          "prompt_tokens": "812"
+        },
+        "expected": {
+          "tokens": "[redacted]",
+          "access_tokens": "[redacted]",
+          "prompt_tokens": "[redacted]"
+        },
+        "released": []
+      },
+      {
+        "name": "personal data is a whole word of the name",
+        "options": {},
+        "input": {
+          "discard": 1,
+          "cardinality": 2,
+          "scorecard": 3,
+          "card": 4,
+          "cards": [
+            "x"
+          ],
+          "cardNumber": 5,
+          "CPFCliente": 6,
+          "cpf2": 7,
+          "user.cnpj": 8,
+          "creditcard": 9,
+          "cardnumber": 10
+        },
+        "expected": {
+          "discard": 1,
+          "cardinality": 2,
+          "scorecard": 3,
+          "card": "[redacted]",
+          "cards": "[redacted]",
+          "cardNumber": "[redacted]",
+          "CPFCliente": "[redacted]",
+          "cpf2": "[redacted]",
+          "user.cnpj": "[redacted]",
+          "creditcard": "[redacted]",
+          "cardnumber": "[redacted]"
+        },
+        "released": []
+      },
+      {
+        "name": "credentials count anywhere in the name",
+        "options": {},
+        "input": {
+          "accesstoken": "a",
+          "mypasswordold": "b"
+        },
+        "expected": {
+          "accesstoken": "[redacted]",
+          "mypasswordold": "[redacted]"
+        },
+        "released": []
+      },
+      {
+        "name": "allow releases the exact name of a credential, and says so",
+        "options": {
+          "allow": [
+            "token_count",
+            "X-Api-Key",
+            "cpf"
+          ]
+        },
+        "input": {
+          "token_count": 3,
+          "tokenCount": 4,
+          "X-Api-Key": "k",
+          "token": "t",
+          "other_token_count": 5,
+          "cpf": "1"
+        },
+        "expected": {
+          "token_count": 3,
+          "tokenCount": 4,
+          "X-Api-Key": "k",
+          "token": "[redacted]",
+          "other_token_count": "[redacted]",
+          "cpf": "1"
+        },
+        "released": [
+          "token_count",
+          "X-Api-Key"
+        ]
+      },
+      {
+        "name": "what allow releases still goes through the text redaction",
+        "options": {
+          "allow": [
+            "authorization",
+            "session_token"
+          ]
+        },
+        "input": {
+          "authorization": "Bearer abc123def456",
+          "session_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1XzQ5MzIifQ.c2ln"
+        },
+        "expected": {
+          "authorization": "Bearer [redacted]",
+          "session_token": "[redacted]"
+        },
+        "released": [
+          "authorization",
+          "session_token"
+        ]
+      },
+      {
+        "name": "a field the app added hides every value",
+        "options": {
+          "fields": [
+            "badge",
+            "max_tokens"
+          ]
+        },
+        "input": {
+          "badge": true,
+          "max_tokens": 5
+        },
+        "expected": {
+          "badge": "[redacted]",
+          "max_tokens": "[redacted]"
+        },
+        "released": []
+      }
+    ]
+  }
 }

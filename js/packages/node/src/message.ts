@@ -10,7 +10,7 @@
 
 import { format, inspect } from 'node:util';
 
-import { REDACTED, type Policy } from '../../shared/src/redact.ts';
+import { bareValue, REDACTED, type Policy } from '../../shared/src/redact.ts';
 import { attempt, isObject, UNREADABLE } from '../../shared/src/safe.ts';
 
 // what separates the name from the value: `password: '…'`, `'password' => '…'` (the Map) and `"password":"…"` (%j). A
@@ -113,7 +113,7 @@ function hideFields(text: string, policy: Policy): string {
 		if (!policy.isSecretName(name) || ERROR_CLASS.test(name)) continue;
 		const start = skip(SPACE, text, SEPARATOR.lastIndex);
 		const end = endOfValue(text, start);
-		if (end === start) continue;
+		if (end === start || !policy.isSecretName(name, bareValue(text.slice(start, end)))) continue;
 		out += `${text.slice(from, start)}'${REDACTED}'`;
 		from = end;
 		SEPARATOR.lastIndex = end;

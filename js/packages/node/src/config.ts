@@ -92,10 +92,10 @@ function readSampleRate(o: Options, warn: Guard['warn']): number | undefined {
 
 function readPolicy(o: Options, warn: Guard['warn']): Policy {
 	const policy = makePolicy(o.redact);
-	if (policy.refused.length > 0)
+	if (policy.released.length > 0)
 		warn(
 			'init:allow',
-			`redact.allow cannot release ${policy.refused.join(', ')}: passwords, tokens, keys, authorization and cookies never leave the app.`
+			`redact.allow lets ${policy.released.join(', ')} through: the value goes to Fita in the clear.`
 		);
 	return policy;
 }

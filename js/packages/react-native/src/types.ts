@@ -57,7 +57,7 @@ export type Options = {
 	nativeCrashes?: boolean | undefined;
 	/** Where the `traceparent` goes: the host of the app's API (subdomains included), the start of the URL or a regular expression. Empty by default. */
 	tracePropagationTargets?: (string | RegExp)[] | undefined;
-	/** What to hide besides what is never sent. */
+	/** What to hide besides what is hidden by default, or what to let through. */
 	redact?: RedactRule[] | RedactOptions | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. Redaction runs afterwards. */
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;

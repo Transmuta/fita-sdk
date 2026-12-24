@@ -36,7 +36,7 @@ And one the file does not cover, because JSON does not distinguish it: the API w
 
 ## `redact.json`
 
-The whole rule is in the file's `about`. What catches whoever ports it:
+The whole rule is in the file's `about`, and its version 2 in `v2`. What catches whoever ports it:
 
 - **time is part of the contract** (`cost`). The text comes from outside: the URL of a request reaches the log with whatever the caller wrote in it. An expression that backtracks took seconds on 33 KB, with the app's process stopped. The one for the secret parameter matches only the name and the equals sign, and the word is looked up inside the replacement function;
 - **`Bearer …` and a bare JWT are credentials**, and no option releases them. They go before the secret parameter: in `authorization=Bearer abc…`, it only hides up to the space, and the token would be left behind;
@@ -44,6 +44,8 @@ The whole rule is in the file's `about`. What catches whoever ports it:
 - **the object turned into text** (`objects`): whoever writes `info("login " + JSON.stringify(body))` sent the password in clear text, because the field name only counted in an object. The rule is in `objects_about`, and the cases cover how each language writes an object: every SDK passes all of them, because one app logs the text another one wrote. It is a scan, with no expression that backtracks (`objects_cost`);
 - **the cap of 200 fields is for the app's fields**: the ones the SDK itself puts in the item (`dt`, `level`, `message`, `service`, `env`, `release`, `user_id`, `trace_id`, `span_id`, `logger`, `flag.<name>` and, on a device, `screen`) do not count and are never cut. Counted together, a log with 200 fields lost its own message;
 - **the email address stays**, in the text and in the field (decided on December 17, 2026): many people need it in their own logs, and the Fita dashboard masks it. Whoever does not want to send it hides the field with `redact: ['email']`, and changes the text in `beforeSend`.
+
+**Version 2** (December 24, 2026), in the `v2` block: `true`, `false` and a count of tokens stay under a credential's name, personal data counts as a whole word of the name (`discard` stays), and `allow` releases any exact name, with a warning. Only JS follows it for now. The other languages run the cases outside the block, which are version 1; with the next round of SDK work, each one drops the cases listed in `replaces` and runs the ones in `v2`.
 
 ## `traces.json`
 

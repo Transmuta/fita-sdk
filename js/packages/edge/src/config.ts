@@ -46,7 +46,7 @@ export type EdgeOptions = {
 	batch?: BatchOptions | undefined;
 	/** At most `max` logs per `periodMs` (10,000 per 5 s by default); `false` turns it off. */
 	burst?: { max?: number; periodMs?: number } | false | undefined;
-	/** What to hide besides what never leaves (password, token, `authorization`, cookie…). */
+	/** What to hide besides what is hidden by default (password, token, `authorization`, cookie…), or what to let through. */
 	redact?: RedactRule[] | RedactOptions | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. */
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;
@@ -111,10 +111,10 @@ export function readConfig(
 	}
 	const environment = o.env ?? envVar('FITA_ENV') ?? 'production';
 	const policy = makePolicy(o.redact);
-	if (policy.refused.length > 0)
+	if (policy.released.length > 0)
 		warn(
 			'init:allow',
-			`redact.allow cannot release ${policy.refused.join(', ')}: passwords, tokens, keys, authorization and cookies never leave the app.`
+			`redact.allow lets ${policy.released.join(', ')} through: the value goes to Fita in the clear.`
 		);
 	const release = o.release ?? envVar('FITA_RELEASE');
 	return {

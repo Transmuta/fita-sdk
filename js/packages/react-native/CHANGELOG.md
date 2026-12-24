@@ -4,6 +4,13 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Breaking
+
+- Redaction by field name (`contract/redact.json`, version 2) hides less, and `redact.allow` releases more:
+  - `true`, `false` and a count of tokens (`hasPassword: true`, `prompt_tokens: 812`) now go out. To keep hiding one, name it in `redact: { fields: ['prompt_tokens'] }`.
+  - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` and `cardNumber` are still hidden, and `discard` and `cardinality` go out.
+  - `allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your `allow` list before updating**, because a `password` or `token` in it now goes out in the clear. `Bearer …` and a JWT never do.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

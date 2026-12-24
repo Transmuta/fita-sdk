@@ -33,7 +33,7 @@ What is shared by all of them (`contract/`, `e2e/README.md`, `scripts/public-che
 
 ### Security
 - [ ] the key goes in the header, never in the URL, and only over HTTPS (HTTP only on `localhost`, `127.0.0.1` and `[::1]`); a redirect is not followed, and counts as a rejection (it warns and does not retry);
-- [ ] the contract's redaction runs on every send, after `before_send`, on the value and on the field **name**; credentials do not go out even with `allow`, and that includes `Bearer …` and a JWT in the middle of a text;
+- [ ] the contract's redaction runs on every send, after `before_send`, on the value and on the field **name**; credentials do not go out even with `allow` (version 1 of `redact.json`; version 2, only in JS for now, lets `allow` release an exact name, with a warning), and never `Bearer …` and a JWT in the middle of a text;
 - [ ] an object turned into text is redacted too (`objects` in `redact.json`), in every text that goes out: the log message, the error message, the field, the span name and status, the metric label. An object the app passes in place of the message goes through field redaction before it becomes text;
 - [ ] redaction is linear in the size of the text: the `cost` and `objects_cost` cases in `redact.json` finish within its deadline. A slow expression hangs the app of whoever uses the SDK with a single request;
 - [ ] an error's stack carries file, line and function, never the value of a variable or the source code;

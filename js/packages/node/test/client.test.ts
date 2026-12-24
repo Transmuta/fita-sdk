@@ -108,9 +108,9 @@ describe('logs', () => {
 		expect(JSON.stringify(line)).not.toContain('must-not-leak');
 	});
 
-	test("the app's redact: lets an exact name through, and warns when it tries to release a password", async () => {
+	test("the app's redact: lets an exact name through, and warns when it is a credential's", async () => {
 		start({ redact: { allow: ['discard', 'password'], patterns: false } });
-		client.info('cpf 529.982.247-25', { discard: 3, password: 'x' });
+		client.info('cpf 529.982.247-25', { discard: 3, password: 'x', old_password: 'y' });
 		await client.flush(2000);
 		const [line] = JSON.parse((await ingest.waitFor('/v1/logs'))[0]!.body) as Record<
 			string,
@@ -119,9 +119,37 @@ describe('logs', () => {
 		expect(line).toMatchObject({
 			message: 'cpf 529.982.247-25',
 			discard: 3,
-			password: '[redacted]'
+			password: 'x',
+			old_password: '[redacted]'
 		});
-		expect(warnings.join()).toContain('cannot release password');
+		expect(warnings.join()).toContain('lets password through');
+	});
+
+	test('a count of tokens and a boolean stay in the fields and in a message written from an object', async () => {
+		start();
+		const usage = {
+			prompt_tokens: 812,
+			hasPassword: true,
+			password: 1234,
+			tokens: ['must-not-leak']
+		};
+		client.info('usage', usage);
+		client.info(usage as never);
+		await client.flush(2000);
+		const lines = JSON.parse((await ingest.waitFor('/v1/logs'))[0]!.body) as Record<
+			string,
+			unknown
+		>[];
+		expect(lines[0]).toMatchObject({
+			prompt_tokens: 812,
+			hasPassword: true,
+			password: '[redacted]',
+			tokens: '[redacted]'
+		});
+		const text = JSON.stringify(lines[1]);
+		expect(text).toContain('prompt_tokens: 812');
+		expect(text).toContain('hasPassword: true');
+		expect(text).not.toMatch(/1234|must-not-leak/);
 	});
 
 	test('below the minimum level, nothing goes out', async () => {

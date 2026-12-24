@@ -80,9 +80,9 @@ export type Options = {
 	/** On exit (end of the process, `SIGTERM`, `SIGINT`), waits up to 2 s to send what is left. */
 	flushOnExit?: boolean | undefined;
 	/**
-	 * What to hide besides what never leaves (password, token, `authorization`, cookie…): a list of extra fields, or
-	 * `{ fields, allow, patterns }` to also let through an exact name among those hidden by default (CPF, CNPJ, card)
-	 * or turn off the search for them in text.
+	 * What to hide besides what is hidden by default (password, token, `authorization`, cookie, CPF, CNPJ, card…): a
+	 * list of extra fields, or `{ fields, allow, patterns }` to also let an exact name through, with its value in the
+	 * clear, or turn off the search for documents and cards in text.
 	 */
 	redact?: RedactRule[] | RedactOptions | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. */

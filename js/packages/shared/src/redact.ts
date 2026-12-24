@@ -2,28 +2,31 @@
  * What never leaves the app (https://fita.sh/docs/sdk, "What never leaves the app"): every log, error and event
  * goes through here before entering the queue. Two layers:
  *
- *   - **always hidden**, with no option to turn it off: password, secret, token, API key, private key,
- *     credential, `authorization`, cookie and CSRF, by field name; and, in every text, `Bearer …`, a JWT, the
- *     value of an address parameter with a secret name (`?token=…`) and that of a field of an object that was
- *     turned into text (`redact-objects.ts`). No comparable SDK sends these by default, and a leak here is a
- *     customer's credential in the hands of whoever reads the log;
- *   - **hidden by default, the app chooses**: CPF, CNPJ, card and CVV, by field name and by format in every text
- *     (a card that passes Luhn, a CPF and a CNPJ with the right check digits). `allow` lets an exact name
- *     through (`discard`, which contains "card"), and `patterns: false` turns off the search by format.
+ *   - **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF,
+ *     anywhere in the field name; and, in every text, `Bearer …`, a JWT, the value of an address parameter with a
+ *     secret name (`?token=…`) and that of a field of an object that was turned into text (`redact-objects.ts`).
+ *     No comparable SDK sends these by default, and a leak here is a customer's credential in the hands of whoever
+ *     reads the log. `Bearer …` and a JWT have no option that releases them;
+ *   - **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field name and by format in every text (a
+ *     card that passes Luhn, a CPF and a CNPJ with the right check digits). `patterns: false` turns off the search
+ *     by format.
+ *
+ * What can't be a secret stays: `true`, `false` and a count of tokens (`prompt_tokens: 812`). And `allow` lets any
+ * exact name through, credentials included, with a warning (the contract's version 2, in `contract/redact.json`).
  *
  * The field name goes through the same text search. It is compared without case and without `-` and `_`
  * (`accessToken`, `X-Api-Key`, `user_password`). And the size is capped: text up to 32 KB, 10 levels, 200 fields
  * per object (in a log, not counting the SDK's own), 100 items per list and 50 thousand objects in all.
  */
 
-import { hideFields, REDACTED } from './redact-objects.ts';
+import { bareValue, hideFields, REDACTED } from './redact-objects.ts';
 import { attempt, UNREADABLE } from './safe.ts';
 import { cut } from './text.ts';
 
-export { REDACTED };
+export { bareValue, REDACTED };
 
-/** The names that never leave: no option removes any of them. */
-const ALWAYS = [
+/** The names of credentials, which count anywhere in the field name (`accesstoken`). */
+const CREDENTIALS = [
 	'senha',
 	'password',
 	'passwd',
@@ -38,8 +41,12 @@ const ALWAYS = [
 	'xsrf'
 ];
 
-/** The names hidden by default, which the app can let through with `allow`. */
-const BY_DEFAULT = ['cartao', 'card', 'cvv', 'cpf', 'cnpj'];
+/**
+ * The names of personal data, which count as a whole word of the field name: `card_number` and `cardNumber`, and not
+ * `discard`. The last three are the ones people write together.
+ */
+const PERSONAL =
+	/^(?:cart(?:ao|oes)|cards?|cvvs?|cpfs?|cnpjs?|creditcards?|debitcards?|cardnumbers?)$/;
 
 const MAX_STRING = 32 * 1024;
 const MAX_DEPTH = 10;
@@ -54,20 +61,45 @@ export type RedactRule = string | RegExp;
 export type RedactOptions = {
 	/** Extra fields to hide, by name (contains) or expression. */
 	fields?: RedactRule[] | undefined;
-	/** Exact names that may go through, among those hidden by default. The ones that never leave don't. */
+	/** Exact names that may go through, credentials included: the value goes out in the clear. */
 	allow?: string[] | undefined;
 	/** Looks for CPF, CNPJ and card numbers in every text. On by default. */
 	patterns?: boolean | undefined;
 };
 
 export type Policy = {
-	isSecretName: (name: string) => boolean;
+	/** Is the value hidden by the field name? Without the value, or with a text, the name alone decides. */
+	isSecretName: (name: string, value?: unknown) => boolean;
+	/** The same for a parameter in a text (`?code=…`), whose list of names is longer. */
+	isSecretParam: (name: string, value: string) => boolean;
 	patterns: boolean;
-	/** The names in `allow` that were ignored, because they are among the ones that never leave. */
-	refused: string[];
+	/** The names in `allow` that are a credential's: the app chose to send them, and the SDK warns. */
+	released: string[];
 };
 
 const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const isCredential = (n: string) => CREDENTIALS.some((item) => n.includes(item));
+
+/** The words of a name: `cardNumber`, `CPFCliente` and `user.card_2` have `card`, `cpf` and `card`. */
+const words = (name: string) =>
+	name
+		.replace(/([a-z])([A-Z])/g, '$1 $2')
+		.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+		.toLowerCase()
+		.split(/[^a-z]+/);
+
+/**
+ * Can't the value be a secret? `hasPassword: true`, and a count: a number under `tokens`, in the plural, with nothing
+ * else of a credential in the name. Any other number may be one (`reset_token: 482913`).
+ */
+function harmless(name: string, value: unknown, isSecret: (rest: string) => boolean): boolean {
+	if (typeof value === 'boolean') return true;
+	if (typeof value !== 'number' && typeof value !== 'bigint') return false;
+	const all = words(name);
+	const rest = all.filter((w) => w !== 'tokens');
+	return rest.length < all.length && !isSecret(rest.join(''));
+}
 
 /** The redaction policy from the `redact` option (a list of fields, or the object). */
 export function makePolicy(
@@ -84,31 +116,41 @@ export function makePolicy(
 		.map(normalize)
 		.filter((n) => n !== '');
 	const expressions = extra.filter((r): r is RegExp => r instanceof RegExp);
-	const always = (n: string) => ALWAYS.some((item) => n.includes(item));
 
 	const allowed = new Set<string>();
-	const refused: string[] = [];
+	const released: string[] = [];
 	for (const name of Array.isArray(o.allow) ? o.allow : []) {
 		if (typeof name !== 'string') continue;
 		const n = normalize(name);
 		if (n === '') continue;
-		if (always(n)) refused.push(name);
-		else allowed.add(n);
+		allowed.add(n);
+		if (isCredential(n)) released.push(name);
 	}
 
+	// what the app chose comes first: the name it lets through, and the one it hides whatever the value
+	const chosen = (name: string, n: string): boolean | undefined => {
+		if (allowed.has(n)) return false;
+		if (added.some((item) => n.includes(item)) || expressions.some((p) => safeTest(p, name)))
+			return true;
+		return undefined;
+	};
+
 	return {
-		isSecretName: (name) => {
+		isSecretName: (name, value) => {
 			const n = normalize(name);
-			if (always(n)) return true;
-			if (allowed.has(n)) return false;
 			return (
-				BY_DEFAULT.some((item) => n.includes(item)) ||
-				added.some((item) => n.includes(item)) ||
-				expressions.some((p) => safeTest(p, name))
+				chosen(name, n) ??
+				((isCredential(n) || words(name).some((w) => PERSONAL.test(w))) &&
+					!harmless(name, value, isCredential))
 			);
 		},
+		isSecretParam: (name, value) => {
+			if (!isSecretParam(name)) return false;
+			const n = normalize(name);
+			return chosen(name, n) ?? !harmless(name, bareValue(value), isSecretParam);
+		},
 		patterns: o.patterns !== false,
-		refused
+		released
 	};
 }
 
@@ -188,7 +230,7 @@ const JWT = /(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_
 export const isSecretParam = (name: string): boolean => SECRET_WORD.test(name);
 
 /** The text with the value of every parameter with a secret name hidden. */
-function hideParams(text: string): string {
+function hideParams(text: string, policy: Policy): string {
 	let out = '';
 	let from = 0;
 	PARAM.lastIndex = 0;
@@ -197,6 +239,7 @@ function hideParams(text: string): string {
 		if (!isSecretParam(m[1]!) || NOT_PARAM.test(text)) continue;
 		PARAM_VALUE.lastIndex = PARAM.lastIndex;
 		PARAM_VALUE.test(text);
+		if (!policy.isSecretParam(m[1]!, text.slice(PARAM.lastIndex, PARAM_VALUE.lastIndex))) continue;
 		out += text.slice(from, PARAM.lastIndex) + REDACTED;
 		from = PARAM_VALUE.lastIndex;
 		// the next one's separator isn't part of the value
@@ -206,12 +249,12 @@ function hideParams(text: string): string {
 }
 
 /**
- * The text without credentials (`Bearer`, the JWT, the field with a secret name and the parameter with a secret
- * name), always, and without card, CPF and CNPJ when `patterns` is on. The order matters: a document replaced in the
+ * The text without credentials (`Bearer` and the JWT, always; the field and the parameter with a secret name), and without card, CPF and CNPJ when `patterns` is on. The order matters: a document replaced in the
  * middle of a JWT would break it apart, and in `authorization:Bearer abc` the field and the parameter only go up to
  * the space.
  */
-export function redactText(value: string, { isSecretName, patterns }: Policy): string {
+export function redactText(value: string, policy: Policy): string {
+	const { isSecretName, patterns } = policy;
 	let out = value.length > MAX_STRING ? `${cut(value, MAX_STRING)}…` : value;
 	if (/bearer/i.test(out))
 		out = out.replace(BEARER, (all, before: string, word: string, token: string) =>
@@ -230,7 +273,7 @@ export function redactText(value: string, { isSecretName, patterns }: Policy): s
 			return secret ? before + REDACTED : match;
 		});
 	}
-	return out.includes('=') ? hideParams(out) : out;
+	return out.includes('=') ? hideParams(out, policy) : out;
 }
 
 /** The first `max` of `items`. Stops at the cap: the list may be sparse with billions of positions, or never end. */
@@ -281,7 +324,7 @@ export function redact(value: unknown, policy: Policy, own?: RegExp): unknown {
 							.map((k) => [k, (v as Record<string, unknown>)[k]]);
 			const out: Record<string, unknown> = {};
 			for (const [k, val] of entries) {
-				const clean = policy.isSecretName(k) ? REDACTED : walk(val, depth + 1);
+				const clean = policy.isSecretName(k, val) ? REDACTED : walk(val, depth + 1);
 				// the name is the app's text as much as the value is
 				if (clean !== undefined) out[redactText(k, policy)] = clean;
 			}

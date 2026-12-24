@@ -18,7 +18,8 @@ const expect = (what, got, want) => {
 		problems.push(`${what}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
 };
 
-fita.init();
+// a name that looks like a credential's and isn't one: the app lets it through (contract/redact.json, version 2)
+fita.init({ redact: { allow: ['token_count'] } });
 
 expect('flag before the rules', fita.flag('new-checkout', false), false);
 expect('ready', await fita.ready(5000), true);
@@ -45,7 +46,11 @@ const server = http.createServer((req, res) => {
 		fita.info('charging order', {
 			order: 88231,
 			password: 'must-not-leak',
-			cpf: '529.982.247-25'
+			cpf: '529.982.247-25',
+			prompt_tokens: 812,
+			hasPassword: true,
+			token_count: 3,
+			reset_token: 482913
 		});
 		console.log('order %d confirmed', 88231);
 		// a structured logger's line: its own message, level and fields (contract/log-lines.json)

@@ -81,7 +81,7 @@ export type Options = {
 	 * chosen, in Fita (off by default). The `traceparent` is always sent.
 	 */
 	traces?: boolean | undefined;
-	/** What to hide besides what is never sent, as on the server. */
+	/** What to hide besides what is hidden by default, or what to let through, as on the server. */
 	redact?: RedactRule[] | RedactOptions | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. */
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;

@@ -101,13 +101,14 @@ describe('what never leaves the app', () => {
 		});
 	});
 
-	test('allow does not let through what never leaves, and says what it refused', () => {
+	test('allow lets a credential through by its exact name, and says which', () => {
 		const policy = makePolicy({ allow: ['password', 'X-Api-Key', 'cpf'] });
-		expect(policy.refused).toEqual(['password', 'X-Api-Key']);
-		expect(redact({ password: 1, 'X-Api-Key': 2, cpf: 3 }, policy)).toEqual({
-			password: REDACTED,
-			'X-Api-Key': REDACTED,
-			cpf: 3
+		expect(policy.released).toEqual(['password', 'X-Api-Key']);
+		expect(redact({ password: 1, 'X-Api-Key': 2, cpf: 3, old_password: 4 }, policy)).toEqual({
+			password: 1,
+			'X-Api-Key': 2,
+			cpf: 3,
+			old_password: REDACTED
 		});
 	});
 

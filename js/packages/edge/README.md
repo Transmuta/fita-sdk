@@ -56,9 +56,9 @@ Without a `waitUntil`, call `await fita.flush()` before returning.
 - **Flags:** `flag(name, fallback)` and `variant(name, fallback)` decide on the spot, with the same rules and the same result as every other Fita SDK. The rules are fetched on the first call and again after `flagsIntervalMs` (30 s), in the background, while the ones in memory keep answering; `await fita.ready()` waits for the first ones.
 - **The user:** `forUser(id, traits)` gives a client whose logs, errors, events and flags are that user's, on any runtime. `withUser(id, fn)` does the same through `AsyncLocalStorage` where the runtime has it (Vercel Edge; Workers with the `nodejs_als` flag).
 
-## What never leaves the app
+## What is hidden before it leaves the app
 
-Passwords, tokens, keys, `authorization` and cookies are replaced by `[redacted]` before anything is sent, in fields, in messages and in URLs, and no option sends them. More fields with `redact: ['badge', /^internal_/]`, and the last word with `beforeSend(item)`.
+Passwords, tokens, keys, `authorization` and cookies are replaced by `[redacted]` before anything is sent, in fields, in messages and in URLs. `true`, `false` and a count of tokens (`prompt_tokens: 812`) stay, and `redact: { allow: ['token_count'] }` lets an exact name through, in the clear (never `Bearer …` or a JWT). More fields with `redact: ['badge', /^internal_/]`, and the last word with `beforeSend(item)`.
 
 ## Configuration
 

@@ -507,11 +507,15 @@ describe('what never leaves, and what never breaks', () => {
 	};
 	const redact = JSON.parse(
 		readFileSync(new URL('../../../../contract/redact.json', import.meta.url), 'utf8')
-	) as { fields: Field[] };
+	) as { fields: Field[]; v2: { replaces: string[]; fields: Field[] } };
+	const fieldCases = [
+		...redact.fields.filter((c) => !redact.v2.replaces.includes(c.name)),
+		...redact.v2.fields
+	];
 
 	test('contract/redact.json (fields), each case with its options, through the whole client', async () => {
 		let checked = 0;
-		for (const { name, options, input, expected } of redact.fields) {
+		for (const { name, options, input, expected } of fieldCases) {
 			if (!input || typeof input !== 'object' || Array.isArray(input)) continue;
 			ingest.received.length = 0;
 			start({

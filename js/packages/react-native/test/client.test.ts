@@ -293,8 +293,11 @@ describe('what goes to Fita', () => {
 			input: unknown;
 			expected: unknown;
 		};
-		const R = contract<{ fields: Case[] }>('redact.json');
-		for (const { options, input, expected } of R.fields) {
+		const R = contract<{ fields: Case[]; v2: { replaces: string[]; fields: Case[] } }>(
+			'redact.json'
+		);
+		const cases = R.fields.filter((c) => !R.v2.replaces.includes(c.name));
+		for (const { options, input, expected } of [...cases, ...R.v2.fields]) {
 			if (!input || typeof input !== 'object' || Array.isArray(input)) continue;
 			sent = [];
 			const c = start({

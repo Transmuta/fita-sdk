@@ -11,6 +11,10 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - Requests to a health probe or the metrics scrape (`contract/routine.json`) no longer become traces or request metrics. `traceRoutine` (`FITA_TRACE_ROUTINE`) keeps them; `ignorePaths` (`FITA_IGNORE_PATHS`) adds paths.
 - A console line written alone as JSON becomes the log's message, level and fields, and pino and bunyan records also take `message` and `severity` (`contract/log-lines.json`).
 - Browser: every visit asks Fita (`GET /v1/browser`) what to pick up on its own. What the project chose in Fita for the console, unhandled errors, page views and Web Vitals wins over the code; what nobody chose follows the code. What the code sends (`info`, `captureError`, `track`) is never filtered.
+- Redaction by field name (`contract/redact.json`, version 2) hides less, and `redact.allow` releases more:
+  - `true`, `false` and a count of tokens (`hasPassword: true`, `prompt_tokens: 812`) now go out. To keep hiding one, name it in `redact: { fields: ['prompt_tokens'] }`.
+  - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` and `cardNumber` are still hidden, and `discard` and `cardinality` go out.
+  - `allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your `allow` list before updating**, because a `password` or `token` in it now goes out in the clear. `Bearer …` and a JWT never do.
 
 ### Added
 

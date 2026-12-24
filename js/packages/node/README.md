@@ -47,11 +47,13 @@ The SDK never takes the app down: if Fita is unreachable, the app carries on, an
 - **Function handlers (AWS Lambda):** `export const handler = wrapHandler(async (event, context) => …)`, from `@fita-sh/node/lambda`. Before the handler answers, it waits up to 2 s for what the invocation sent to reach Fita (the process can be frozen right after), sends an error that escapes as unhandled (`aws-lambda`) and throws it again. Each invocation is a request of its own.
 - **Serverless and scripts:** `await fita.flush()` at the end of the function, or `await fita.close()` at the end of the script. Without them, the SDK doesn't hold the process open: when it ends, it waits up to 2 s for what is left to send, even if Fita is unreachable.
 
-## What never leaves the app
+## What is hidden before it leaves the app
 
-Passwords, tokens, keys, `authorization` and cookies never leave the app: they become `[redacted]` before anything is sent, with no option to release them, by field name and also in the middle of a text (`?token=…`, `Bearer …`, a JWT). This includes an object the app writes into the text: in ``fita.info(`login ${JSON.stringify(body)}`)``, in `console.log(body)` or in an error's message, the value is hidden by the field name, with the same options.
+Passwords, tokens, keys, `authorization` and cookies become `[redacted]` before anything is sent, by field name and also in the middle of a text (`?token=…`, `Bearer …`, a JWT). This includes an object the app writes into the text: in ``fita.info(`login ${JSON.stringify(body)}`)``, in `console.log(body)` or in an error's message, the value is hidden by the field name, with the same options.
 
-CPF and CNPJ (the Brazilian taxpayer ids) and card numbers also become `[redacted]` by default, and you can adjust that with `redact: { allow, patterns }`. An email the app writes in a log is sent, and the Fita dashboard masks it; to keep it from being sent, `redact: ['email']` hides the field, and `beforeSend` changes the text.
+What can't be a secret stays: `hasPassword: true`, and a count of tokens (`prompt_tokens: 812`, `maxTokens: 4096`). To let another field through, name it exactly: `redact: { allow: ['token_count'] }`. Its value then goes to Fita in the clear, and the SDK warns once when the name is a credential's. `Bearer …` and a JWT are hidden even then. Fita masks fields by name on its side too: let the same field through there, in the project's Logs, under "O que guardar".
+
+CPF and CNPJ (the Brazilian taxpayer ids) and card numbers also become `[redacted]` by default, by field name and by format; `patterns: false` turns off the search by format. An email the app writes in a log is sent, and the Fita dashboard masks it; to keep it from being sent, `redact: ['email']` hides the field, and `beforeSend` changes the text.
 
 The full documentation is at https://fita.sh/docs/sdk.
 
