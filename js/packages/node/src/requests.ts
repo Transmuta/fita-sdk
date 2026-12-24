@@ -5,20 +5,19 @@
  *
  * **The address never becomes a label**, only the route (`/orders/:id`): the address has the id of each order, would
  * make one series per request and would take to Fita what the user typed in it. Express gives the route in the
- * request itself, and the template of where the router is mounted is read from the router; Fastify, Koa and Hono,
- * through each one's integration; with no route, the label doesn't go.
+ * request itself, and the template of where the router is mounted is read from the router; Next leaves the route it
+ * matched on the request; Fastify, Koa and Hono, through each one's integration; with no route, the label doesn't go.
  */
 
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 
+import { frameworkRoute, ROUTE } from '../../shared/src/route.ts';
 import { isIgnoredPath } from '../../shared/src/routine.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import { requestLabels } from './metrics.ts';
 import type { Recorder } from './runtime.ts';
 
 const START = 'http.server.request.start';
-/** The route the framework's integration found out, attached to the Node request. */
-const ROUTE: unique symbol = Symbol.for('fita.sh/node/route') as never;
 
 type Request = {
 	method?: unknown;
@@ -151,7 +150,8 @@ export const routeOfRequest = (request: unknown): string | undefined =>
 		: undefined;
 
 function routeOf(request: Request): string | undefined {
-	if (typeof request[ROUTE] === 'string') return request[ROUTE];
+	const given = frameworkRoute(request);
+	if (given) return given;
 	const path = request.route?.path;
 	if (typeof path !== 'string') return undefined;
 	let mount = '';

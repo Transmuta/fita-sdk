@@ -29,6 +29,7 @@ import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 
+import { frameworkRoute } from '../../shared/src/route.ts';
 import { messageOf } from '../../shared/src/safe.ts';
 import { registry, STARTED } from '../../shared/src/tracing-link.ts';
 import {
@@ -96,7 +97,15 @@ function instrument(provider: TracerProvider, given: Instrumentation[] | undefin
 		: installedInstrumentations();
 	// one per name: the one in the app's list wins over the one found automatically
 	const byName = new Map<string, Instrumentation>();
-	for (const one of [new HttpInstrumentation(), new UndiciInstrumentation(), ...extra])
+	// the request's span gets the route the framework left on the Node request (SvelteKit, Nuxt, Next…), which
+	// OpenTelemetry alone only knows from Express: without it, Fita names the request by its method
+	const http = new HttpInstrumentation({
+		applyCustomAttributesOnSpan: (span, request) => {
+			const route = frameworkRoute(request);
+			if (route) span.setAttribute('http.route', route);
+		}
+	});
+	for (const one of [http, new UndiciInstrumentation(), ...extra])
 		if (one?.instrumentationName) byName.set(one.instrumentationName, one);
 	const stops = [...byName].map(([name, one]) => {
 		try {

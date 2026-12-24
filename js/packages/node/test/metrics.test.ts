@@ -447,6 +447,32 @@ describe('the request metrics', () => {
 		]);
 	});
 
+	test('Next: the route Next matched, from what it leaves on the Node request; its own 404 page is no route', async () => {
+		start();
+		// what `next start` leaves on the request (`NextInternalRequestMeta`), read only when the response closes
+		const META = Symbol.for('NextInternalRequestMeta');
+		const pages: Record<string, string> = {
+			'/orders/7': '/orders/[id]',
+			'/nowhere': '/_not-found'
+		};
+		const url = await listen((req: any, res: any) => {
+			const pathname = pages[req.url];
+			req[META] = {
+				invokePath: req.url,
+				...(pathname ? { match: { definition: { pathname } } } : {})
+			};
+			res.statusCode = pathname === '/_not-found' ? 404 : 200;
+			res.end();
+		});
+		for (const path of ['/orders/7', '/nowhere', '/plain']) await (await fetch(url + path)).text();
+		expect(
+			(await requests()).map((r: any) => [r['http.route'], r['http.response.status_code']])
+		).toEqual([
+			['/orders/[id]', '200'],
+			[undefined, '404']
+		]);
+	});
+
 	test('after close, later requests are not measured', async () => {
 		start();
 		const url = await listen((_q: unknown, res: any) => res.end());

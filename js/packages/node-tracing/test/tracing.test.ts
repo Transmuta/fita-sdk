@@ -13,6 +13,7 @@ const namesApp = fileURLToPath(new URL('./fixtures/names.mjs', import.meta.url))
 const pgApp = fileURLToPath(new URL('./fixtures/pg.mjs', import.meta.url));
 const routineApp = fileURLToPath(new URL('./fixtures/routine.mjs', import.meta.url));
 const liveApp = fileURLToPath(new URL('./fixtures/live-binding.mjs', import.meta.url));
+const routeApp = fileURLToPath(new URL('./fixtures/route.mjs', import.meta.url));
 const register = fileURLToPath(new URL('../dist/register.js', import.meta.url));
 
 type Attr = { key: string; value: Record<string, unknown> };
@@ -139,6 +140,22 @@ describe('real tracing', () => {
 		expect(line).toMatchObject({ message: 'inside the request', trace_id: server!.traceId });
 		const event = JSON.parse((await ingest.waitFor('/api/1/envelope/'))[0]!.body.split('\n')[2]!);
 		expect(event.contexts.trace.trace_id).toBe(server!.traceId);
+	}, 30_000);
+
+	test("the request's span carries the route the framework left on the request, never the filled-in path", async () => {
+		const result = await run(['--import', register, routeApp], { FITA_SAMPLE_RATE: '1' });
+		expect(result.stderr).toBe('');
+		expect(result.stdout.trim()).toBe('true');
+		const servers = (await receivedSpans()).filter((s) => s.kind === 2);
+		expect(
+			servers
+				.map((s) => [attr(s, 'url.path') ?? attr(s, 'http.target'), attr(s, 'http.route')])
+				.sort()
+		).toEqual([
+			['/orders/7', '/orders/:id'],
+			['/plain', undefined],
+			['/shop/88231', '/shop/[item]']
+		]);
 	}, 30_000);
 
 	test("in the app's own OpenTelemetry, fitaSpanProcessor sends the spans linked to the flag, the user and the log", async () => {
