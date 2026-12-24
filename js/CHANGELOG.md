@@ -20,6 +20,8 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 
 - `@fita-sh/edge`, for Cloudflare Workers, Vercel Edge and Deno: logs, errors, events and flags decided from the rules, through the request's `waitUntil`. An error that escapes `withFita` goes with the request's method, not its path.
 - SvelteKit hooks in `@fita-sh/node`.
+- The browser's half of the frameworks, in `@fita-sh/browser`: what SvelteKit, Nuxt and Next catch while rendering or navigating in the browser never escaped to the page, so it was never sent. `@fita-sh/browser/sveltekit` (the client `handleError`), `@fita-sh/browser/nuxt` (`fitaNuxt`, through Nuxt's `vue:error` and `app:error`) and `@fita-sh/browser/next` (`captureBoundaryError`, in `app/error.tsx` and `app/global-error.tsx`) send it once, as unhandled, with the route's template in place of the page's address. Answers the site chose (a 404) stay out, and so does the browser's copy of a Next server error, which the server sends.
+- Nuxt in `@fita-sh/node`: `fitaNitro`, in a Nitro plugin, sends the errors Nitro catches with the method and the route, names the request by its route in the request duration, and with `user`, runs the request as that user; `fitaNuxtPage` gives it the page's route.
 - `fita.withFields(fields, fn)`, and a trail of the request's last 50 steps (breadcrumbs) on its errors (`contract/breadcrumbs.json`); `breadcrumbs: false` turns it off. An outgoing request's URL goes without the query, and its path without what can be a secret (a webhook or bot path, a token, an e-mail, an id); `breadcrumbs: { fullPaths: true }` keeps the path whole.
 - `ignoreErrors`, as in Sentry (`contract/ignore_errors.json`).
 - `fita.span(name, fn, attributes)`, with `@fita-sh/node-tracing`.
@@ -37,10 +39,13 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - Errors go several at a time (up to 20 requests on the server, 4 on a device). Fita answers an error once it is stored, about a second later, and one at a time a burst was lost when the process ended (`contract/sending.json`).
 - The address of an outgoing request goes to its span with the path cleaned as in the breadcrumbs: a webhook or bot path, a token, an e-mail or an id in it becomes `[redacted]`. `breadcrumbs: { fullPaths: true }` keeps it whole. The path of the requests the app receives stays.
 - A BullMQ job continues the trace of the request that queued it.
+- Next: the request duration carries the route Next matched (`/orders/[id]`), read from what `next start` keeps on the request. Before, Next's requests had no route.
+- With `@fita-sh/node-tracing`, the request's span carries the route the framework gave (SvelteKit, Nuxt, Fastify, Koa, Hono, Next), so the trace goes by its route and not only by its method.
 
 ### Fixed
 
 - Only the instrumented modules are wrapped, so SvelteKit apps answer with tracing on.
+- SvelteKit: `fitaHandleError` without the app's own hook printed nothing; it now prints the error's stack, as SvelteKit's hook does.
 - A probe's spans are dropped by span, never by trace id: a made-up `traceparent` no longer hides later requests.
 - Browser: Fita's answer is applied even when one of its parts fails to apply.
 - Browser: a breadcrumb's URL path goes without what can be a secret, as on the server: a webhook or bot path whole (Slack, Discord, Telegram, Teams), and a segment that looks like a token, a key, an e-mail or an id, on the site or outside it.

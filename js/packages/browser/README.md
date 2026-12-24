@@ -26,6 +26,46 @@ fita.track('purchased', { revenue: 129.9, order: 88231 });
 - **Privacy:** what the user types is never sent (a click sends the text of the button or link, and nothing from inside `data-fita-block`); passwords, tokens, `Bearer …`, JWTs, card numbers and Brazilian documents (CPF and CNPJ) become `[redacted]` before sending, also in URLs, in an object the site writes into a text (a `JSON.stringify` in the message) and in the texts of the session replay. The `redact` option applies to all of it.
 - **The secret key is rejected:** it cannot be in the code of a page.
 
+## Frameworks
+
+SvelteKit, Nuxt and Next catch what breaks while rendering or navigating in the browser, show their error page, and only write the error to the console: it never escapes to the page, so the SDK alone doesn't see it. Each one has a path of the package that hands it over, and none brings the framework (it belongs to the site). The error goes once, as unhandled, and only when it is a failure: an answer the site chose (SvelteKit's `error(404)`, a `createError` with a 3xx or 4xx in Nuxt, Next's `notFound()`) stays out. It carries the route's template (`/orders/[id]`) in place of the page's address; without a route, no address goes. The steps before it keep the pages' paths, as for any error on the page. Turning the unhandled errors off in Fita turns these off too. The server's half of each is in `@fita-sh/node`.
+
+| Framework | How                                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SvelteKit | `export const handleError = fitaHandleError(fita, yourHandleError)` in `src/hooks.client.ts`, from `@fita-sh/browser/sveltekit` (yours is optional) |
+| Nuxt      | `fitaNuxt(fita, nuxtApp)` inside `defineNuxtPlugin` in `plugins/fita.client.ts`, from `@fita-sh/browser/nuxt`                                       |
+| Next      | `captureBoundaryError(fita, error, { route })` in the effect of `app/error.tsx` and `app/global-error.tsx`, from `@fita-sh/browser/next`            |
+
+**SvelteKit:** your `handleError` still decides what the page shows; without one, the error is written to the console, as SvelteKit's own hook does.
+
+**Nuxt:** it listens to Nuxt's `vue:error` and `app:error` hooks, and leaves Vue's `errorHandler`, Nuxt's error page and the console as they were.
+
+```ts
+// plugins/fita.client.ts
+import { fita } from '@fita-sh/browser';
+import { fitaNuxt } from '@fita-sh/browser/nuxt';
+
+export default defineNuxtPlugin((nuxtApp) => {
+	fita.init({ key: useRuntimeConfig().public.fitaKey });
+	fitaNuxt(fita, nuxtApp);
+});
+```
+
+**Next:** in each error boundary, as `@sentry/nextjs` documents with `captureException`. An error with a `digest` broke on the server, and the browser only gets a copy without its stack: `onRequestError` of `@fita-sh/node/next` already sent it, so it stays out. Next doesn't tell the browser the route's template: give it in `route`, or no address goes.
+
+```tsx
+// app/orders/[id]/error.tsx (and app/global-error.tsx)
+'use client';
+import { useEffect } from 'react';
+import { fita } from '@fita-sh/browser';
+import { captureBoundaryError } from '@fita-sh/browser/next';
+
+export default function OrderError({ error }: { error: Error & { digest?: string } }) {
+	useEffect(() => captureBoundaryError(fita, error, { route: '/orders/[id]' }), [error]);
+	return <h1>Something broke</h1>;
+}
+```
+
 ## Stack traces in your own source code
 
 When a bundler builds your site or server, the error's stack arrives with the names and lines of the minified file. Upload the source map in the build, with Sentry's plugins for Vite and webpack (or with `sentry-cli sourcemaps inject` and `upload`), pointing to Fita's host and using the **secret** key, which stays only in CI:

@@ -9,20 +9,21 @@ other languages copy the Node SDK), **later** (wait for someone to ask) or **no*
 
 ## What is already on par
 
-| Area                                                                                                               | Fita                         | Compared with                                              |
-| ------------------------------------------------------------------------------------------------------------------ | ---------------------------- | ---------------------------------------------------------- |
-| Logs with fields, levels, batching, gzip, retries with `Retry-After`, the queue capped by size                     | yes                          | @logtail/node                                              |
-| Burst cap (10,000 logs per 5 s, a summary of what was dropped)                                                     | yes, `contract/burst.json`   | @logtail/node `burstProtection*`                           |
-| Console capture and the pino, winston and bunyan bridges                                                           | yes                          | @logtail/winston, @logtail/pino                            |
-| Errors as Sentry envelopes, the `cause` chain, debug ids for source maps, the same error sent once                 | yes                          | @sentry/node                                               |
-| Uncaught exceptions and unhandled rejections, flush before the process exits                                       | yes                          | @sentry/node `onUncaughtException`, `onUnhandledRejection` |
-| Request metrics with the route template, runtime metrics, the event loop                                           | yes                          | @sentry/node (spans), Better Stack collector               |
-| Tracing through OpenTelemetry with the installed instrumentations                                                  | yes, `@fita-sh/node-tracing` | @sentry/node (OpenTelemetry inside)                        |
-| Express, Fastify, Koa, Hono, Nest, Next and SvelteKit                                                              | yes                          | @sentry/node, @sentry/nextjs, @sentry/sveltekit            |
-| Edge runtimes (Workers, Vercel Edge, Deno)                                                                         | yes, `@fita-sh/edge`         | @sentry/cloudflare, @logtail/edge                          |
-| `identify`, `track`, flags evaluated locally from the rules, cohorts asked to the API, one exposure per user a day | yes                          | posthog-node with `personalApiKey`                         |
-| Redaction that the app can't turn off for secrets, and `beforeSend`                                                | yes                          | Sentry `beforeSend` + `sendDefaultPii`, Logtail middleware |
-| The proxy from the environment (`NODE_USE_ENV_PROXY` / `--use-env-proxy`)                                          | yes                          | Sentry `proxy`                                             |
+| Area                                                                                                               | Fita                         | Compared with                                                 |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------- | ------------------------------------------------------------- |
+| Logs with fields, levels, batching, gzip, retries with `Retry-After`, the queue capped by size                     | yes                          | @logtail/node                                                 |
+| Burst cap (10,000 logs per 5 s, a summary of what was dropped)                                                     | yes, `contract/burst.json`   | @logtail/node `burstProtection*`                              |
+| Console capture and the pino, winston and bunyan bridges                                                           | yes                          | @logtail/winston, @logtail/pino                               |
+| Errors as Sentry envelopes, the `cause` chain, debug ids for source maps, the same error sent once                 | yes                          | @sentry/node                                                  |
+| Uncaught exceptions and unhandled rejections, flush before the process exits                                       | yes                          | @sentry/node `onUncaughtException`, `onUnhandledRejection`    |
+| Request metrics with the route template, runtime metrics, the event loop                                           | yes                          | @sentry/node (spans), Better Stack collector                  |
+| Tracing through OpenTelemetry with the installed instrumentations                                                  | yes, `@fita-sh/node-tracing` | @sentry/node (OpenTelemetry inside)                           |
+| Express, Fastify, Koa, Hono, Nest, Next, SvelteKit and Nuxt on the server                                          | yes                          | @sentry/node, @sentry/nextjs, @sentry/sveltekit, @sentry/nuxt |
+| SvelteKit, Nuxt and Next in the browser (the errors the framework catches)                                         | yes, `@fita-sh/browser`      | @sentry/sveltekit, @sentry/nuxt, @sentry/nextjs               |
+| Edge runtimes (Workers, Vercel Edge, Deno)                                                                         | yes, `@fita-sh/edge`         | @sentry/cloudflare, @logtail/edge                             |
+| `identify`, `track`, flags evaluated locally from the rules, cohorts asked to the API, one exposure per user a day | yes                          | posthog-node with `personalApiKey`                            |
+| Redaction that the app can't turn off for secrets, and `beforeSend`                                                | yes                          | Sentry `beforeSend` + `sendDefaultPii`, Logtail middleware    |
+| The proxy from the environment (`NODE_USE_ENV_PROXY` / `--use-env-proxy`)                                          | yes                          | Sentry `proxy`                                                |
 
 ## Gaps
 
@@ -62,6 +63,19 @@ other languages copy the Node SDK), **later** (wait for someone to ask) or **no*
 | `$set_once`                                      | Traits that don't overwrite                                                                                   | **later.**                                                                                                                                                                                                                                                                                                                                                                                             |
 | `disableGeoip`                                   | Geolocation from the server's IP                                                                              | **no**: server events don't get geolocated in Fita.                                                                                                                                                                                                                                                                                                                                                    |
 
+## The frameworks
+
+Checked against @sentry/sveltekit, @sentry/nuxt and @sentry/nextjs, each with a real app built and served as in
+production (`e2e/sveltekit.sh`, `e2e/nuxt.sh`, `e2e/next.sh`), the browser in a real Chromium.
+
+| Framework | Server                                                                                                                                                                                                                                                                   | Browser                                                                                                                                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SvelteKit | **done**: `fitaHandle` (the route id, the user) and `fitaHandleError` (only the unexpected error, with the route id).                                                                                                                                                    | **done**: `fitaHandleError` from `@fita-sh/browser/sveltekit`, the client hook, with the same rule.                                                                                             |
+| Nuxt      | **done**: `fitaNitro` (Nitro's `error` hook, the matched route, the user by wrapping h3's handler, as Sentry does) and `fitaNuxtPage` (the page's route, which Nitro only knows as `/**`). Nitro 2 only; Nuxt 5's Nitro 3 is not covered yet.                            | **done**: `fitaNuxt`, through `vue:error` and `app:error`, as Sentry does; the route from the page's file.                                                                                      |
+| Next      | **done**: `onRequestError`; the request duration takes the route Next keeps on the request (its internal state, read only); tracing works under Next's bundling, with Next's own spans in the trace. No hook around every request: the user is `withUser` in each route. | **done**: `captureBoundaryError` in `error.tsx` and `global-error.tsx`; the copy of a server error (with a `digest`) stays out. Next doesn't tell the browser the route: the boundary gives it. |
+
+What stays open: Nuxt on Nitro 3 (Nuxt 5, in alpha), where the h3 app is `nitroApp.h3`; a Vue app without Nuxt, and React without Next, which have no helper yet; and the Pages Router of Next (`_error.js`), which no helper covers.
+
 ## Done in this round
 
 - Burst cap in `@fita-sh/node` and `@fita-sh/edge`, with `contract/burst.json`.
@@ -76,6 +90,8 @@ other languages copy the Node SDK), **later** (wait for someone to ask) or **no*
   through the Sentry check-in, and `getBrowserFlags` with the browser's `bootstrap`.
 - Errors from Express, Fastify, Koa, Hono, Nest and Next carry the route's template, never the filled-in address;
   without a known route, only the method goes.
+- The frameworks in the browser (SvelteKit, Nuxt, Next) and Nuxt on the server, above; Next's route in the request
+  duration, and the framework's route on the request's span.
 
 Server gaps found in this round, closed on Fita's side and live from its next deploy: `GET /v1/flags/rules` now says
 which flags are for the browser (`client_side`), so `getBrowserFlags()` gives none against an older Fita;

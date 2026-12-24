@@ -71,7 +71,7 @@ The SDK adds up in the process and sends one point per combination of labels eve
 
 Automatic, with OpenTelemetry's names:
 
-- **requests:** `http.server.request.duration`, in seconds, by method, route and status, with no need for tracing. The route is the template (`/orders/:id`), and the address is never sent. Express gives it by itself, with the template of where the router is mounted (with `router` before 2.3, in Express 5, only the route's template); Fastify, Koa (with `@koa/router`) and Hono, through the integration below (in Hono 5, `fitaHono(fita, { routePath })`, with the `routePath` from `hono/route`). Node's HTTP/2 is not measured;
+- **requests:** `http.server.request.duration`, in seconds, by method, route and status, with no need for tracing. The route is the template (`/orders/:id`), and the address is never sent. Express gives it by itself, with the template of where the router is mounted (with `router` before 2.3, in Express 5, only the route's template), and so does Next (`next start`), from the route it keeps on the request; Fastify, Koa (with `@koa/router`), Hono, SvelteKit and Nuxt, through the integration below (in Hono 5, `fitaHono(fita, { routePath })`, with the `routePath` from `hono/route`). With tracing on, the request's span gets the same route. Node's HTTP/2 is not measured;
 - **the process:** `process.cpu.utilization`, `process.memory.usage`, `v8js.memory.heap.used`, `v8js.gc.duration`, `nodejs.eventloop.utilization` and `nodejs.eventloop.delay.p99`. In a function (Lambda, Vercel), they are not sent.
 
 Metrics count towards the plan's GB, at 30 bytes per point (a distribution, one point per bucket): the process metrics take about 50 MB a month per process, and each route in use, up to 20 MB. `metrics: 'app'` (or `FITA_METRICS=app`) keeps only those from `fita.metric`, and `off` turns them all off.
@@ -90,8 +90,9 @@ Each integration is a path of the package, which only loads when the app imports
 | Koa       | `app.use(fitaKoa())` as the first middleware, from `@fita-sh/node/koa`                                        |
 | Hono      | `app.use(fitaHono())` before the routes, from `@fita-sh/node/hono`                                            |
 | Nest      | `{ provide: APP_FILTER, useClass: FitaExceptionFilter }`, from `@fita-sh/node/nest`                           |
-| Next      | `onRequestError` in `instrumentation.ts`, from `@fita-sh/node/next` (only on the `nodejs` runtime)            |
+| Next      | `onRequestError` in `instrumentation.ts`, from `@fita-sh/node/next` (only on the `nodejs` runtime; below)     |
 | SvelteKit | `fitaHandle()` in `handle` and `fitaHandleError()` as `handleError`, from `@fita-sh/node/sveltekit` (below)   |
+| Nuxt      | `fitaNitro()` in a Nitro plugin and `fitaNuxtPage()` in a server plugin, from `@fita-sh/node/nuxt` (below)    |
 
 **SvelteKit** (2 and 3), in `src/hooks.server.ts`:
 
@@ -109,7 +110,45 @@ export const handle = sequence(
 export const handleError = fitaHandleError(fita, yourHandleError); // yours is optional
 ```
 
-`fitaHandle` names the request by its route id (`/orders/[id]`) in the request duration (with adapter-node, through `event.platform.req`), and with `user`, runs the request as that user: the logs, errors, events and flags inside carry them. `fitaHandleError` sends, once, the error SvelteKit didn't expect: in SvelteKit 3, the `unknown` kind (an `error()` of the app, a 404 or a validation failure are answers); in SvelteKit 2, a status of 500 or above. Then it calls yours and returns what it returns. For traces, turn on SvelteKit's own spans (`tracing: { server: true }` in the `sveltekit()` plugin of `vite.config`) and run with `--import @fita-sh/node-tracing/register`.
+`fitaHandle` names the request by its route id (`/orders/[id]`) in the request duration (with adapter-node, through `event.platform.req`), and with `user`, runs the request as that user: the logs, errors, events and flags inside carry them. `fitaHandleError` sends, once, the error SvelteKit didn't expect: in SvelteKit 3, the `unknown` kind (an `error()` of the app, a 404 or a validation failure are answers); in SvelteKit 2, a status of 500 or above. Then it calls yours and returns what it returns; without yours, it prints the error's stack, as SvelteKit's own hook does. For traces, turn on SvelteKit's own spans (`tracing: { server: true }` in the `sveltekit()` plugin of `vite.config`) and run with `--import @fita-sh/node-tracing/register`. The browser's half is `@fita-sh/browser/sveltekit`.
+
+**Nuxt** (4, on Nitro 2), in `server/plugins/fita.ts` and `plugins/fita.server.ts`:
+
+```ts
+// server/plugins/fita.ts
+import { fita } from '@fita-sh/node';
+import { fitaNitro } from '@fita-sh/node/nuxt';
+
+fita.init({ service: 'web' });
+
+export default defineNitroPlugin((nitroApp) =>
+	fitaNitro(fita, nitroApp, { user: async (event) => (await getUserSession(event)).user?.id })
+);
+```
+
+```ts
+// plugins/fita.server.ts: the page's route, which Nitro only knows as its catch-all
+import { fitaNuxtPage } from '@fita-sh/node/nuxt';
+
+export default defineNuxtPlugin((nuxtApp) => fitaNuxtPage(nuxtApp));
+```
+
+`fitaNitro` sends, once, the error Nitro caught, unless it is an answer the app chose (a 3xx or 4xx thrown with `createError`), with the method and the route (`/orders/:id`); an error h3 wrapped goes as your code threw it. It names the request by the route in the request duration: the server routes by the one Nitro matched, and the pages by the page's, with `fitaNuxtPage`. With `user`, the request runs as that user. It runs before your server middleware, so read the session from the request itself (the cookie, `getUserSession`), not from `event.context`. Nitro keeps the process up when an error escapes, as it does without Fita; the SDK still sends it. For traces, run the built server with `node --import @fita-sh/node-tracing/register .output/server/index.mjs`. The browser's half is `@fita-sh/browser/nuxt`.
+
+**Next** (App Router; checked on Next 16), in `instrumentation.ts`:
+
+```ts
+export async function register() {
+	if (process.env.NEXT_RUNTIME === 'nodejs') (await import('@fita-sh/node')).fita.init();
+}
+
+export async function onRequestError(...args: unknown[]) {
+	if (process.env.NEXT_RUNTIME === 'nodejs')
+		(await import('@fita-sh/node/next')).onRequestError(...(args as never));
+}
+```
+
+The error goes with the route's path (`/orders/[id]`), never the address. The request duration takes the route Next matched, from what `next start` keeps on the request (its internal state, read only: if a Next version stops keeping it, the route just doesn't go). Next has no hook around every request: run each route as its user with `fita.withUser`. Next bundles the server's code, and the SDK keeps one client per process however many copies it gets. For traces, start Next with the tracing loaded first: `NODE_OPTIONS='--import @fita-sh/node-tracing/register' next start`; Next's own spans (the route, the render) come in the same trace. On the Edge runtime, use `@fita-sh/edge`. The browser's half is `@fita-sh/browser/next`.
 
 Nest is the only one the SDK imports (Fita's filter extends Nest's), as an optional peer dependency: if you don't use Nest, nothing extra is installed.
 
