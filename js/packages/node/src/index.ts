@@ -7,6 +7,7 @@
 
 import type { Fita } from './types.ts';
 import { createClient } from './client.ts';
+import { VERSION } from './version.ts';
 
 export { toHtmlJson } from './html.ts';
 
@@ -15,6 +16,12 @@ export type { Labels, MetricOptions, MetricsMode, MetricType } from './metrics.t
 export type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
 export type { BatchOptions, Region } from '../../shared/src/options.ts';
 
-/** The process's client. */
-export const fita: Fita = createClient();
+/**
+ * The process's client: one, even when a bundler puts a copy of this package in each of its files. Next does, and
+ * the copy its routes got was never turned on: the one in `instrumentation.ts` was. Each version has its own, so
+ * two versions in the same app don't mix.
+ */
+const CLIENT = Symbol.for(`fita.sh/node/client@${VERSION}`);
+const shared = globalThis as { [CLIENT]?: Fita };
+export const fita: Fita = (shared[CLIENT] ??= createClient());
 export default fita;
