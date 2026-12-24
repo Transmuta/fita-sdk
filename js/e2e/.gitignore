@@ -1,3 +1,7 @@
-# what the SvelteKit app of the end-to-end scenario builds
+# what the framework apps of the end-to-end scenario build
 */build
 */.svelte-kit
+*/.next
+*/next-env.d.ts
+*/.nuxt
+*/.output

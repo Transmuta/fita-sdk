@@ -18,6 +18,7 @@ export default defineConfig({
 		'src/hono.ts',
 		'src/next.ts',
 		'src/sveltekit.ts',
+		'src/nuxt.ts',
 		'src/lambda.ts'
 	],
 	deps: { neverBundle: [/^@nestjs\//] },

@@ -7,6 +7,9 @@ generated
 packages/react-native/e2e/android
 packages/react-native/e2e/ios
 packages/react-native/android/build
-# what the SvelteKit app of the end-to-end scenario builds
+# what the framework apps of the end-to-end scenario build
 e2e/*/build
 e2e/*/.svelte-kit
+e2e/*/.next
+e2e/*/.nuxt
+e2e/*/.output

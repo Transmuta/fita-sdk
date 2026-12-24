@@ -49,7 +49,9 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
           cache-dependency-path: js/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      # only the packages: the end-to-end apps (SvelteKit, Next, Nuxt, workerd) aren't tested here, and Nuxt asks for a
+      # newer Node 22 than the minimum this job checks
+      - run: pnpm install --frozen-lockfile --filter './packages/*'
       - run: pnpm check
       - run: pnpm lint
       # the build comes first: the process tests run the built packages
@@ -105,7 +107,7 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: js/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter './packages/*'
       - run: pnpm --filter @fita-sh/node-tracing update --latest '@opentelemetry/*' import-in-the-middle
       - name: the versions tested
         run: pnpm --filter @fita-sh/node-tracing list '@opentelemetry/*' import-in-the-middle

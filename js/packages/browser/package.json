@@ -20,6 +20,10 @@
 			"types": "./dist/sveltekit.d.ts",
 			"default": "./dist/sveltekit.js"
 		},
+		"./nuxt": {
+			"types": "./dist/nuxt.d.ts",
+			"default": "./dist/nuxt.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"files": [
