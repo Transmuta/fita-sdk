@@ -17,11 +17,20 @@ import type { Visit } from './visit.ts';
 
 const SDK = { name: 'fita-sh.browser', version: VERSION };
 
+/** The framework that caught an unhandled error, and the route's template it happened in. */
+export type Caught = { mechanism: string; route: string | undefined };
+
 /**
  * Sends the error and returns the event's id; an error already sent returns its earlier id. `handled`: the site handled
- * it (`captureError`).
+ * it (`captureError`). `caught`: a framework caught it (`internal.ts`); it goes with the route's template in place of
+ * the page's address.
  */
-export type Capture = (error: unknown, handled: boolean, fields?: Fields) => string;
+export type Capture = (
+	error: unknown,
+	handled: boolean,
+	fields?: Fields,
+	caught?: Caught
+) => string;
 
 export function createCapture(
 	c: Config,
@@ -32,16 +41,18 @@ export function createCapture(
 	outbox: Outbox
 ): Capture {
 	const sent = createSentErrors();
-	return (error, handled, fields) => {
+	return (error, handled, fields, caught) => {
 		const before = sent.idOf(error);
 		if (before) return before;
 		const id = eventId();
 		sent.remember(error, id);
 		const values = exceptionValues(error, c.policy);
 		const last = values.at(-1);
-		if (last)
-			Object.assign(last, { mechanism: { type: handled ? 'generic' : 'onerror', handled } });
+		const type = handled ? 'generic' : (caught?.mechanism ?? 'onerror');
+		if (last) Object.assign(last, { mechanism: { type, handled } });
 		const crumbs = trail.values();
+		// a framework's error goes with the route's template, never the filled-in address; without a route, none
+		const url = caught ? caught.route : location.href;
 		recording.error(last?.value ?? '', handled);
 		const data = {
 			event_id: id,
@@ -52,7 +63,7 @@ export function createCapture(
 			exception: { values },
 			tags: { service: c.service, ...flags.seen() },
 			extra: fields && typeof fields === 'object' ? readFields(fields) : {},
-			request: { url: location.href },
+			...(url ? { request: { url } } : {}),
 			sdk: SDK,
 			...(c.release ? { release: c.release } : {}),
 			...(visit.person && visit.consented ? { user: { id: visit.person.id } } : {}),

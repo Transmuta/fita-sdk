@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
+import { browserKey, checkCaught, inBrowser } from '../browser.mjs';
+
 const here = fileURLToPath(new URL('.', import.meta.url));
 const register = fileURLToPath(
 	new URL('../../packages/node-tracing/dist/register.js', import.meta.url)
@@ -21,9 +23,19 @@ const port = await new Promise((resolve) => {
 	});
 });
 const base = `http://127.0.0.1:${port}`;
+const page = browserKey();
 const server = spawn(process.execPath, ['--import', register, 'build/index.js'], {
 	cwd: here,
-	env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', ORIGIN: base },
+	env: {
+		...process.env,
+		PORT: String(port),
+		HOST: '127.0.0.1',
+		ORIGIN: base,
+		// what the page's SDK gets (src/hooks.client.js): the public key, never the secret one
+		PUBLIC_FITA_KEY: page.key,
+		PUBLIC_FITA_HOST: page.host,
+		PUBLIC_FITA_RELEASE: process.env.FITA_RELEASE ?? ''
+	},
 	stdio: ['ignore', 'inherit', 'inherit']
 });
 const exited = new Promise((resolve) => server.on('exit', (code) => resolve(code)));
@@ -88,6 +100,28 @@ const json = async (path) => {
 	}
 };
 problems.push(...((await json('/v1/problems')) ?? []));
+
+// in the browser: a navigation whose load breaks there, and one to the app's error(404), which is an answer
+const run = process.env.FITA_RELEASE ?? '';
+const { errors, warnings } = await inBrowser(`${base}/shop`, async (tab) => {
+	await tab.click('a[href="/shop/88231"]');
+	await tab.waitForSelector('#error');
+	expect('the page that broke shows', await tab.textContent('#error'), '500 Something broke');
+	await tab.goto(`${base}/shop`);
+	await tab.click('a[href="/shop/missing"]');
+	await tab.waitForSelector('#error');
+	expect('the missing item shows', await tab.textContent('#error'), '404 No such item');
+});
+problems.push(
+	...checkCaught(errors, {
+		message: `client crashed ${run}`,
+		mechanism: 'sveltekit',
+		route: '/shop/[item]',
+		address: '88231'
+	})
+);
+if (warnings.length) problems.push(`the SDK warned on the page's console: ${warnings.join(' | ')}`);
+
 expect('close', (await json('/v1/close'))?.closed, true);
 server.kill('SIGTERM');
 await exited;

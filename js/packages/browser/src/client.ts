@@ -31,6 +31,7 @@ import { fetchTransport, type Transport } from '../../shared/src/transport.ts';
 import { readConfig, type Config } from './config.ts';
 import { short, Trail } from './crumbs.ts';
 import { createCapture, type Capture } from './errors.ts';
+import { INTERNAL, type Internal } from './internal.ts';
 import { createFlags, type Flags } from './flags.ts';
 import { Gate } from './gate.ts';
 import { watchNetwork } from './network.ts';
@@ -278,7 +279,7 @@ export function createClient(
 		if (pageviews) sendPageview(gate);
 	}
 
-	return {
+	const api: Fita = {
 		init(o) {
 			guard.run('init', undefined, () => {
 				if (sdk || closed) {
@@ -400,4 +401,17 @@ export function createClient(
 			return done;
 		}
 	};
+
+	const internal: Internal = {
+		capture: (error, mechanism, route) =>
+			guard.run(mechanism, undefined, () => {
+				const on = live();
+				on?.gate.auto(
+					{ kind: 'errors' },
+					() => void on.capture(error, false, undefined, { mechanism, route })
+				);
+			})
+	};
+	Object.defineProperty(api, INTERNAL, { value: internal });
+	return api;
 }

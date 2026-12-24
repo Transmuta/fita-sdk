@@ -227,6 +227,9 @@ importers:
 
   e2e/sveltekit:
     dependencies:
+      '@fita-sh/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
       '@fita-sh/node':
         specifier: workspace:*
         version: link:../../packages/node

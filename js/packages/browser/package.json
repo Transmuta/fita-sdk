@@ -1,7 +1,7 @@
 {
 	"name": "@fita-sh/browser",
 	"version": "0.2.0",
-	"description": "The Fita SDK for the browser: product analytics, errors, logs and feature flags, with the public key.",
+	"description": "The Fita SDK for the browser: product analytics, errors, logs and feature flags, with the public key, and the error hooks of SvelteKit, Nuxt and Next.",
 	"license": "MIT",
 	"type": "module",
 	"repository": {
@@ -15,6 +15,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
+		},
+		"./sveltekit": {
+			"types": "./dist/sveltekit.d.ts",
+			"default": "./dist/sveltekit.js"
 		},
 		"./package.json": "./package.json"
 	},
