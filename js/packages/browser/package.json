@@ -24,6 +24,10 @@
 			"types": "./dist/nuxt.d.ts",
 			"default": "./dist/nuxt.js"
 		},
+		"./next": {
+			"types": "./dist/next.d.ts",
+			"default": "./dist/next.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"files": [

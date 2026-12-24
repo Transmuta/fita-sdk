@@ -35,7 +35,9 @@ export async function drive({ cwd, args, env = () => ({}), browser, survives = f
 	const mode = process.argv[2];
 	const port = await freePort();
 	const base = `http://127.0.0.1:${port}`;
-	const server = spawn(process.execPath, ['--import', register, ...args], {
+	// `{port}` in the arguments is the port chosen here
+	const argv = args.map((arg) => (arg === '{port}' ? String(port) : arg));
+	const server = spawn(process.execPath, ['--import', register, ...argv], {
 		cwd,
 		env: {
 			...process.env,

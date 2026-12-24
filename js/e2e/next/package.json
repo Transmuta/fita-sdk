@@ -1,0 +1,20 @@
+{
+	"name": "fita-e2e-next",
+	"private": true,
+	"type": "module",
+	"description": "The end-to-end scenario (e2e/README.md) in a Next app (App Router) built with `next build` and run with `next start`, as a customer's app runs: @fita-sh/node in instrumentation.ts, @fita-sh/node-tracing, and @fita-sh/browser with its error boundary helper.",
+	"scripts": {
+		"build": "next build"
+	},
+	"dependencies": {
+		"@fita-sh/browser": "workspace:*",
+		"@fita-sh/node": "workspace:*",
+		"@fita-sh/node-tracing": "workspace:*",
+		"@opentelemetry/api": "1.10.0"
+	},
+	"devDependencies": {
+		"next": "16.5.2",
+		"react": "19.2.9",
+		"react-dom": "19.2.9"
+	}
+}
