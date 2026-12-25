@@ -59,6 +59,7 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - Browser: a breadcrumb's URL path goes without what can be a secret, as on the server: a webhook or bot path whole (Slack, Discord, Telegram, Teams), and a segment that looks like a token, a key, an e-mail or an id, on the site or outside it.
 - Session replay page patterns are matched without a regular expression, so a pattern full of `*` can't freeze the page, and a path longer than 2,048 characters is not recorded.
 - Next: `fita` was off inside the routes when the bundler copied the package into them. There is one client per process and version, whatever the number of copies.
+- Browser: an error sent less than a second before the page went away (a click to another page, the tab closed) arrived twice. Chromium rejects the request still waiting for Fita's answer as the page leaves, and still delivers it because it has `keepalive`; the SDK took the rejection for a failure and sent it again on `pagehide`. A `keepalive` request without an answer now waits a task before going back to the queue: on a page that left, nothing runs after it, and on a page that stayed it is tried again as before.
 
 ## [0.2.0] - 2026-12-20
 
