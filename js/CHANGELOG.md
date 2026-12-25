@@ -51,7 +51,7 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 
 - Nuxt in the browser: a computed that throws while rendering, which Vue evaluates again on its way to the error page, went as two errors and two issues. The second, broken at the same line within a second, goes no more.
 - SvelteKit: a `user` function that returned a promise ran the request as the user `[object Promise]`.
-- The READMEs: Next's `instrumentation.ts` failed `next build`'s type check, and is now typed with `Instrumentation.onRequestError`; SvelteKit's tracing needs `@opentelemetry/api` installed in the app (with pnpm, the server stopped with `tracing_api_missing`); the browser's `host`, `service` and `release`, and where `fita.init` goes in SvelteKit and Next.
+- The READMEs: Next's `instrumentation.ts` failed `next build`'s type check, and is now typed with `Instrumentation.onRequestError`; SvelteKit's tracing needs `@opentelemetry/api` installed in the app (with pnpm, the server stopped with `tracing_api_missing`); Nuxt's `plugins/fita.server.ts`, written as an arrow that returns the call, failed Nuxt's type check (`nuxtApp`'s type comes from what the plugins return), and is now a body; the browser's `host`, `service` and `release`, and where `fita.init` goes in SvelteKit and Next.
 - Only the instrumented modules are wrapped, so SvelteKit apps answer with tracing on.
 - SvelteKit: `fitaHandleError` without the app's own hook printed nothing; it now prints the error's stack, as SvelteKit's hook does.
 - A probe's spans are dropped by span, never by trace id: a made-up `traceparent` no longer hides later requests.

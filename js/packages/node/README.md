@@ -133,7 +133,9 @@ export default defineNitroPlugin((nitroApp) =>
 // plugins/fita.server.ts: the page's route, which Nitro only knows as its catch-all
 import { fitaNuxtPage } from '@fita-sh/node/nuxt';
 
-export default defineNuxtPlugin((nuxtApp) => fitaNuxtPage(nuxtApp));
+export default defineNuxtPlugin((nuxtApp) => {
+	fitaNuxtPage(nuxtApp);
+});
 ```
 
 `fitaNitro` sends, once, the error Nitro caught, unless it is an answer the app chose (a 3xx or 4xx thrown with `createError`), with the method and the route (`/orders/:id`); an error h3 wrapped goes as your code threw it. It names the request by the route in the request duration: the server routes by the one Nitro matched, and the pages by the page's, with `fitaNuxtPage`. With `user`, the request runs as that user, as in SvelteKit: a promise is awaited before your server middleware runs, so read the session from the request itself (the cookie, `getUserSession`); a value that isn't there yet is read again when the request needs the user, so `(event) => event.context.user?.id` sees what your middleware puts there. Nitro keeps the process up when an error escapes, as it does without Fita; the SDK still sends it. For traces, run the built server with `node --import @fita-sh/node-tracing/register .output/server/index.mjs`. The browser's half is `@fita-sh/browser/nuxt`.

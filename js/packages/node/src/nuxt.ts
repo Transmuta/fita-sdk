@@ -103,7 +103,7 @@ export type NuxtAppServer = {
 
 /**
  * A Nuxt plugin's body, for the server (`plugins/fita.server.ts`:
- * `export default defineNuxtPlugin((nuxtApp) => fitaNuxtPage(nuxtApp))`): it tells `fitaNitro` the page's route
+ * `export default defineNuxtPlugin((nuxtApp) => { fitaNuxtPage(nuxtApp) })`): it tells `fitaNitro` the page's route
  * (`/orders/:id`, from the page's file), which Nitro alone only knows as its catch-all.
  */
 export function fitaNuxtPage(nuxtApp: NuxtAppServer): void {

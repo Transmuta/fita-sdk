@@ -21,4 +21,7 @@ export const fromContext: unknown = defineNitroPlugin((nitroApp) =>
 );
 
 // plugins/fita.server.ts
-export const page: unknown = defineNuxtPlugin((nuxtApp) => fitaNuxtPage(nuxtApp));
+// a body, not an expression: Nuxt types `nuxtApp` from what its plugins return, and the call's type would be circular
+export const page: unknown = defineNuxtPlugin((nuxtApp) => {
+	fitaNuxtPage(nuxtApp);
+});
