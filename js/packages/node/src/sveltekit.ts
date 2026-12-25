@@ -13,7 +13,9 @@
  *
  * - `handle` names the request by its route id (`/orders/[id]`, the same `http.route` SvelteKit's own OpenTelemetry
  *   spans carry) in the request duration, through the Node request adapter-node puts in `event.platform.req`; and, with
- *   `user`, runs the request as that user (`withUser`): the logs, errors, events and flags inside carry them.
+ *   `user`, runs the request as that user (`withUser`): the logs, errors, events and flags inside carry them. It goes
+ *   first in `sequence`, as `sentryHandle` does: `user` is read when the request first needs the user, so it sees what
+ *   the app's own `handle` puts in `locals` after it.
  * - `handleError` sends the error SvelteKit didn't expect, once: in SvelteKit 3, the `unknown` kind (the app's
  *   `error()`, the framework's 404 and a validation failure are answers, not failures); in SvelteKit 2, a status of 500
  *   or above. It goes with the method and the route id (`/orders/[id]`), never the filled-in path. Then it calls the app's
@@ -28,18 +30,33 @@ import { svelteKitFailure } from '../../shared/src/frameworks.ts';
 import type { Fita } from './types.ts';
 import { fita } from './index.ts';
 import { internalOf } from './internal.ts';
+import { asUser } from './request-user.ts';
 import { setRoute } from './requests.ts';
 
-/** The parts of SvelteKit's `RequestEvent` read here. */
+declare global {
+	/** SvelteKit's own namespace (`src/app.d.ts`), merged with the app's: the `locals` the `user` option reads. */
+	// eslint-disable-next-line @typescript-eslint/no-namespace
+	namespace App {
+		// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+		interface Locals {}
+	}
+}
+
+/**
+ * The parts of SvelteKit's `RequestEvent` read here. SvelteKit's own type (with the app's `App.Locals`) fits it, and the
+ * hooks are typed by it wherever SvelteKit gives them their type (in `sequence`, or as `Handle`).
+ */
 export type SvelteKitEvent = {
 	route?: { id?: string | null } | null;
 	url?: URL;
 	request?: Request;
-	locals?: Record<string, unknown>;
 	platform?: unknown;
 };
 
-type Resolve<E> = (event: E, options?: never) => Response | Promise<Response>;
+// A method's parameter is compared both ways: SvelteKit's `resolve`, which takes its own `RequestEvent`, fits this one
+type Resolve<E> = {
+	resolve(event: E, options?: never): Response | Promise<Response>;
+}['resolve'];
 type HandleInput<E> = { event: E; resolve: Resolve<E> };
 
 /** What `handleError` receives: SvelteKit 3's `{ kind, error, event }` or SvelteKit 2's `{ error, event, status }`. */
@@ -51,9 +68,17 @@ export type HandleErrorInput<E = SvelteKitEvent> = {
 	message?: string;
 };
 
+/** The id of the request's user: a value, nobody (`null`, `undefined`), or a promise of one. */
+type UserId = string | number | null | undefined;
+
 export type HandleOptions<E extends SvelteKitEvent = SvelteKitEvent> = {
-	/** The logged-in user's id (`event.locals.user?.id`): the request runs as them. Without it, as nobody. */
-	user?: ((event: E) => string | number | null | undefined) | undefined;
+	/**
+	 * The logged-in user's id (`event.locals.user?.id`): the request runs as them. Read when the request first needs
+	 * it (a log, an error, an event, a flag) and once more at its end, so it sees what your own `handle` puts in
+	 * `locals` after this one. A promise is awaited before the request goes on: then read the session from the request
+	 * itself (the cookie), not from `locals`. Without it, as nobody.
+	 */
+	user?: ((event: E) => UserId | Promise<UserId>) | undefined;
 };
 
 const read = <T>(fn: () => T): T | undefined => {
@@ -65,7 +90,7 @@ const read = <T>(fn: () => T): T | undefined => {
 };
 
 /** The `handle` hook: the route on the request duration, and the request as the app's user. */
-export function fitaHandle<E extends SvelteKitEvent>(
+export function fitaHandle<E extends SvelteKitEvent = SvelteKitEvent & { locals: App.Locals }>(
 	client: Fita = fita,
 	options: HandleOptions<E> = {}
 ): (input: HandleInput<E>) => Promise<Response> {
@@ -75,9 +100,8 @@ export function fitaHandle<E extends SvelteKitEvent>(
 			if (typeof route === 'string')
 				setRoute((event.platform as { req?: unknown } | undefined)?.req, route);
 		});
-		const user = options.user ? read(() => options.user!(event)) : undefined;
-		if (user === undefined || user === null || user === '') return resolve(event);
-		return client.withUser(user, () => resolve(event));
+		const user = options.user;
+		return asUser(client, user && (() => user(event)), () => resolve(event));
 	};
 }
 
@@ -87,16 +111,24 @@ function print(error: unknown): void {
 		if (e.stack) console.error(e.stack);
 }
 
-type AppHandleError<E> = (input: HandleErrorInput<E>) => unknown;
+/** Any `handleError`: the app's own, typed by SvelteKit (`HandleServerError`), or none. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyHandleError = (input: any) => unknown;
 
-/** The `handleError` hook: the unexpected error goes to Fita once, and the app's hook (if any) answers. */
-export function fitaHandleError<E extends SvelteKitEvent = SvelteKitEvent, R = unknown>(
+/** What the app's hook takes, or SvelteKit's shapes when it takes nothing. */
+type InputOf<H extends AnyHandleError> =
+	Parameters<H> extends [infer I, ...unknown[]] ? I : HandleErrorInput;
+
+/**
+ * The `handleError` hook: the unexpected error goes to Fita once, and the app's hook (if any) answers. It takes the
+ * type of the app's hook (`HandleServerError`, with the app's `App.Error`), as `@sentry/sveltekit` does.
+ */
+export function fitaHandleError<H extends AnyHandleError = (input: HandleErrorInput) => undefined>(
 	client: Fita = fita,
-	handleError?: (input: HandleErrorInput<E>) => R
-): (input: HandleErrorInput<E>) => Promise<Awaited<R> | undefined> {
-	return async function fitaHandleError(
-		input: HandleErrorInput<E>
-	): Promise<Awaited<R> | undefined> {
+	handleError?: H
+): (input: InputOf<H>) => Promise<Awaited<ReturnType<H>>> {
+	return async function fitaHandleError(given: InputOf<H>): Promise<Awaited<ReturnType<H>>> {
+		const input = given as HandleErrorInput;
 		const failure = read(() => svelteKitFailure(input)) === true;
 		read(() => {
 			if (!failure) return;
@@ -108,8 +140,8 @@ export function fitaHandleError<E extends SvelteKitEvent = SvelteKitEvent, R = u
 				path: read(() => event?.route?.id ?? undefined)
 			});
 		});
-		if (handleError) return (await (handleError as AppHandleError<E>)(input)) as Awaited<R>;
+		if (handleError) return (await handleError(input)) as Awaited<ReturnType<H>>;
 		if (failure) read(() => print(input.error));
-		return undefined;
+		return undefined as Awaited<ReturnType<H>>;
 	};
 }

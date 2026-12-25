@@ -211,6 +211,67 @@ describe('handle', () => {
 		]);
 	});
 
+	test("first in `sequence`, before the app's handle that sets the user: what comes after carries the user", async () => {
+		const handle = fitaHandle(client, {
+			user: (event) => (event.locals['user'] as { id: string } | undefined)?.id
+		});
+		const handleError = fitaHandleError(client);
+		const event = {
+			...eventOf('/orders/7', '/orders/[id]'),
+			locals: {} as Record<string, unknown>
+		};
+		const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			// `sequence(fitaHandle(…), auth)`: the app's own handle runs inside fitaHandle's `resolve`
+			await handle({
+				event,
+				resolve: async (e) => {
+					client.info('before the session is read');
+					e.locals['user'] = { id: 'u_4932' };
+					client.info('inside the request');
+					client.track('order_viewed');
+					await handleError({ kind: 'unknown', error: new Error('database timeout'), event: e });
+					return new Response('', { status: 500 });
+				}
+			});
+		} finally {
+			printed.mockRestore();
+		}
+		const sent = await errors();
+		expect(sent).toEqual([expect.objectContaining({ user: { id: 'u_4932' } })]);
+		const logs = (await ingest.waitFor('/v1/logs')).flatMap(
+			(r) => JSON.parse(r.body) as Record<string, unknown>[]
+		);
+		expect(logs.map((l) => [l['message'], l['user_id']])).toEqual([
+			['before the session is read', undefined],
+			['inside the request', 'u_4932']
+		]);
+		const events = (await ingest.waitFor('/v1/events')).flatMap(
+			(r) => JSON.parse(r.body) as Record<string, unknown>[]
+		);
+		expect(events).toEqual([
+			expect.objectContaining({ name: 'order_viewed', person_id: 'u_4932' })
+		]);
+	});
+
+	test('a user function that returns a promise is awaited before the request goes on', async () => {
+		const handle = fitaHandle(client, { user: async () => 'u_77' });
+		await handle({
+			event: eventOf('/', '/'),
+			resolve: async () => {
+				client.info('inside the request');
+				return new Response('ok');
+			}
+		});
+		await client.flush(2000);
+		const logs = (await ingest.waitFor('/v1/logs')).flatMap(
+			(r) => JSON.parse(r.body) as Record<string, unknown>[]
+		);
+		expect(logs).toEqual([
+			expect.objectContaining({ message: 'inside the request', user_id: 'u_77' })
+		]);
+	});
+
 	test("a user function that throws, or that returns nothing, doesn't stop the request", async () => {
 		for (const user of [
 			() => {

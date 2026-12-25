@@ -448,6 +448,7 @@ export function createClient(
 		capture: (error, type, request, fields) =>
 			guard.run(type, undefined, () => capture(error, { type, handled: false }, fields, request)),
 		request: (fn) => scopes.request(fn),
+		userLater: (read, fn) => scopes.runLater(() => attempt(read, undefined), fn),
 		flush: (timeoutMs) => flush(timeoutMs, { hold: true, last: false }).catch(() => false)
 	};
 	Object.defineProperty(api, INTERNAL, { value: internal });

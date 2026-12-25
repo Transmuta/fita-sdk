@@ -4,11 +4,13 @@
  * only when `NEXT_RUNTIME` is `nodejs`.
  *
  *   // instrumentation.ts
+ *   import type { Instrumentation } from 'next'
+ *
  *   export async function register() {
  *     if (process.env.NEXT_RUNTIME === 'nodejs') (await import('@fita-sh/node')).fita.init()
  *   }
  *
- *   export async function onRequestError(...args) {
+ *   export const onRequestError: Instrumentation.onRequestError = async (...args) => {
  *     if (process.env.NEXT_RUNTIME === 'nodejs')
  *       (await import('@fita-sh/node/next')).onRequestError(...args)
  *   }

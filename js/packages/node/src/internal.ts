@@ -23,6 +23,12 @@ export type Internal = {
 	): string | undefined;
 	/** Runs `fn` in a request context of its own (a function handler's invocation); added in 0.3. */
 	request?<T>(fn: () => T): T;
+	/**
+	 * Runs `fn` as the user `read` gives, read when the request first needs it (a log, an error, an event, a flag) and
+	 * once more at its end, until it gives one: a framework hook that runs before the app's own code gets the user the
+	 * app reads later; added in 0.3.
+	 */
+	userLater?<T>(read: () => string | undefined, fn: () => T): T;
 	/** Sends what is queued and waits up to `timeoutMs`, holding the process; added in 0.3. */
 	flush?(timeoutMs: number): Promise<boolean>;
 };

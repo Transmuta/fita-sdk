@@ -21,9 +21,10 @@ const session = ({ event, resolve }) => {
 	return resolve(event);
 };
 
+// as the README has it: Fita's first, and the user read once the session is in `locals`
 export const handle = sequence(
-	session,
-	fitaHandle(fita, { user: (event) => event.locals.user?.id })
+	fitaHandle(fita, { user: (event) => event.locals.user?.id }),
+	session
 );
 
 export const handleError = fitaHandleError(fita, ({ status }) => ({

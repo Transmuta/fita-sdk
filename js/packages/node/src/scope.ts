@@ -20,6 +20,14 @@ import type { Fields, Traits } from './types.ts';
 
 export type Scope = { user: { id: string } & Traits; flags: Record<string, string> };
 
+/**
+ * A request whose user isn't known yet when it starts: a framework hook that runs before the app's own (SvelteKit's
+ * `sequence`, Nitro's middleware) only gets the user once the app's code has read the session. It is read again
+ * whenever the request needs it (a log, an error, an event, a flag), until it comes, as Sentry's `setUser` in a later
+ * hook still reaches the request's scope.
+ */
+type Pending = { read: () => string | undefined; scope: Scope | undefined };
+
 /** The request's context: the fields of every `withFields` around, and the breadcrumbs. */
 export type Context = {
 	fields: Fields;
@@ -50,6 +58,11 @@ export type Scopes = {
 	context(): Context | undefined;
 	/** Runs `fn` as user `id`, and returns whatever it returns (or throws). */
 	run<T>(id: string, traits: Traits, fn: () => T): T;
+	/**
+	 * Runs `fn` as the user `read` gives, read when something inside needs it and once more at the end (for the
+	 * request's span), until it gives one. `read` must not throw.
+	 */
+	runLater<T>(read: () => string | undefined, fn: () => T): T;
 	/** Runs `fn` with `fields` added to the context's (the inner ones win). */
 	withFields<T>(fields: Fields, fn: () => T): T;
 	/** Runs `fn` in a context of its own (a function handler's invocation). */
@@ -61,15 +74,30 @@ export type Scopes = {
 };
 
 export function createScopes(): Scopes {
-	const users = new AsyncLocalStorage<Scope>();
+	const users = new AsyncLocalStorage<Scope | Pending>();
 	const contexts = new AsyncLocalStorage<Context>();
 	const errors = new WeakMap<object, ErrorContext>();
+
+	/** The user of a pending request, once its app has said who it is. */
+	function settle(pending: Pending): Scope | undefined {
+		if (pending.scope) return pending.scope;
+		const id = pending.read();
+		if (!id) return undefined;
+		pending.scope = { user: { id }, flags: {} };
+		traced((t) => t.onUser(id));
+		return pending.scope;
+	}
+
+	function current(): Scope | undefined {
+		const store = users.getStore();
+		return store && 'read' in store ? settle(store) : store;
+	}
 
 	/** Keeps the user, the context and the span of an error that leaves a scope, for whoever catches it outside. */
 	function remember(error: unknown): void {
 		if (!isObject(error) || errors.has(error)) return;
 		errors.set(error, {
-			scope: users.getStore(),
+			scope: current(),
 			context: contexts.getStore(),
 			span: traced((t) => t.current())
 		});
@@ -97,7 +125,7 @@ export function createScopes(): Scopes {
 	}
 
 	return {
-		current: () => users.getStore(),
+		current,
 		context: () => contexts.getStore(),
 		contextOf: (error) => errors.get(error),
 		run<T>(id: string, traits: Traits, fn: () => T): T {
@@ -108,6 +136,20 @@ export function createScopes(): Scopes {
 					return keeping(fn);
 				});
 			// a user outside any request (a job, a script) gets a context too, for the breadcrumbs
+			return contexts.getStore() ? run() : contexts.run(freshContext(), run);
+		},
+		runLater<T>(read: () => string | undefined, fn: () => T): T {
+			const pending: Pending = { read, scope: undefined };
+			const run = () =>
+				users.run(pending, () => {
+					const result = keeping(fn);
+					// the user known only at the end still goes on the request's span
+					if (!isPromise(result)) {
+						settle(pending);
+						return result;
+					}
+					return result.finally(() => settle(pending)) as T;
+				});
 			return contexts.getStore() ? run() : contexts.run(freshContext(), run);
 		},
 		withFields<T>(fields: Fields, fn: () => T): T {

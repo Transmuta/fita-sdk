@@ -58,7 +58,7 @@ function nitro(routes: Route[]) {
 				);
 				if (!route)
 					throw Object.assign(new Error('Page not found'), { statusCode: 404, unhandled: false });
-				event.context!['matchedRoute'] = { path: route.path };
+				(event.context as Record<string, unknown>)['matchedRoute'] = { path: route.path };
 				return route.run(event);
 			}
 		}

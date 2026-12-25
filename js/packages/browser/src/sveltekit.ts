@@ -39,17 +39,23 @@ export type HandleClientErrorInput<E = SvelteKitNavigationEvent> = {
 	message?: string;
 };
 
-/** The client `handleError` hook: the unexpected error goes to Fita once, and the app's hook (if any) answers. */
+/** Any client `handleError`: the app's own, typed by SvelteKit (`HandleClientError`), or none. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyHandleError = (input: any) => unknown;
+
+/** What the app's hook takes, or SvelteKit's shapes when it takes nothing. */
+type InputOf<H extends AnyHandleError> =
+	Parameters<H> extends [infer I, ...unknown[]] ? I : HandleClientErrorInput;
+
+/**
+ * The client `handleError` hook: the unexpected error goes to Fita once, and the app's hook (if any) answers. It takes
+ * the type of the app's hook (`HandleClientError`, with the app's `App.Error`), as `@sentry/sveltekit` does.
+ */
 export function fitaHandleError<
-	E extends SvelteKitNavigationEvent = SvelteKitNavigationEvent,
-	R = undefined
->(
-	client: Fita = fita,
-	handleError?: (input: HandleClientErrorInput<E>) => R
-): (input: HandleClientErrorInput<E>) => Promise<Awaited<R> | undefined> {
-	return async function fitaHandleError(
-		input: HandleClientErrorInput<E>
-	): Promise<Awaited<R> | undefined> {
+	H extends AnyHandleError = (input: HandleClientErrorInput) => undefined
+>(client: Fita = fita, handleError?: H): (input: InputOf<H>) => Promise<Awaited<ReturnType<H>>> {
+	return async function fitaHandleError(given: InputOf<H>): Promise<Awaited<ReturnType<H>>> {
+		const input = given as HandleClientErrorInput;
 		const failure = attempt(() => svelteKitFailure(input), false);
 		attempt(() => {
 			if (!failure) return;
@@ -60,9 +66,9 @@ export function fitaHandleError<
 				typeof route === 'string' && route ? route : undefined
 			);
 		}, undefined);
-		if (handleError) return await handleError(input);
+		if (handleError) return (await handleError(input)) as Awaited<ReturnType<H>>;
 		// SvelteKit's own client hook, which this one takes the place of
 		if (failure) attempt(() => console.error(input.error), undefined);
-		return undefined;
+		return undefined as Awaited<ReturnType<H>>;
 	};
 }
