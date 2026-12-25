@@ -29,11 +29,33 @@ export type NuxtApp = {
 	$router?: { currentRoute?: { value?: { matched?: { path?: unknown }[] } } } | undefined;
 };
 
+/** How long after an error the same one, thrown again by the same render, is still that render's. */
+const SAME_RENDER_MS = 1000;
+
+/** The error's type, message and the line it broke at (the stack's newest), or `undefined` without a stack. */
+function crashSite(error: unknown): string | undefined {
+	if (!(error instanceof Error) || typeof error.stack !== 'string') return undefined;
+	const line = error.stack.split('\n').find((l) => /:\d+:\d+\)?\s*$/.test(l));
+	return line ? `${error.name}\u001f${error.message}\u001f${line.trim()}` : undefined;
+}
+
 /** The plugin's body, inside `defineNuxtPlugin`: it listens to Nuxt's error hooks. */
 export function fitaNuxt(client: Fita, nuxtApp: NuxtApp): void {
+	// Vue evaluates a computed that throws while rendering once more on its way to the error page, and `vue:error`
+	// gets a second error object, broken at the same line through other lines of Vue: one bug, sent once. As Sentry's
+	// Dedupe, against the last one sent; by the line it broke at, because Vue's own lines differ between the two
+	let last: { site: string; at: number } | undefined;
+	const repeated = (error: unknown): boolean => {
+		const site = crashSite(error);
+		const now = Date.now();
+		const again = site !== undefined && last?.site === site && now - last.at < SAME_RENDER_MS;
+		if (site) last = { site, at: now };
+		return again;
+	};
 	const send = (error: unknown): void =>
 		attempt(() => {
 			if (httpAnswer(error)) return;
+			if (repeated(unwrapHttp(error))) return;
 			const path = attempt(
 				() => nuxtApp.$router?.currentRoute?.value?.matched?.at(-1)?.path,
 				undefined
