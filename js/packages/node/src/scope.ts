@@ -34,6 +34,8 @@ export type Context = {
 	trail: Trail;
 	/** The device the request came from (contract/devices.json), for the flag rules by device. */
 	device?: string | undefined;
+	/** The Node request, for the route a framework leaves on it (the page of an event tracked inside). */
+	request?: object | undefined;
 };
 
 /** What is attached to an error that came out of a scope: the user, the context and the span it came from. */
@@ -68,7 +70,7 @@ export type Scopes = {
 	/** Runs `fn` in a context of its own (a function handler's invocation). */
 	request<T>(fn: () => T): T;
 	/** Opens a context for the rest of what runs from here (the HTTP server's request, before the app sees it). */
-	enterRequest(device?: string): void;
+	enterRequest(device?: string, request?: object): void;
 	/** Whose the error was, when it came out of a scope. */
 	contextOf(error: object): ErrorContext | undefined;
 };
@@ -159,11 +161,12 @@ export function createScopes(): Scopes {
 			const inner: Context = {
 				fields: { ...around?.fields, ...added },
 				trail: around?.trail ?? new Trail(MAX_CRUMBS),
-				device: around?.device
+				device: around?.device,
+				request: around?.request
 			};
 			return contexts.run(inner, () => keeping(fn));
 		},
 		request: <T>(fn: () => T): T => contexts.run(freshContext(), () => keeping(fn)),
-		enterRequest: (device) => contexts.enterWith({ ...freshContext(), device })
+		enterRequest: (device, request) => contexts.enterWith({ ...freshContext(), device, request })
 	};
 }

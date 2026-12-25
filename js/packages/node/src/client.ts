@@ -37,6 +37,7 @@ import { createMeter, type Meter } from './meter.ts';
 import { createNetwork, type Network } from './network.ts';
 import { createOutbox, type Outbox } from './outbox.ts';
 import { createFlags, type Flags } from './rules.ts';
+import { routeOfRequest } from './requests.ts';
 import { createScopes } from './scope.ts';
 import { watchSteps } from './steps.ts';
 import { createHeartbeats, type Heartbeats } from './heartbeats.ts';
@@ -319,6 +320,8 @@ export function createClient(
 			guard.run('track', undefined, () => {
 				if (typeof event !== 'string' || !event) return;
 				const id = scopes.current()?.user.id;
+				// the page is the route's template (`/orders/[id]`), never the address, and none outside a request
+				const route = routeOfRequest(scopes.context()?.request);
 				const isPlain =
 					typeof properties === 'object' &&
 					properties !== null &&
@@ -327,6 +330,7 @@ export function createClient(
 					type: 'event',
 					name: cut(event, 200),
 					properties: isPlain ? readFields(properties) : properties,
+					...(route ? { path: route } : {}),
 					...(id ? person(id) : { visitor_id: 'server', session_id: 'server' })
 				});
 			});

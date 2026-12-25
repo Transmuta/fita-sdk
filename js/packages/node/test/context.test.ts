@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { cleanUrl } from '../../shared/src/trail.ts';
 import { createClient } from '../src/client.ts';
+import { setRoute } from '../src/requests.ts';
 import type { Fita, Options } from '../src/types.ts';
 import { fakeIngest, type FakeIngest } from './server.ts';
 
@@ -241,6 +242,27 @@ describe('breadcrumbs (contract/breadcrumbs.json)', () => {
 			const who = String(event['exception'].values.at(-1).value).split(' ')[0];
 			expect(crumbsOf(event).map((c) => c['message'])).toEqual([`${who} arrived`, `${who} worked`]);
 		}
+	});
+
+	test("an event tracked in a request goes with the request's route as its page, never the address", async () => {
+		start();
+		const url = await listen((req, res) => {
+			// what a framework integration does (SvelteKit's handle, Nuxt's plugin), or Next and Express by themselves
+			if (req.url!.startsWith('/orders/')) setRoute(req, '/orders/[id]');
+			client.track('viewed');
+			res.end('ok');
+		});
+		for (const path of ['/orders/88231', '/no-route']) await (await fetch(url + path)).text();
+		client.track('outside');
+		await client.flush(2000);
+		const events = (await ingest.waitFor('/v1/events')).flatMap(
+			(r) => JSON.parse(r.body) as Record<string, any>[]
+		);
+		expect(events.map((e) => [e['name'], e['path']])).toEqual([
+			['viewed', '/orders/[id]'],
+			['viewed', undefined],
+			['outside', undefined]
+		]);
 	});
 
 	test('the outgoing requests go as steps, with the method, the clean URL and the status', async () => {

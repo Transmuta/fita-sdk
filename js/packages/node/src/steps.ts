@@ -64,7 +64,10 @@ export function watchSteps(
 	const handlers: Record<string, (message: unknown) => void> = {
 		'http.server.request.start': (m) => {
 			const r = (m as Message).request as { headers?: Record<string, unknown> } | undefined;
-			scopes.enterRequest(attempt(() => deviceOf(r?.headers?.['user-agent']), undefined));
+			scopes.enterRequest(
+				attempt(() => deviceOf(r?.headers?.['user-agent']), undefined),
+				r
+			);
 		},
 		'http.client.request.start': (m) => {
 			const r = (m as Message).request as {
