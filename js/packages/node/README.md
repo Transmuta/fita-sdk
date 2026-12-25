@@ -94,7 +94,7 @@ Each integration is a path of the package, which only loads when the app imports
 | SvelteKit | `fitaHandle()` in `handle` and `fitaHandleError()` as `handleError`, from `@fita-sh/node/sveltekit` (below)   |
 | Nuxt      | `fitaNitro()` in a Nitro plugin and `fitaNuxtPage()` in a server plugin, from `@fita-sh/node/nuxt` (below)    |
 
-**SvelteKit** (2 and 3), in `src/hooks.server.ts`:
+**SvelteKit** (2 and 3), in `src/hooks.server.ts`, where the server starts:
 
 ```ts
 import { sequence } from '@sveltejs/kit/hooks';
@@ -105,12 +105,14 @@ fita.init({ service: 'web' });
 
 export const handle = sequence(
 	fitaHandle(fita, { user: (event) => event.locals.user?.id }),
-	yourHandle
+	yourHandle // the one that reads the session and sets `event.locals.user`
 );
 export const handleError = fitaHandleError(fita, yourHandleError); // yours is optional
 ```
 
-`fitaHandle` names the request by its route id (`/orders/[id]`) in the request duration (with adapter-node, through `event.platform.req`), and with `user`, runs the request as that user: the logs, errors, events and flags inside carry them. `fitaHandleError` sends, once, the error SvelteKit didn't expect: in SvelteKit 3, the `unknown` kind (an `error()` of the app, a 404 or a validation failure are answers); in SvelteKit 2, a status of 500 or above. Then it calls yours and returns what it returns; without yours, it prints the error's stack, as SvelteKit's own hook does. For traces, turn on SvelteKit's own spans (`tracing: { server: true }` in the `sveltekit()` plugin of `vite.config`) and run with `--import @fita-sh/node-tracing/register`. The browser's half is `@fita-sh/browser/sveltekit`.
+`fitaHandle` goes first, as `sentryHandle` does, and names the request by its route id (`/orders/[id]`) in the request duration (with adapter-node, through `event.platform.req`). With `user`, the request runs as that user: the logs, errors, events and flags inside carry them. The function is read when the request first needs the user (a log, an error, an event, a flag) and once more at its end, so it sees what your own `handle` puts in `locals` after it. It may also return a promise, which is awaited before the request goes on: then read the session from the request itself (`event.cookies`), because your `handle` hasn't run yet. `fitaHandleError` sends, once, the error SvelteKit didn't expect: in SvelteKit 3, the `unknown` kind (an `error()` of the app, a 404 or a validation failure are answers); in SvelteKit 2, a status of 500 or above. Then it calls yours and returns what it returns; without yours, it prints the error's stack, as SvelteKit's own hook does. Both take SvelteKit's types: `Handle`, and your `HandleServerError` with your `App.Locals` and `App.Error`.
+
+For traces, turn on SvelteKit's own spans (`tracing: { server: true }` in the `sveltekit()` plugin of `vite.config`), install `@opentelemetry/api` in the app itself (`npm install @opentelemetry/api`: SvelteKit imports it from the app, and with pnpm the copy `@fita-sh/node-tracing` brings isn't visible there, so the server stops with `tracing_api_missing`), and run with `node --import @fita-sh/node-tracing/register build/index.js`. The browser's half is `@fita-sh/browser/sveltekit`.
 
 **Nuxt** (4, on Nitro 2), in `server/plugins/fita.ts` and `plugins/fita.server.ts`:
 
@@ -121,6 +123,7 @@ import { fitaNitro } from '@fita-sh/node/nuxt';
 
 fita.init({ service: 'web' });
 
+// getUserSession is nuxt-auth-utils'; with your own session, read it from the request the same way
 export default defineNitroPlugin((nitroApp) =>
 	fitaNitro(fita, nitroApp, { user: async (event) => (await getUserSession(event)).user?.id })
 );
@@ -133,19 +136,21 @@ import { fitaNuxtPage } from '@fita-sh/node/nuxt';
 export default defineNuxtPlugin((nuxtApp) => fitaNuxtPage(nuxtApp));
 ```
 
-`fitaNitro` sends, once, the error Nitro caught, unless it is an answer the app chose (a 3xx or 4xx thrown with `createError`), with the method and the route (`/orders/:id`); an error h3 wrapped goes as your code threw it. It names the request by the route in the request duration: the server routes by the one Nitro matched, and the pages by the page's, with `fitaNuxtPage`. With `user`, the request runs as that user. It runs before your server middleware, so read the session from the request itself (the cookie, `getUserSession`), not from `event.context`. Nitro keeps the process up when an error escapes, as it does without Fita; the SDK still sends it. For traces, run the built server with `node --import @fita-sh/node-tracing/register .output/server/index.mjs`. The browser's half is `@fita-sh/browser/nuxt`.
+`fitaNitro` sends, once, the error Nitro caught, unless it is an answer the app chose (a 3xx or 4xx thrown with `createError`), with the method and the route (`/orders/:id`); an error h3 wrapped goes as your code threw it. It names the request by the route in the request duration: the server routes by the one Nitro matched, and the pages by the page's, with `fitaNuxtPage`. With `user`, the request runs as that user, as in SvelteKit: a promise is awaited before your server middleware runs, so read the session from the request itself (the cookie, `getUserSession`); a value that isn't there yet is read again when the request needs the user, so `(event) => event.context.user?.id` sees what your middleware puts there. Nitro keeps the process up when an error escapes, as it does without Fita; the SDK still sends it. For traces, run the built server with `node --import @fita-sh/node-tracing/register .output/server/index.mjs`. The browser's half is `@fita-sh/browser/nuxt`.
 
-**Next** (App Router; checked on Next 16), in `instrumentation.ts`:
+**Next** (App Router; checked on Next 16), in `instrumentation.ts`, at the project's root (or in `src/`):
 
 ```ts
+import type { Instrumentation } from 'next';
+
 export async function register() {
 	if (process.env.NEXT_RUNTIME === 'nodejs') (await import('@fita-sh/node')).fita.init();
 }
 
-export async function onRequestError(...args: unknown[]) {
+export const onRequestError: Instrumentation.onRequestError = async (...args) => {
 	if (process.env.NEXT_RUNTIME === 'nodejs')
-		(await import('@fita-sh/node/next')).onRequestError(...(args as never));
-}
+		(await import('@fita-sh/node/next')).onRequestError(...args);
+};
 ```
 
 The error goes with the route's path (`/orders/[id]`), never the address. The request duration takes the route Next matched, from what `next start` keeps on the request (its internal state, read only: if a Next version stops keeping it, the route just doesn't go). Next has no hook around every request: run each route as its user with `fita.withUser`. Next bundles the server's code, and the SDK keeps one client per process however many copies it gets. For traces, start Next with the tracing loaded first: `NODE_OPTIONS='--import @fita-sh/node-tracing/register' next start`; Next's own spans (the route, the render) come in the same trace. On the Edge runtime, use `@fita-sh/edge`. The browser's half is `@fita-sh/browser/next`.
@@ -179,7 +184,7 @@ The plugin puts an id in each file, and the SDK sends the ids of the files in th
 
 ## Configuration
 
-Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_METRICS`, `FITA_IGNORE_PATHS`, `FITA_TRACE_ROUTINE`, `FITA_REGION`, `FITA_HOST`), which wins over the code.
+Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_METRICS`, `FITA_IGNORE_PATHS`, `FITA_TRACE_ROUTINE`, `FITA_IGNORE_STATIC_ASSETS`, `FITA_REGION`, `FITA_HOST`), which wins over the code.
 
 - `release`: the deploy's version, so Fita can tell which deploy an error started in. Without it, `FITA_RELEASE` or the commit the deploy platform reports (Vercel, Render, Railway, Heroku, GitHub Actions, GitLab CI); with none, the SDK warns once on the console and sends no version. See [The release in Kubernetes](#the-release-in-kubernetes).
 - `service`: without it, `OTEL_SERVICE_NAME`, the `name` in the app's `package.json`, or `node`.
@@ -190,6 +195,7 @@ Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, 
 - `ignorePaths`: more paths whose requests become neither a trace nor a point of the request duration. The health probes and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/livez`, `/metrics`) are always left out, with the paths under them; `ignorePaths: ['/saude']` adds yours, and so does `FITA_IGNORE_PATHS=/saude,/ping`.
 - `burst`: at most 10,000 logs per 5 s by default (Logtail's), so a loop that logs without stopping doesn't spend the plan's GB. Warnings and errors count apart, so a flood of info can't bury them. The ones over it are dropped, the console warns once per window, and a warn log (`fita.dropped`) says how many. `{ max, periodMs }` changes it; `false` turns it off.
 - `traceRoutine`: `true` (or `FITA_TRACE_ROUTINE=true`) keeps the probes and the scrape as traces and request metrics.
+- `ignoreStaticAssets`: on by default, as in Sentry. A GET to a static file (a script, a style, a font, an image, `favicon.ico`, `robots.txt`) or to a framework's build (`/_app/immutable/`, `/_next/static/`, `/_nuxt/`) becomes neither a trace nor a point of the request duration; `false` (or `FITA_IGNORE_STATIC_ASSETS=false`) keeps them.
 - `ignoreErrors`: errors never sent, as in Sentry: a text matches when it appears in the message or in `Type: message`, and a regular expression when it finds itself in either (`['ECONNRESET', /^AbortError:/]`).
 - `breadcrumbs`: `false` stops sending the request's last steps with its error; `{ fullPaths: true }` keeps the whole path of each URL in them and in the span of an outgoing request, with what can be a secret in it.
 - `keepProperties`: the names of the user's properties that `identify` sends for Fita to keep; none by default.

@@ -9,6 +9,8 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - Framework errors carry the route's template, not the request's path (`/orders/:id`, not `/orders/7`): Express (with where the router is mounted), Nest, Fastify, Koa with `@koa/router`, Hono, Next, and SvelteKit's route id. A path segment can hold a token or an email. Where the route can't be known, the error goes with the method only; add the address as a field if you need it.
 - Logs are capped in bursts, by default at Logtail's 10,000 per 5 s, counting warnings and errors apart from the rest. What goes over is dropped, and one `fita.dropped` warn log says how many. `burst: { max, periodMs }` changes it and `burst: false` turns it off.
 - Requests to a health probe or the metrics scrape (`contract/routine.json`) no longer become traces or request metrics. `traceRoutine` (`FITA_TRACE_ROUTINE`) keeps them; `ignorePaths` (`FITA_IGNORE_PATHS`) adds paths.
+- A GET to a static file (a script, a style, a font, an image, `favicon.ico`, `robots.txt`) or to a framework's build (`/_app/immutable/`, `/_next/static/`, `/_nuxt/`) no longer becomes a trace or a point of the request duration, as @sentry/node's `ignoreStaticAssets` (`contract/static-assets.json`). `ignoreStaticAssets: false` (`FITA_IGNORE_STATIC_ASSETS=false`) keeps them.
+- Frames in Nitro's runtime chunk (`.output/server/chunks/nitro/`) are no longer the app's code (`in_app`), as `node_modules`: a Nuxt error groups by the app's own lines, and issues that were split by the path through Nitro become one.
 - A console line written alone as JSON becomes the log's message, level and fields, and pino and bunyan records also take `message` and `severity` (`contract/log-lines.json`).
 - Browser: every visit asks Fita (`GET /v1/browser`) what to pick up on its own. What the project chose in Fita for the console, unhandled errors, page views and Web Vitals wins over the code; what nobody chose follows the code. What the code sends (`info`, `captureError`, `track`) is never filtered.
 - Redaction by field name (`contract/redact.json`, version 2) hides less, and `redact.allow` releases more:
@@ -35,6 +37,9 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 
 ### Changed
 
+- SvelteKit: the `user` of `fitaHandle` is read when the request first needs the user (a log, an error, an event, a flag) and once more at its end, so `fitaHandle` goes first in `sequence`, before the app's `handle` that reads the session, as `sentryHandle` does. Before, read at the start, it got no user in the README's order. It may also return a promise, awaited before the request goes on. Nuxt's `fitaNitro` reads a value the same way.
+- SvelteKit's hooks take SvelteKit's types: `fitaHandle` fits `Handle` with the app's `App.Locals`, and `fitaHandleError` (server and browser) takes and returns the type of the app's own `handleError` (`HandleServerError`, `HandleClientError`), as `handleErrorWithSentry` does. `fitaNitro` takes Nitro's `NitroApp`, and its `user` gets h3's `H3Event`.
+- An event tracked on the server goes with the request's route as its page (`/orders/[id]`), never the address. Before, it had none, and Fita showed `/`.
 - Flag rules in a shape this SDK doesn't know (a `schema` other than 1) are not used: the last rules it understood stay, or the app's fallback, with one warning (`contract/flag_rules.json`).
 - Errors go several at a time (up to 20 requests on the server, 4 on a device). Fita answers an error once it is stored, about a second later, and one at a time a burst was lost when the process ended (`contract/sending.json`).
 - The address of an outgoing request goes to its span with the path cleaned as in the breadcrumbs: a webhook or bot path, a token, an e-mail or an id in it becomes `[redacted]`. `breadcrumbs: { fullPaths: true }` keeps it whole. The path of the requests the app receives stays.
@@ -44,6 +49,9 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 
 ### Fixed
 
+- Nuxt in the browser: a computed that throws while rendering, which Vue evaluates again on its way to the error page, went as two errors and two issues. The second, broken at the same line within a second, goes no more.
+- SvelteKit: a `user` function that returned a promise ran the request as the user `[object Promise]`.
+- The READMEs: Next's `instrumentation.ts` failed `next build`'s type check, and is now typed with `Instrumentation.onRequestError`; SvelteKit's tracing needs `@opentelemetry/api` installed in the app (with pnpm, the server stopped with `tracing_api_missing`); the browser's `host`, `service` and `release`, and where `fita.init` goes in SvelteKit and Next.
 - Only the instrumented modules are wrapped, so SvelteKit apps answer with tracing on.
 - SvelteKit: `fitaHandleError` without the app's own hook printed nothing; it now prints the error's stack, as SvelteKit's hook does.
 - A probe's spans are dropped by span, never by trace id: a made-up `traceparent` no longer hides later requests.

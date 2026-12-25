@@ -76,6 +76,29 @@ production (`e2e/sveltekit.sh`, `e2e/nuxt.sh`, `e2e/next.sh`), the browser in a 
 
 What stays open: Nuxt on Nitro 3 (Nuxt 5, in alpha), where the h3 app is `nitroApp.h3`; a Vue app without Nuxt, and React without Next, which have no helper yet; and the Pages Router of Next (`_error.js`), which no helper covers.
 
+### Checked in real apps
+
+Three shops (SvelteKit 3.5, Next 16.5 App Router, Nuxt 4.7), set up only from the READMEs, installed from the packed
+packages, built and run in production mode against a real Fita, found what the scenarios, written by the SDK's own
+authors, didn't. Closed in 0.3:
+
+| Found                                                                                                                                                                             | Now                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SvelteKit: `fitaHandle` first in `sequence`, as the README said, read `locals.user` before the app's own `handle` set it: no user on anything                                      | the `user` function is read when the request first needs it and once more at its end, as Sentry's `setUser` in a later hook still reaches the request; a promise is awaited first (Nuxt took one already)                    |
+| The hooks didn't fit SvelteKit 3's types once the app typed them (`Handle` with its `App.Locals`, its `HandleServerError` and `HandleClientError`), nor Nitro's `NitroApp`          | the hooks take the frameworks' types (the app's `handleError` keeps its own, as `handleErrorWithSentry` does), checked by type tests against copies of the frameworks' declarations (`js/packages/*/test/*.types.ts`)       |
+| The README's `instrumentation.ts` failed `next build`'s type check                                                                                                                 | `onRequestError: Instrumentation.onRequestError`, in the README and in a type test                                                                                                                                         |
+| SvelteKit's tracing under pnpm stopped the server (`tracing_api_missing`): SvelteKit imports `@opentelemetry/api` from the app                                                     | the README says to install it in the app                                                                                                                                                                                    |
+| Up to 65 of 107 traces, and as many points of the request duration, were the site's scripts and styles, named only `GET`                                                          | `ignoreStaticAssets`, on by default, as @sentry/node's, plus the frameworks' build folders, in the traces and in the request duration (`contract/static-assets.json`)                                                     |
+| Nuxt: Nitro's runtime chunk (`.output/server/chunks/nitro/`) counted as the app's code, and ofetch's retry made one throw two issues                                               | that chunk is the framework's, as `node_modules` is                                                                                                                                                                         |
+| Nuxt in the browser: a computed that throws while rendering throws again as Vue renders the error page, two error objects broken at the same line: two issues                     | the second goes no more, when it breaks at the same line within a second of the first (Sentry's Dedupe compares the whole stack, and Vue's lines differ between the two)                                                  |
+| An event the server tracks got `/` as its page                                                                                                                                     | it goes with the request's route (`/orders/[id]`), never the address; outside a request, with none                                                                                                                          |
+
+Left open: a browser error carries no trace id, even with the browser's traces on. Sentry puts the active span's trace
+on the error; here a trace is one request (the click and the call it made), and there is no trace around a render to
+put on it. Linking the error to the action it came from needs a trace per action, a change to how the browser builds
+its traces. Next's prefetch requests (`Next-Router-Prefetch: 1`) count as requests of their route: @sentry/node keeps
+them too, only marking the span; they are real work of the server, so they stay.
+
 ## Done in this round
 
 - Burst cap in `@fita-sh/node` and `@fita-sh/edge`, with `contract/burst.json`.
