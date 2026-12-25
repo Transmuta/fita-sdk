@@ -35,6 +35,11 @@ const V8_LINE = /^at (?:(?:async )?(.+?) \()?(.+?):(\d+):(\d+)\)?$/;
 const GECKO_LINE =
 	/^(?:([^@]*)@)?((?:https?|file|blob|webpack|chrome-extension|moz-extension):.+?):(\d+):(\d+)$/;
 
+// Nitro's build (Nuxt's server) bundles its runtime, with h3 and ofetch, into one chunk of its own, apart from the
+// app's routes: the framework's code, as `node_modules` is. Counted as the app's, ofetch's retry of a failed internal
+// call made the same throw two issues, one per path through it.
+const NITRO_RUNTIME = '/.output/server/chunks/nitro/';
+
 /** The stack frames from V8, oldest to newest. */
 export function parseStack(stack: string | undefined): Frame[] {
 	if (!stack) return [];
@@ -52,6 +57,7 @@ export function parseStack(stack: string | undefined): Frame[] {
 			colno: Number(m[4]),
 			in_app:
 				!path.includes('/node_modules/') &&
+				!path.includes(NITRO_RUNTIME) &&
 				!path.startsWith('node:') &&
 				!path.startsWith('internal/')
 		};

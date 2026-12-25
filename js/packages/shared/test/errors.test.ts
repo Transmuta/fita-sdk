@@ -24,6 +24,25 @@ describe('the error in the Sentry format', () => {
 		expect(frames[2]).toMatchObject({ function: 'Router.handle', in_app: false });
 	});
 
+	test("Nitro's runtime, which the build bundles with h3 and ofetch, is not the app's code; its routes are", () => {
+		// the same throw, called once by the page and once more by ofetch's retry: only the app's lines decide the issue
+		const stack = [
+			'Error: stock corrupted',
+			'    at Object.handler (/srv/.output/server/chunks/routes/api/products/_id_.get.mjs:20:24)',
+			'    at Object.handler (/srv/.output/server/chunks/nitro/nitro.mjs:1905:24)',
+			'    at toNodeHandle (/srv/.output/server/chunks/nitro/nitro.mjs:2257:7)',
+			'    at h3 (/srv/.output/server/node_modules/h3/dist/index.mjs:1:1)'
+		].join('\n');
+		expect(
+			parseStack(stack).map((f) => [f.filename.replace('/srv/.output/server/', ''), f.in_app])
+		).toEqual([
+			['node_modules/h3/dist/index.mjs', false],
+			['chunks/nitro/nitro.mjs', false],
+			['chunks/nitro/nitro.mjs', false],
+			['chunks/routes/api/products/_id_.get.mjs', true]
+		]);
+	});
+
 	// the stack starts with the message, and the message carries what came from outside (the address, the body)
 	test.each([
 		['spaces', ' '.repeat(100_000) + 'x'],
