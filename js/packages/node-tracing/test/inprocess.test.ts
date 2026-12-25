@@ -457,6 +457,31 @@ describe('the routine nobody is behind', () => {
 		expect(spansSent()).toHaveLength(2);
 	});
 
+	test("a GET to a static file or a framework's build doesn't become a trace; `ignoreStaticAssets: false` keeps it", async () => {
+		const get = (path: string, method = 'GET') =>
+			tracer()
+				.startSpan('GET', {
+					kind: SpanKind.SERVER,
+					attributes: { 'url.path': path, 'http.request.method': method }
+				})
+				.end();
+		publishSink({ ignoredPaths: () => [] });
+		tracing = startTracing({ instrumentations: [] });
+		get('/_app/immutable/nodes/5.XZ.js');
+		get('/favicon.ico');
+		get('/upload.png', 'POST');
+		get('/orders');
+		await registry[TRACING]!.flush!();
+		expect(paths()).toEqual(['/upload.png', '/orders']);
+		await tracing.shutdown();
+		sent = [];
+		publishSink({ ignoredPaths: () => [], ignoresStaticAssets: () => false });
+		tracing = startTracing({ instrumentations: [] });
+		get('/favicon.ico');
+		await registry[TRACING]!.flush!();
+		expect(paths()).toEqual(['/favicon.ico']);
+	});
+
 	test('an empty list (FITA_TRACE_ROUTINE) keeps them', async () => {
 		publishSink({ ignoredPaths: () => [] });
 		tracing = startTracing({ instrumentations: [] });

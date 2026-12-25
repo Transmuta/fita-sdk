@@ -12,7 +12,7 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 
 import { frameworkRoute, ROUTE } from '../../shared/src/route.ts';
-import { isIgnoredPath } from '../../shared/src/routine.ts';
+import { isIgnoredPath, isStaticAsset } from '../../shared/src/routine.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import { requestLabels } from './metrics.ts';
 import type { Recorder } from './runtime.ts';
@@ -163,12 +163,20 @@ function routeOf(request: Request): string | undefined {
 	return mount && path === '/' ? mount : mount + path;
 }
 
-/** Measures requests until `stop`, except those to the paths in `ignored` (the health probe, contract/routine.json). */
-export function watchRequests(record: Recorder, ignored: readonly string[] = []): { stop(): void } {
+/**
+ * Measures requests until `stop`, except those to the paths in `ignored` (the health probe, contract/routine.json)
+ * and, with `skipStatic`, a GET to a static file (contract/static-assets.json).
+ */
+export function watchRequests(
+	record: Recorder,
+	ignored: readonly string[] = [],
+	skipStatic = true
+): { stop(): void } {
 	const onStart = (message: unknown): void => {
 		try {
 			const { request, response } = message as { request: Request; response: Response };
 			if (isIgnoredPath(request.url, ignored)) return;
+			if (skipStatic && isStaticAsset(request.method, request.url)) return;
 			const started = performance.now();
 			// `close` always comes, with the whole response or with the client giving up halfway
 			response.once('close', () => {

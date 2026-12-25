@@ -37,6 +37,8 @@ export type SpanSink = {
 	sampleRate?(): number | undefined;
 	/** The paths whose requests don't become traces (contract/routine.json); added in 0.3. */
 	ignoredPaths?(): readonly string[];
+	/** Whether a GET to a static file becomes no trace (contract/static-assets.json); added in 0.3. */
+	ignoresStaticAssets?(): boolean;
 	/** The app asked for the whole path of each URL (`breadcrumbs: { fullPaths: true }`); added in 0.3. */
 	fullPaths?(): boolean;
 	/** Warns on the console, at most once a minute for each topic. */

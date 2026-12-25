@@ -16,7 +16,7 @@ import { keepNames } from '../../shared/src/person.ts';
 import { burstLimits, type BurstLimits } from '../../shared/src/burst.ts';
 import { ignoreMatchers, type Matcher } from '../../shared/src/ignore.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
-import { ignoredPaths, readPathList } from '../../shared/src/routine.ts';
+import { ignoredPaths, readPathList, readStaticSwitch } from '../../shared/src/routine.ts';
 import { discoverRelease, discoverService, env } from './discover.ts';
 import type { Guard } from './guard.ts';
 import { metricsMode, type MetricsMode } from './metrics.ts';
@@ -44,6 +44,8 @@ export type Config = {
 	flushOnExit: boolean;
 	/** The paths whose requests become neither a trace nor a request metric (contract/routine.json). */
 	ignorePaths: string[];
+	/** A GET to a static file becomes neither a trace nor a request metric (contract/static-assets.json). */
+	ignoreStaticAssets: boolean;
 	/** The burst cap on logs (contract/burst.json). */
 	burst: BurstLimits;
 	/** The errors never sent (contract/ignore_errors.json). */
@@ -157,6 +159,8 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 		captureUncaught: o.captureUncaught !== false,
 		flushOnExit: o.flushOnExit !== false,
 		ignorePaths: readIgnorePaths(o),
+		ignoreStaticAssets:
+			readStaticSwitch(env('FITA_IGNORE_STATIC_ASSETS')) ?? o.ignoreStaticAssets !== false,
 		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
 		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn('init:ignoreErrors', m)),
 		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),

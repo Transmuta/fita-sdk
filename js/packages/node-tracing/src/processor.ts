@@ -20,7 +20,7 @@ import {
 	type SpanProcessor
 } from '@opentelemetry/sdk-trace';
 
-import { DEFAULT_IGNORED_PATHS, isIgnoredPath } from '../../shared/src/routine.ts';
+import { DEFAULT_IGNORED_PATHS, isIgnoredPath, isStaticAsset } from '../../shared/src/routine.ts';
 import { attempt, isError, messageOf } from '../../shared/src/safe.ts';
 import { registry, TRACING, type TracingBridge } from '../../shared/src/tracing-link.ts';
 import { FitaExporter } from './exporter.ts';
@@ -65,7 +65,8 @@ class Roots {
  * decision is taken when the request's span starts, by its path, and follows its descendants by span id: a span whose
  * parent was left out is left out too, sampled or not. Never by the trace id alone: a later request that reuses the
  * same trace id from outside (a `traceparent` anyone can send) is traced as usual. The list comes from `fita.init`;
- * before it (or with an older main package), the default one.
+ * before it (or with an older main package), the default one. A GET to a static file (contract/static-assets.json)
+ * is left out the same way.
  */
 class Routine {
 	private readonly dropped = new Set<string>();
@@ -88,7 +89,14 @@ class Routine {
 		if (parent && this.dropped.has(parent)) return this.drop(spanId);
 		if (span.kind !== SpanKind.SERVER || !isLocalRoot(span)) return false;
 		const path = span.attributes['url.path'] ?? span.attributes['http.target'];
-		return isIgnoredPath(path, Routine.list()) && this.drop(spanId);
+		if (isIgnoredPath(path, Routine.list())) return this.drop(spanId);
+		const method = span.attributes['http.request.method'] ?? span.attributes['http.method'];
+		return Routine.skipsStatic() && isStaticAsset(method, path) && this.drop(spanId);
+	}
+
+	/** A GET to a static file is left out too (contract/static-assets.json), unless the app keeps them. */
+	private static skipsStatic(): boolean {
+		return attempt(() => sink()?.ignoresStaticAssets?.() ?? true, true);
 	}
 
 	/** Whether the span that ended was left out when it started. */

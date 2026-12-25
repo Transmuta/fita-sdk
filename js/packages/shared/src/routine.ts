@@ -59,3 +59,37 @@ export function isIgnoredPath(path: unknown, list: readonly string[]): boolean {
 	const bare = normalize(routed(query === -1 ? path : path.slice(0, query)));
 	return list.some((ignored) => bare === ignored || bare.startsWith(`${ignored}/`));
 }
+
+// ----- The static files (contract/static-assets.json) -----
+//
+// A page with 30 scripts made 30 traces named only "GET", with no route, and 30 points of the request duration: what
+// @sentry/node's `ignoreStaticAssets` leaves out (on by default), plus the folders where SvelteKit, Next and Nuxt
+// serve their build, whose source maps and JSON manifests Sentry's extensions miss.
+
+const STATIC_EXTENSION = /\.(ico|png|jpg|jpeg|gif|svg|css|js|woff|woff2|ttf|eot|webp|avif)$/;
+const METADATA = /^\/(robots\.txt|sitemap\.xml|manifest\.json|browserconfig\.xml)$/;
+const BUILD_FOLDERS = ['/_app/immutable/', '/_next/static/', '/_nuxt/'];
+
+/** Whether the request is a GET to a static file or to a framework's build. Never throws. */
+export function isStaticAsset(method: unknown, path: unknown): boolean {
+	if (typeof method !== 'string' || method.toUpperCase() !== 'GET' || typeof path !== 'string')
+		return false;
+	const end = path.search(/[?#]/);
+	const bare = end === -1 ? path : path.slice(0, end);
+	return (
+		STATIC_EXTENSION.test(bare) ||
+		METADATA.test(bare) ||
+		BUILD_FOLDERS.some((folder) => bare.startsWith(folder))
+	);
+}
+
+const YES = new Set(['true', '1', 'on', 'yes']);
+const NO = new Set(['false', '0', 'off', 'no']);
+
+/** `FITA_IGNORE_STATIC_ASSETS`: `true` or `false`, or `undefined` when the code decides. */
+export function readStaticSwitch(value: string | undefined): boolean | undefined {
+	const raw = value?.trim().toLowerCase();
+	if (raw !== undefined && YES.has(raw)) return true;
+	if (raw !== undefined && NO.has(raw)) return false;
+	return undefined;
+}

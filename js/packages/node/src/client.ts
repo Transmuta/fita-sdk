@@ -88,6 +88,7 @@ function publishSink(c: Config, outbox: Outbox, guard: Guard): () => void {
 		resource: () => ({ service: c.service, env: c.env, release: c.release }),
 		sampleRate: () => c.sampleRate,
 		ignoredPaths: () => c.ignorePaths,
+		ignoresStaticAssets: () => c.ignoreStaticAssets,
 		fullPaths: () => c.breadcrumbPaths === 'full',
 		warn: guard.warn
 	};

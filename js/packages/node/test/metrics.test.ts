@@ -292,6 +292,28 @@ describe('the request metrics', () => {
 		expect((await route(true)()).sort()).toEqual(['/healthz', '/metrics', '/orders', '/saude']);
 	});
 
+	test("the site's static files and a framework's build don't count; `ignoreStaticAssets: false` counts them", async () => {
+		const route = (keep: boolean) => async () => {
+			start(keep ? { ignoreStaticAssets: false } : {});
+			const app = express();
+			for (const path of ['/favicon.ico', '/_app/immutable/nodes/:file', '/orders'])
+				app.get(path, (_req, res) => void res.send('ok'));
+			const url = await listen(app);
+			for (const path of ['/favicon.ico', '/_app/immutable/nodes/5.XZ.js', '/orders'])
+				await (await fetch(url + path)).text();
+			const routes = (await requests()).map((p) => (p as Record<string, unknown>)['http.route']);
+			await client.close(500);
+			ingest.received.length = 0;
+			return routes;
+		};
+		expect(await route(false)()).toEqual(['/orders']);
+		expect((await route(true)()).sort()).toEqual([
+			'/_app/immutable/nodes/:file',
+			'/favicon.ico',
+			'/orders'
+		]);
+	});
+
 	test('Express: the duration in seconds, by route, method and status', async () => {
 		start();
 		const app = express();

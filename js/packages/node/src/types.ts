@@ -62,6 +62,12 @@ export type Options = {
 	 */
 	traceRoutine?: boolean | undefined;
 	/**
+	 * A GET to the site's static files (a script, a style, a font, an image, `robots.txt`) or to a framework's build
+	 * (`/_app/immutable/`, `/_next/static/`, `/_nuxt/`) becomes neither a trace nor a point of the request duration,
+	 * as in Sentry's `ignoreStaticAssets`. On by default; `false` keeps them. `FITA_IGNORE_STATIC_ASSETS` wins over this.
+	 */
+	ignoreStaticAssets?: boolean | undefined;
+	/**
 	 * The burst cap on logs: at most `max` logs per `periodMs`, so a loop that logs without stopping doesn't spend the
 	 * plan's GB. The ones over it are dropped, and a warn log says how many. `{ max: 10000, periodMs: 5000 }` by
 	 * default (Logtail's); `false` turns it off.
