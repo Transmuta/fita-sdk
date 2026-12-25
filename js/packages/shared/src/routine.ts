@@ -69,6 +69,8 @@ export function isIgnoredPath(path: unknown, list: readonly string[]): boolean {
 const STATIC_EXTENSION = /\.(ico|png|jpg|jpeg|gif|svg|css|js|woff|woff2|ttf|eot|webp|avif)$/;
 const METADATA = /^\/(robots\.txt|sitemap\.xml|manifest\.json|browserconfig\.xml)$/;
 const BUILD_FOLDERS = ['/_app/immutable/', '/_next/static/', '/_nuxt/'];
+// SvelteKit's version, which the page asks for to know a new deploy is out
+const BUILD_FILES = ['/_app/version.json'];
 
 /** Whether the request is a GET to a static file or to a framework's build. Never throws. */
 export function isStaticAsset(method: unknown, path: unknown): boolean {
@@ -79,6 +81,7 @@ export function isStaticAsset(method: unknown, path: unknown): boolean {
 	return (
 		STATIC_EXTENSION.test(bare) ||
 		METADATA.test(bare) ||
+		BUILD_FILES.includes(bare) ||
 		BUILD_FOLDERS.some((folder) => bare.startsWith(folder))
 	);
 }
