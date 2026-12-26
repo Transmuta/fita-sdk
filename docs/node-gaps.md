@@ -33,7 +33,7 @@ other languages copy the Node SDK), **later** (wait for someone to ask) or **no*
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Breadcrumbs                                                                 | The last logs, requests and queries before the error, inside the event    | **done (0.3)**: the last 50 logs and outgoing HTTP requests of the request, kept per request, with the secrets of a URL's path hidden (`contract/breadcrumbs.json`).        |
 | Tags and context per request (`setTag`, `setContext`, `setExtra`)           | Fields that go with every log and error of the request                    | **done (0.3)**: `fita.withFields(fields, fn)`.                                                                                                                              |
-| `ignoreErrors`                                                              | A list of messages or types never sent                                    | **done (0.3) in Node, with `contract/ignore_errors.json` for the other languages.**                                                                                         |
+| `ignoreErrors`                                                              | A list of messages or types never sent                                    | **done (0.3), in every language (`contract/ignore_errors.json`).**                                                                                         |
 | `AggregateError` and the driver's fields (`linkedErrors`, `extraErrorData`) | The errors inside go with it; any property of the error goes in a context | **done (0.3)**: the errors inside, and `error.code`, `error.constraint` and other names from a closed list: everything on the error would send a row's values and requests. |
 | `tracePropagationTargets`                                                   | Which addresses get the trace headers; all by default                     | **done (0.3)**, with none by default: the trace's id stays out of other companies.                                                                                          |
 | Context lines                                                               | The source lines around each frame, read from disk                        | **later.** Useful for apps that don't bundle; Fita shows frames from source maps already.                                                                                   |
@@ -125,5 +125,7 @@ stays off by default on purpose: a leaked key alone can't silence a heartbeat.
 
 ## Order suggested for the next round
 
-1. Port this round to the other languages, contract first (`breadcrumbs.json`, `ignore_errors.json`, `burst.json`).
-2. Context lines and the caller's file and line, as options.
+The round above is in every language since 0.2 (Ruby, Python, PHP, Go, .NET, Java, Elixir, Swift, Flutter, Android) and
+in the browser and React Native.
+
+1. Context lines and the caller's file and line, as options.

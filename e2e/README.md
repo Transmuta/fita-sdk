@@ -38,7 +38,7 @@ Starts the SDK and lets an error `unhandled crash <run>` escape without being ha
 
 ## What Fita has to show afterwards
 
-- the log `charging order` with the user `u_4932` and the variant `on` of `new-checkout`, the password hidden, the CPF as `[redacted]`, and neither of them in clear text anywhere. In Node, also `prompt_tokens`, `hasPassword` and the `token_count` that `allow` lets through, all in the clear, and `reset_token` hidden;
+- the log `charging order` with the user `u_4932` and the variant `on` of `new-checkout`, the password hidden, the CPF as `[redacted]`, and neither of them in clear text anywhere. In the server SDKs and in Flutter, also `prompt_tokens`, `hasPassword` and the `token_count` that `allow` lets through, all in the clear, and `reset_token` hidden;
 - the request's trace, with the same `trace_id` as the log: with the user `u_4932`, the error, the variant `on` of `new-checkout` on the span, the log inside it, and the `token` in the URL hidden;
 - that trace whole, even with rate 0: the `check stock` span, which had no error, is in it;
 - the log `stock checked` with its `trace_id`, and no trace with that id: the request without an error, not sampled, does not become a trace;
