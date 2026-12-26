@@ -34,7 +34,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.filter.OncePerRequestFilter;
 import sh.fita.Fita;
+import sh.fita.FitaOptions;
 import sh.fita.MetricType;
+import sh.fita.RedactOptions;
 import sh.fita.tracing.FitaTracing;
 
 /**
@@ -80,8 +82,11 @@ public class Scenario {
             // an emoji split in half, in the same batch: if it left broken, Fita would reject the whole request
             Fita.info("broken \ud83d", Map.of("field \ud83d", "\ude00"));
             Fita.track("broken \ud83d", Map.of("field", "\ud83d"));
-            Fita.info("charging order", Map.of("order", 88231, "password", "must-not-leak", "cpf", "529.982.247-25"));
+            Fita.info("charging order", Map.of("order", 88231, "password", "must-not-leak", "cpf", "529.982.247-25",
+                    "prompt_tokens", 812, "hasPassword", true, "token_count", 3, "reset_token", 482913));
             LOG.info("order 88231 confirmed");
+            // a structured logger's line: its own message, level and fields (contract/log-lines.json)
+            LOG.info("{\"message\":\"payment queued\",\"severity\":\"warning\",\"gateway\":\"pix\"}");
             // a span of the app itself, without an error: with the rate 0, it arrives along with the error's trace
             GlobalOpenTelemetry.getTracer("scenario").spanBuilder("check stock").startSpan().end();
             // two calls become a single point, with the sum
@@ -105,6 +110,13 @@ public class Scenario {
      */
     @RestController
     static class Routes {
+        /** The health probe, failing: even with an error, the routine does not become a trace (contract/routine.json). */
+        @GetMapping("/healthz")
+        ResponseEntity<Void> health() {
+            Fita.info("health probed");
+            return ResponseEntity.status(503).build();
+        }
+
         @GetMapping("/v1/{step}")
         ResponseEntity<Void> step(@PathVariable("step") String step) {
             if (step.equals("checkout")) {
@@ -185,7 +197,8 @@ public class Scenario {
     public static void main(String[] args) throws Exception {
         // tracing turns on before the SDK: what is born before init waits for it
         FitaTracing tracing = FitaTracing.start();
-        Fita.init();
+        // a name that looks like a credential's and isn't one: the app lets it through (contract/redact.json, version 2)
+        Fita.init(new FitaOptions().redact(new RedactOptions().allow("token_count")));
 
         expect("flag before the rules", Fita.flag("new-checkout", false), false);
         expect("ready", Fita.ready(5000), true);
@@ -193,17 +206,20 @@ public class Scenario {
         ConfigurableApplicationContext app = SpringApplication.run(Scenario.class, "--server.address=127.0.0.1", "--server.port=0",
                 "--spring.main.banner-mode=off");
         int status;
+        int probe;
         int quiet;
         try {
             // no proxy: the call is to the machine itself
             HttpClient caller = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).connectTimeout(Duration.ofSeconds(10)).build();
             String base = "http://127.0.0.1:" + app.getEnvironment().getProperty("local.server.port");
             status = get(caller, base + "/v1/checkout?token=must-not-leak");
+            probe = get(caller, base + "/healthz");
             quiet = get(caller, base + "/v1/stock");
         } finally {
             app.close();
         }
         expect("the request responded", status, 502);
+        expect("the health probe responded", probe, 503);
         expect("the request without an error responded", quiet, 200);
 
         expect("close", Fita.close(10_000), true);

@@ -65,6 +65,17 @@ final class Outbox {
         send(Lanes.EVENTS, "event", payload, priority, Json::writeBytes);
     }
 
+    /** A heartbeat's check-in, in the errors' queue: it has the app's slug and nothing to redact. */
+    void checkIn(Map<String, Object> body) {
+        if (config.dryRun) {
+            notSent("check-in " + body.get("monitor_slug") + " " + body.get("status"));
+            return;
+        }
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("type", "check_in");
+        lanes.push(Lanes.ERRORS, Errors.envelope(new LinkedHashMap<>(), item, Json.writeBytes(body)), 3);
+    }
+
     /** Writes to the console what would be sent, in {@code development}. */
     void notSent(String what) {
         guard.print("(development, not sent) " + what);

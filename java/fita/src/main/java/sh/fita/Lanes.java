@@ -21,6 +21,9 @@ final class Lanes {
     static final String TRACES = "traces";
     static final String METRICS = "metrics";
 
+    /** How many errors go at once: each one is a request of its own. */
+    static final int ERRORS_AT_ONCE = 20;
+
     /** How long the end of the process waits for the requests, in total. */
     static final long EXIT_WAIT_MS = 2000;
     // for how long a wait that came to nothing still counts against the wait at the end of the process
@@ -44,24 +47,24 @@ final class Lanes {
         Config.Batch b = c.batch;
         long buffer = c.bufferBytes;
         Map<String, Lane> out = new LinkedHashMap<>();
-        out.put(LOGS, lane(LOGS, "logs", b.items, b.bytes, buffer, b.interval,
+        out.put(LOGS, lane(LOGS, "logs", 1, b.items, b.bytes, buffer, b.interval,
                 c.host + "/v1/logs", bearer, items -> wrap("[", items, "]")));
-        out.put(ERRORS, lane(ERRORS, "errors", 1, 1024 * 1024, buffer / 4, 0.0,
+        out.put(ERRORS, lane(ERRORS, "errors", ERRORS_AT_ONCE, 1, 1024 * 1024, buffer / 4, 0.0,
                 c.host + "/api/1/envelope/", sentry, items -> items.get(0)));
-        out.put(EVENTS, lane(EVENTS, "eventos", b.items, b.bytes, buffer / 4, b.interval,
+        out.put(EVENTS, lane(EVENTS, "events", 1, b.items, b.bytes, buffer / 4, b.interval,
                 c.host + "/v1/events", bearer, items -> wrap("[", items, "]")));
-        out.put(TRACES, lane(TRACES, "traces", Math.min(100, b.items), b.bytes, buffer / 4, b.interval,
+        out.put(TRACES, lane(TRACES, "traces", 1, Math.min(100, b.items), b.bytes, buffer / 4, b.interval,
                 c.host + "/v1/traces", bearer, items -> wrap("{\"resourceSpans\":[", items, "]}")));
         // each item is already a whole period, with up to 500 points
-        out.put(METRICS, lane(METRICS, "metrics", 20, b.bytes, buffer / 4, b.interval,
+        out.put(METRICS, lane(METRICS, "metrics", 1, 20, b.bytes, buffer / 4, b.interval,
                 c.host + "/v1/metrics", bearer, items -> wrap("{\"resourceMetrics\":[", items, "]}")));
         lanes = Collections.unmodifiableMap(out);
     }
 
     // what: the name of the data in the warnings
-    private Lane lane(String name, String what, int maxItems, int maxBytes, long maxBuffer, double interval, String url,
+    private Lane lane(String name, String what, int parallel, int maxItems, int maxBytes, long maxBuffer, double interval, String url,
             Supplier<Map<String, String>> headers, Function<List<byte[]>, byte[]> body) {
-        return new Lane(name, maxItems, maxBytes, maxBuffer, interval,
+        return new Lane(name, parallel, maxItems, maxBytes, maxBuffer, interval,
                 items -> Bridge.quiet(() -> transport.send(url, headers.get(), body.apply(items))),
                 (status, code) -> refused(guard, what, status, code),
                 n -> guard.warn("dropped:" + what, "the " + what + " queue filled up (is Fita not answering?): " + n

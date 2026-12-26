@@ -23,11 +23,14 @@ import sh.fita.Fita;
  *   <li>in WebFlux, {@link FitaWebFilter};
  *   <li>the duration of each request, by the route template: {@link FitaRequestFilter} in Spring MVC and
  *       {@link FitaRequestWebFilter} in WebFlux ({@code fita.metrics});
+ *   <li>the calls the app makes with {@code RestTemplate}, {@code RestClient} and {@code WebClient}, as steps of the
+ *       request that go with its error, and the error of a {@code @Scheduled} method: {@link FitaObservations};
  *   <li>the {@code TaskDecorator} that carries the user to {@code @Async} and Spring's executor, if the app
  *       does not have one;
  *   <li>with {@code sh.fita:fita-tracing} in the app, Fita's processor as a bean: Spring Boot puts it in the
  *       {@code SdkTracerProvider} it builds (Micrometer Tracing's with OpenTelemetry), and there is only one
- *       OpenTelemetry ({@code fita.tracing}).
+ *       OpenTelemetry ({@code fita.tracing}). The {@code traceparent} of the app's calls goes only to
+ *       {@code fita.trace-propagation-targets}.
  * </ul>
  *
  * <p>{@code fita.enabled=false} turns everything off.
@@ -43,6 +46,16 @@ public class FitaAutoConfiguration {
     @ConditionalOnMissingBean(TaskDecorator.class)
     public TaskDecorator fitaTaskDecorator() {
         return Fita::wrap;
+    }
+
+    /** The app's outgoing calls and its scheduled methods. */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {"io.micrometer.observation.ObservationHandler", "org.springframework.http.client.observation.ClientRequestObservationContext"})
+    static class Observed {
+        @Bean
+        static FitaObservations fitaObservations(ObjectProvider<io.micrometer.observation.ObservationRegistry> app) {
+            return new FitaObservations(app);
+        }
     }
 
     /** Spring MVC. */
@@ -101,6 +114,12 @@ public class FitaAutoConfiguration {
         @ConditionalOnMissingBean(name = "fitaSpanProcessor")
         io.opentelemetry.sdk.trace.SpanProcessor fitaSpanProcessor() {
             return sh.fita.tracing.FitaTracing.spanProcessor();
+        }
+
+        /** The app's propagator, only to its own services, and the app's OpenTelemetry for {@code Fita.span}. */
+        @Bean
+        static FitaPropagation fitaPropagation() {
+            return new FitaPropagation();
         }
     }
 }

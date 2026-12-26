@@ -2,6 +2,7 @@ package sh.fita;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -16,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 final class FlagRules {
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_DEPTH = 64;
+    private static final Long SCHEMA = 1L;
     private static final long REFUSED_MS = 5 * 60_000L;
     private static final long BROKEN_MS = 30_000;
 
@@ -46,6 +48,11 @@ final class FlagRules {
         return rules.get(name);
     }
 
+    /** Every flag. */
+    Collection<Map<String, Object>> all() {
+        return rules.values();
+    }
+
     /** Waits for the rules for up to {@code timeoutMs}. {@code true} if they have arrived. */
     boolean ready(long timeoutMs) {
         if (loaded.getCount() == 0) return true;
@@ -72,21 +79,40 @@ final class FlagRules {
                 return REFUSED_MS;
             }
             if (r.status != 304) {
-                rules = read(r);
+                Map<String, Map<String, Object>> read = read(r.json(MAX_BYTES, MAX_DEPTH));
+                if (read == null) {
+                    // the last rules stay, and without the ETag, so that the next answer comes whole and not a 304 that
+                    // keeps these out
+                    guard.warn("flags:schema", "flags: Fita sent the rules in a newer shape than this SDK knows (schema). The flags "
+                            + "keep the last rules this SDK understood, or the app's fallback; update the SDK.");
+                    return interval();
+                }
+                rules = read;
                 etag = r.etag;
             }
             backoff = 0;
             loaded.countDown();
-            // ±10%, so the processes of one deploy do not all ask together
-            return (long) (config.flagsInterval * (0.9 + Math.random() * 0.2) * 1000);
+            return interval();
         } catch (Throwable e) {
             backoff = Transport.nextBackoff(backoff);
             return (long) (backoff * 1000);
         }
     }
 
-    private static Map<String, Map<String, Object>> read(Transport.Response r) throws Json.ParseException {
-        Object flags = r.flags(MAX_BYTES, MAX_DEPTH);
+    // ±10%, so the processes of one deploy do not all ask together
+    private long interval() {
+        return (long) (config.flagsInterval * (0.9 + Math.random() * 0.2) * 1000);
+    }
+
+    /**
+     * The rules in the body, by the flag's name, or {@code null} when its shape is not the one this SDK was written for
+     * ({@code contract/flag_rules.json}): evaluating rules it does not understand could give the wrong variant.
+     */
+    static Map<String, Map<String, Object>> read(Object body) {
+        if (!(body instanceof Map)) return null;
+        Map<?, ?> known = (Map<?, ?>) body;
+        if (known.containsKey("schema") && !SCHEMA.equals(known.get("schema"))) return null;
+        Object flags = known.get("flags");
         Map<String, Map<String, Object>> out = new HashMap<>();
         if (!(flags instanceof List)) return out;
         for (Object f : (List<?>) flags) {

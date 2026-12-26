@@ -4,6 +4,54 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Breaking
+
+- `fita-tracing`: the `traceparent` no longer goes in every outgoing HTTP call, only to the addresses in the new `tracePropagationTargets` (`FITA_TRACE_PROPAGATION_TARGETS`, `fita.trace-propagation-targets`), and to none by default. **To keep a trace whole across your services, name them** (`"api.example.com"`, `"*.internal.example"`), or `"*"` for what it did before. It covers `FitaTracing.start()`, OpenTelemetry's autoconfiguration, the javaagent and Spring Boot; an app that builds OpenTelemetry itself keeps its own propagator, unless it puts `FitaTracing.propagator(...)` around it.
+- Redaction by field name (`contract/redact.json`, version 2) hides less, and `RedactOptions.allow` releases more:
+  - `true`, `false` and a count of tokens (`hasPassword: true`, `prompt_tokens: 812`) now go out. To keep hiding one, name it in `RedactOptions.fields`.
+  - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` is still hidden, and `discard` and `cardinality` go out.
+  - `allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your `allow` list before updating**, because a `password` or `token` in it now goes out in the clear. `Bearer …` and a JWT never do.
+- Requests to a health probe or the metrics scrape (`contract/routine.json`), and a GET to a static file (`contract/static-assets.json`), no longer become traces or request metrics. `traceRoutine(true)` and `ignoreStaticAssets(false)` keep them.
+- Logs are capped in bursts, 10,000 per 5 s by default, counting warnings and errors apart from the rest. What goes over is dropped, and one `fita.dropped` warn log says how many. `burst(max, period)` changes it, and `burst(false)` turns it off.
+- A log line written alone as a JSON object becomes the log it describes, with its message, level and fields (`contract/log-lines.json`).
+- `flagsInterval` goes from 1 s to 1 h; a value outside becomes the limit, with a warning.
+- `Fita.info("x", null)`, with a literal `null`, no longer compiles, because it fits both the fields and the new error (the same in `debug`, `warn` and `error`): call `Fita.info("x")`. What is already compiled keeps working.
+- A checked exception a Kotlin body throws inside a task of `Fita.wrap` comes out as it is, and no longer inside an `UndeclaredThrowableException`.
+
+### Added
+
+- `Fita.withFields(fields, body)`, and the last 50 steps of the request on its errors (`contract/breadcrumbs.json`): its logs and its outgoing calls, without the query and without what can be a secret in the path. `Fita.wrap(HttpClient)` gives the JDK's client that becomes steps.
+- `Fita.span(name, attributes, body)`, with `fita-tracing`, and `FitaTracing.propagator` and `FitaTracing.use` for an app that builds OpenTelemetry itself.
+- `Fita.heartbeat(slug)` and `Fita.withHeartbeat(slug, job)`, for a heartbeat in Monitors that accepts the project's key.
+- `Fita.getAllFlags`, `Fita.getBrowserFlags` and `Fita.toHtmlJson`, for a page that starts with the right variants.
+- `FitaLambda.handle`, for AWS Lambda, with no AWS library.
+- An error in place of a log's fields: `Fita.error("payment failed", e)`.
+- The traits of the user in `withUser` (`email`, `company`, `properties`, `device`) and `properties` in `identify`, for the flag rules by property, and flag rules by device, from the `User-Agent` of the request.
+- The options `ignoreErrors`, `burst`, `breadcrumbs`, `breadcrumbsFullPaths`, `keepProperties`, `ignorePaths`, `traceRoutine`, `ignoreStaticAssets` and `tracePropagationTargets`, and all of them, with `fita.buffer-bytes`, as properties in Spring Boot.
+- The code and the names a driver puts on an error go as its fields (`error.code`, `error.constraint`, `error.table`…), also from what caused it.
+- The errors gathered in one go with it: `getSuppressed()`, and the `getNextException()` of an `SQLException`.
+- An error a framework caught carries the request's method and the route's template, never the address.
+- `fita-spring-boot-starter`: the calls of `RestTemplate`, `RestClient` and `WebClient` as steps, the error of a `@Scheduled` method, and `FitaReactor`, for a `Mono` or a `Flux`.
+- `fita-ktor`: `withUser` with traits, `withFields`, `span` and `withHeartbeat` for `suspend` bodies, and the rest of the new API.
+- Warnings for a call before `Fita.init`, for no release outside development, and for each wrong value of an option.
+
+### Changed
+
+- The exposure of a flag goes once per flag, user **and variant**, and for a rule by cohort only after Fita says the user's cohorts.
+- Errors go up to 20 at a time. One at a time, a burst was lost when the process ended (`contract/sending.json`).
+- An event tracked in a request goes with its route as the page.
+- The address of an outgoing call goes to its span with the path cleaned as in the steps.
+- `captureError` of an error already sent returns the id it went with; before, `null`.
+- Flag rules in a shape this SDK does not know are not used: the last ones stay, with one warning.
+
+### Fixed
+
+- A Postgres error goes without what the driver adds to its message, the row's values (`Detail: Key (email)=(…)`), also in what caused it and in the span.
+- `withUser` and `identify` with the text of nobody (`"null"`, `""`) no longer make one user of every visitor.
+- `captureError(null)` arrives as `No error was given`; before, nothing was sent.
+- An error caught outside `withUser` or `withFields`, or that came out of a `CompletableFuture`, still carries the user and the fields of the block it left.
+- `fita-spring-boot-starter`: the error of a `Callable` or a `DeferredResult` that becomes a 5xx is sent; before, it was lost.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

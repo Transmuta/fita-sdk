@@ -1,5 +1,7 @@
 package sh.fita.spring;
 
+import jakarta.servlet.AsyncEvent;
+import jakarta.servlet.AsyncListener;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -60,18 +62,78 @@ public final class FitaServletFilter implements Filter, Ordered {
         try {
             chain.doFilter(request, response);
         } catch (IOException | ServletException | RuntimeException | Error e) {
-            if (errors) AppErrors.report(e, "spring");
+            if (errors) AppErrors.report(e, "spring", request.getMethod(), route(request));
             throw e;
         }
         if (!errors) return;
         try {
-            if (request.isAsyncStarted()) return;
-            Object handled = request.getAttribute(FitaExceptionResolver.ERROR_ATTRIBUTE);
-            if (handled instanceof Throwable error && response.getStatus() >= 500) {
-                FitaIntegration.captureUnhandled(error, "spring");
-            }
+            if (request.isAsyncStarted()) request.getAsyncContext().addListener(new Later(request, response));
+            else handled(request, response, route(request));
         } catch (Throwable e) {
             // never changes the app's response
+        }
+    }
+
+    /** Sends the error Spring turned into a response, if the response is a 5xx. */
+    private static void handled(HttpServletRequest request, HttpServletResponse response, String route) {
+        Object handled = request.getAttribute(FitaExceptionResolver.ERROR_ATTRIBUTE);
+        if (handled instanceof Throwable error && response.getStatus() >= 500) {
+            FitaIntegration.captureUnhandled(error, "spring", request.getMethod(), route);
+        }
+    }
+
+    private static String route(HttpServletRequest request) {
+        try {
+            return FitaRequestFilter.route(request);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** The response that ends after the filter (a {@code Callable}, a {@code DeferredResult}), on another thread. */
+    private static final class Later implements AsyncListener {
+        private final HttpServletRequest request;
+        private final HttpServletResponse response;
+        private final Object person = FitaIntegration.person();
+        // now: before the answer ends, the server may go through /error, which would change it
+        private final String route;
+
+        Later(HttpServletRequest request, HttpServletResponse response) {
+            this.request = request;
+            this.response = response;
+            this.route = route(request);
+        }
+
+        @Override
+        public void onComplete(AsyncEvent event) {
+            Object previous = FitaIntegration.enter(person);
+            try {
+                handled(request, response, route);
+            } catch (Throwable e) {
+                // never changes the app's response
+            } finally {
+                FitaIntegration.leave(previous);
+            }
+        }
+
+        @Override
+        public void onStartAsync(AsyncEvent event) {
+            try {
+                // each startAsync forgets who was listening to the previous one
+                event.getAsyncContext().addListener(this);
+            } catch (Throwable e) {
+                // same here
+            }
+        }
+
+        @Override
+        public void onError(AsyncEvent event) {
+            // the server decides the response, and onComplete comes later
+        }
+
+        @Override
+        public void onTimeout(AsyncEvent event) {
+            // same here
         }
     }
 

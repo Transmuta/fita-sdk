@@ -1,14 +1,19 @@
 package sh.fita;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 
 /**
  * The configuration for {@link Fita#init(FitaOptions)}. Everything is optional, and the environment variables
  * ({@code FITA_KEY}, {@code FITA_HOST}, {@code FITA_REGION}, {@code FITA_SERVICE}, {@code FITA_ENV},
  * {@code FITA_RELEASE}, {@code FITA_LOG_LEVEL}, {@code FITA_SAMPLE_RATE}, {@code FITA_METRICS},
- * {@code FITA_ENABLED}) win over the code.
+ * {@code FITA_TRACE_ROUTINE}, {@code FITA_IGNORE_STATIC_ASSETS}, {@code FITA_TRACE_PROPAGATION_TARGETS},
+ * {@code FITA_ENABLED}) win over the code; the paths of {@code FITA_IGNORE_PATHS} add to it.
  *
  * <pre>{@code
  * Fita.init(new FitaOptions().service("checkout").redact(new RedactOptions().allow("card_brand")));
@@ -34,6 +39,17 @@ public final class FitaOptions {
     Boolean enabled;
     long bufferBytes;
     Duration flagsInterval;
+    Integer burstMax;
+    Duration burstPeriod;
+    boolean breadcrumbs = true;
+    boolean breadcrumbsFullPaths;
+    boolean traceRoutine;
+    boolean ignoreStaticAssets = true;
+    // texts and expressions, as the app gave them
+    final List<Object> ignoreErrors = new ArrayList<>();
+    final List<Object> tracePropagationTargets = new ArrayList<>();
+    final List<String> keepProperties = new ArrayList<>();
+    final List<String> ignorePaths = new ArrayList<>();
 
     /** An empty configuration: everything comes from the environment or from the defaults. */
     public FitaOptions() {}
@@ -168,9 +184,102 @@ public final class FitaOptions {
         return this;
     }
 
-    /** How often the flag rules are checked. Default: 30 s. */
+    /** How often the flag rules are checked, from 1 s to 1 h. Default: 30 s. */
     public FitaOptions flagsInterval(Duration interval) {
         this.flagsInterval = interval;
+        return this;
+    }
+
+    /**
+     * The burst cap on logs: at most {@code max} logs within {@code period}; the ones over it are dropped, and a log
+     * of the SDK says how many. {@code warn} and {@code error} count apart. Default: 10,000 per 5 s.
+     */
+    public FitaOptions burst(int max, Duration period) {
+        this.burstMax = max;
+        this.burstPeriod = period;
+        return this;
+    }
+
+    /** {@code false} turns off the burst cap on logs. */
+    public FitaOptions burst(boolean on) {
+        this.burstMax = on ? null : (Integer) 0;
+        this.burstPeriod = null;
+        return this;
+    }
+
+    /**
+     * Errors that never go to Fita, by a piece of the message or of {@code Type: message}
+     * ({@code "ClientAbortException"}), letter case included. Only the error itself is compared, not its causes.
+     */
+    public FitaOptions ignoreErrors(String... texts) {
+        if (texts != null) ignoreErrors.addAll(Arrays.asList(texts));
+        return this;
+    }
+
+    /** Errors that never go to Fita, by an expression over the message or over {@code Type: message}. */
+    public FitaOptions ignoreErrors(Pattern... expressions) {
+        if (expressions != null) ignoreErrors.addAll(Arrays.asList(expressions));
+        return this;
+    }
+
+    /**
+     * Whether the last steps of a request (its logs and the calls it made) go with its error. Default: yes, without
+     * the query of each address and what in the path can be a secret.
+     */
+    public FitaOptions breadcrumbs(boolean on) {
+        this.breadcrumbs = on;
+        return this;
+    }
+
+    /** {@code true} keeps the whole path of each address, in the steps and in the spans. Default: no. */
+    public FitaOptions breadcrumbsFullPaths(boolean on) {
+        this.breadcrumbsFullPaths = on;
+        return this;
+    }
+
+    /**
+     * The user's properties Fita keeps and shows on the person's page. The others only decide flags. Default: none.
+     */
+    public FitaOptions keepProperties(String... names) {
+        if (names != null) keepProperties.addAll(Arrays.asList(names));
+        return this;
+    }
+
+    /**
+     * More paths whose requests become neither a trace nor a request metric, besides {@code /health}, {@code /healthz},
+     * {@code /ready}, {@code /readyz}, {@code /livez} and {@code /metrics}, with what is under each one.
+     * {@code FITA_IGNORE_PATHS} (separated by commas) adds to them.
+     */
+    public FitaOptions ignorePaths(String... paths) {
+        if (paths != null) ignorePaths.addAll(Arrays.asList(paths));
+        return this;
+    }
+
+    /** {@code true} keeps the traces and the request metrics of the health probe and of the metrics scrape. */
+    public FitaOptions traceRoutine(boolean on) {
+        this.traceRoutine = on;
+        return this;
+    }
+
+    /** {@code false} keeps the traces and the request metrics of the static files (scripts, styles, images). */
+    public FitaOptions ignoreStaticAssets(boolean on) {
+        this.ignoreStaticAssets = on;
+        return this;
+    }
+
+    /**
+     * The addresses that get the {@code traceparent} in the app's outgoing calls: an exact host
+     * ({@code api.example.com}, with the port or not), its subdomains ({@code *.example.com}), the beginning of a URL
+     * or {@code *}. Default: none, so the trace's id does not go to another company.
+     */
+    public FitaOptions tracePropagationTargets(String... targets) {
+        if (targets != null) tracePropagationTargets.addAll(Arrays.asList(targets));
+        return this;
+    }
+
+    /** The addresses that get the {@code traceparent}, by an expression over the whole URL. */
+    public FitaOptions tracePropagationTargets(Pattern... expressions) {
+        if (expressions != null) tracePropagationTargets.addAll(Arrays.asList(expressions));
         return this;
     }
 }

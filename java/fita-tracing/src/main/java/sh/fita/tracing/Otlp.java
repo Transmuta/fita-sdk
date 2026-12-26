@@ -58,6 +58,21 @@ final class Otlp {
         return out;
     }
 
+    // the address of an outgoing call without what can be a secret in its path (a webhook, a bot's token): the one the
+    // app receives is its own, and stays. The query goes through the redaction by name
+    private static void cleanAddress(Map<String, Object> attributes) {
+        for (String name : new String[] {"url.full", "http.url"}) {
+            Object url = attributes.get(name);
+            if (url instanceof String) attributes.put(name, MainPackage.cleanUrl((String) url));
+        }
+        for (String name : new String[] {"url.path", "http.target"}) {
+            if (!(attributes.get(name) instanceof String)) continue;
+            String path = (String) attributes.get(name);
+            int query = path.indexOf('?') < 0 ? path.length() : path.indexOf('?');
+            attributes.put(name, MainPackage.cleanPath(HttpAttributes.host(attributes::get), path.substring(0, query)) + path.substring(query));
+        }
+    }
+
     // OpenTelemetry only reads the error of a recordException here, and its getMessage is app code: what cannot be
     // read goes without the attributes, and the span is sent
     private static Map<String, Object> eventAttributes(EventData e) {
@@ -128,7 +143,9 @@ final class Otlp {
         long end = s.getEndEpochNanos() == 0 ? start : s.getEndEpochNanos();
         out.put("startTimeUnixNano", Long.toString(start));
         out.put("endTimeUnixNano", Long.toString(end));
-        out.put("attributes", attributes(raw(s.getAttributes()), clean));
+        Map<String, Object> attributes = raw(s.getAttributes());
+        if (s.getKind() == SpanKind.CLIENT) cleanAddress(attributes);
+        out.put("attributes", attributes(attributes, clean));
         List<Object> events = new ArrayList<>();
         for (EventData e : s.getEvents()) {
             Map<String, Object> ev = new LinkedHashMap<>();

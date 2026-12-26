@@ -49,11 +49,14 @@ final class AppErrors {
         return true;
     }
 
-    /** Sends to Fita the error that escaped a request, if it is the app's. Never throws. */
-    static void report(Throwable escaped, String mechanism) {
+    /**
+     * Sends to Fita the error that escaped a request, if it is the app's, with the request's method and route template.
+     * Never throws.
+     */
+    static void report(Throwable escaped, String mechanism, String method, String route) {
         try {
             Throwable error = unwrap(escaped);
-            if (isAppError(error)) FitaIntegration.captureUnhandled(error, mechanism);
+            if (isAppError(error)) FitaIntegration.captureUnhandled(error, mechanism, method, route);
         } catch (Throwable e) {
             // never changes the app's response
         }

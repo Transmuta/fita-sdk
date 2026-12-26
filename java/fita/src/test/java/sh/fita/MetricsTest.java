@@ -108,7 +108,7 @@ class MetricsTest {
     @Test
     void thePersonAndTheFlagAreNotLabelsAndThePasswordDoesNotLeave() throws Exception {
         Client c = start(options());
-        c.withUser("u_4932", () -> {
+        c.withUser("u_4932", null, () -> {
             c.metric("logins", 1, Map.of("senha", "must-not-leak", "customer", "529.982.247-25"), null, null);
             return null;
         });

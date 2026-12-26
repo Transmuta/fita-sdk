@@ -17,11 +17,16 @@ import java.util.function.IntConsumer;
  * 4 s… up to 5 min, honoring {@code Retry-After}. When full, it throws away the lowest priority first
  * ({@code debug}, then {@code info}), and errors are the last to go. Each queue sends on a daemon thread,
  * which does not keep the process open.
+ *
+ * <p>The queue of errors has one request per error, and sends up to {@code parallel} at once: one by one, a burst
+ * would take minutes to arrive ({@code contract/sending.json}). The threads besides the first one end when there is
+ * nothing left. After a failure, a single request tries again, and the others wait for it.
  */
 final class Lane {
     private static final class Item {
         final byte[] data;
         final int priority;
+        boolean flying; // in a request that has not come back
 
         Item(byte[] data, int priority) {
             this.data = data;
@@ -30,6 +35,7 @@ final class Lane {
     }
 
     final String name;
+    private final int parallel;
     private final int maxItems;
     private final int maxBytes;
     private final long maxBuffer;
@@ -41,16 +47,24 @@ final class Lane {
     private final Object lock = new Object();
     private List<Item> items = new ArrayList<>();
     private long bytes;
-    private boolean sending;
+    private int sending; // the requests in flight
+    private int extra; // the threads besides the first one
     private boolean closed;
     private double backoff;
+    private int failures; // a request that left before the last failure says nothing about now
     private long wakeAt; // System.nanoTime; 0 = no backoff
     private Long due; // when to send; null = nothing to send
     private Thread thread;
 
     Lane(String name, int maxItems, int maxBytes, long maxBuffer, double intervalSeconds,
             Function<List<byte[]>, Transport.Result> sender, BiConsumer<Integer, String> onRefused, IntConsumer onDropped) {
+        this(name, 1, maxItems, maxBytes, maxBuffer, intervalSeconds, sender, onRefused, onDropped);
+    }
+
+    Lane(String name, int parallel, int maxItems, int maxBytes, long maxBuffer, double intervalSeconds,
+            Function<List<byte[]>, Transport.Result> sender, BiConsumer<Integer, String> onRefused, IntConsumer onDropped) {
         this.name = name;
+        this.parallel = parallel;
         this.maxItems = maxItems;
         this.maxBytes = maxBytes;
         this.maxBuffer = maxBuffer;
@@ -79,6 +93,7 @@ final class Lane {
             if (items.size() >= maxItems || bytes >= maxBytes) due = now;
             else if (due == null) due = now + intervalNanos;
             ensureThread();
+            helpOut();
             lock.notifyAll();
         }
         if (dropped > 0 && onDropped != null) {
@@ -96,10 +111,11 @@ final class Lane {
      */
     boolean requestFlush() {
         synchronized (lock) {
-            if (items.isEmpty() && !sending) return true;
+            if (items.isEmpty() && sending == 0) return true;
             wakeAt = 0;
             due = System.nanoTime();
             boolean started = ensureThread();
+            helpOut();
             lock.notifyAll();
             return started;
         }
@@ -109,7 +125,7 @@ final class Lane {
     boolean await(boolean threaded, long deadline) {
         if (!threaded) return drainHere(deadline);
         synchronized (lock) {
-            while (!items.isEmpty() || sending) {
+            while (!items.isEmpty() || sending > 0) {
                 long left = deadline - System.nanoTime();
                 if (left <= 0) return false;
                 if (!waitNanos(left)) return false;
@@ -169,23 +185,61 @@ final class Lane {
         List<Item> batch = new ArrayList<>();
         int size = 0;
         for (Item item : items) {
+            if (item.flying) continue;
             if (batch.size() >= maxItems) break;
             if (!batch.isEmpty() && size + item.data.length > maxBytes) break;
             batch.add(item);
             size += item.data.length;
         }
+        for (Item item : batch) item.flying = true;
+        sending++;
         return batch;
+    }
+
+    private boolean hasWaiting() {
+        for (Item item : items) if (!item.flying) return true;
+        return false;
+    }
+
+    // after a failure, one request at a time: with Fita down, twenty would be waiting for nothing
+    private boolean mayFly() {
+        return sending < (backoff > 0 ? 1 : parallel);
+    }
+
+    /** One more thread, if there is something to send now and all of them are busy. */
+    private void helpOut() {
+        if (parallel == 1 || sending < 1 + extra || !mayFly() || !hasWaiting()) return;
+        extra++;
+        if (Threads.start(this::help, "fita-" + name) == null) extra--;
+    }
+
+    private void help() {
+        while (true) {
+            List<Item> batch;
+            int seen;
+            synchronized (lock) {
+                if (!mayFly() || !hasWaiting() || (wakeAt != 0 && wakeAt - System.nanoTime() > 0)) {
+                    extra--;
+                    return;
+                }
+                batch = take();
+                seen = failures;
+                helpOut();
+            }
+            boolean unused = deliver(batch, seen);
+        }
     }
 
     private void run() {
         while (true) {
             List<Item> batch;
+            int seen;
             synchronized (lock) {
                 while (true) {
-                    if (items.isEmpty()) {
-                        due = null;
+                    if (!hasWaiting() || !mayFly()) {
+                        if (items.isEmpty()) due = null;
                         lock.notifyAll();
-                        if (closed) {
+                        if (closed && items.isEmpty()) {
                             thread = null;
                             return;
                         }
@@ -207,14 +261,18 @@ final class Lane {
                     }
                 }
                 batch = take();
-                sending = true;
+                seen = failures;
+                helpOut();
             }
-            deliver(batch);
+            boolean unused = deliver(batch, seen);
         }
     }
 
-    /** Sends a batch and settles the queue. {@code false} when it should be tried again later. */
-    private boolean deliver(List<Item> batch) {
+    /**
+     * Sends a batch and settles the queue. {@code false} when it should be tried again later. {@code seen}: the
+     * failures there had been when it left.
+     */
+    private boolean deliver(List<Item> batch, int seen) {
         Transport.Result result;
         try {
             List<byte[]> data = new ArrayList<>(batch.size());
@@ -233,19 +291,26 @@ final class Lane {
             }
         }
         synchronized (lock) {
-            sending = false;
+            sending--;
             long now = System.nanoTime();
             if (!result.ok && result.retry) {
-                backoff = Transport.nextBackoff(backoff);
-                double wait = result.retryAfter >= 0 ? result.retryAfter : backoff;
-                wakeAt = now + (long) (wait * 1e9);
-                if (wakeAt == 0) wakeAt = 1;
+                for (Item item : batch) item.flying = false;
+                // the ones that left together fail together, and that is one failure
+                if (seen == failures) {
+                    failures++;
+                    backoff = Transport.nextBackoff(backoff);
+                    double wait = result.retryAfter >= 0 ? result.retryAfter : backoff;
+                    wakeAt = now + (long) (wait * 1e9);
+                    if (wakeAt == 0) wakeAt = 1;
+                }
                 due = now;
                 lock.notifyAll();
                 return false;
             }
-            backoff = 0;
-            wakeAt = 0;
+            if (seen == failures) {
+                backoff = 0;
+                wakeAt = 0;
+            }
             Set<Item> sent = Collections.newSetFromMap(new IdentityHashMap<>());
             sent.addAll(batch);
             List<Item> keep = new ArrayList<>(items.size());
@@ -265,19 +330,20 @@ final class Lane {
     private boolean drainHere(long deadline) {
         while (System.nanoTime() < deadline) {
             List<Item> batch;
+            int seen;
             synchronized (lock) {
                 if (items.isEmpty()) return true;
-                if (sending) {
+                if (sending > 0) {
                     if (!waitNanos(Math.max(1, deadline - System.nanoTime()))) return false;
                     continue;
                 }
                 batch = take();
-                sending = true;
+                seen = failures;
             }
-            if (!deliver(batch)) return false;
+            if (!deliver(batch, seen)) return false;
         }
         synchronized (lock) {
-            return items.isEmpty() && !sending;
+            return items.isEmpty() && sending == 0;
         }
     }
 }

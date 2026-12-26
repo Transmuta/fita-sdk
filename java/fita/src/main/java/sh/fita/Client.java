@@ -4,8 +4,11 @@ import java.io.PrintStream;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -26,6 +29,8 @@ import java.util.function.Supplier;
  * </ul>
  */
 final class Client {
+    private static final int MAX_SPAN_NAME = 200;
+
     private final Guard guard;
     private final Function<String, String> environment;
     private final long metricsIntervalMs;
@@ -34,6 +39,8 @@ final class Client {
     private final AtomicInteger logLibraries = new AtomicInteger();
 
     // opened by close: whatever runs periodically stops
+    // one warning for the app that uses the SDK before turning it on
+    private final AtomicBoolean early = new AtomicBoolean();
     private final CountDownLatch stop = new CountDownLatch(1);
     // what to undo on close, from last to first
     private final Deque<Runnable> cleanups = new ArrayDeque<>();
@@ -46,6 +53,7 @@ final class Client {
     private Logs logs;
     private Capture capture;
     private Analytics analytics;
+    private Heartbeats heartbeats;
     // these remain valid after close: flags decide with the last rules, and a flush still sends what was left in
     // the queue
     private volatile FlagRules rules;
@@ -82,14 +90,15 @@ final class Client {
         transport = new Transport();
         lanes = new Lanes(c, transport, guard);
         Outbox outbox = new Outbox(c, lanes, guard);
-        logs = new Logs(c, outbox, people);
+        logs = new Logs(c, outbox, people, guard);
         capture = new Capture(c, outbox, people);
-        analytics = new Analytics(outbox, people);
+        analytics = new Analytics(c, outbox, people, guard);
+        heartbeats = new Heartbeats(c, outbox, guard);
         rules = new FlagRules(c, transport, guard, stop);
-        decisions = new Decisions(rules, new Cohorts(c, transport, stop), people, analytics);
+        decisions = new Decisions(rules, new Cohorts(c, transport, stop), people, analytics, guard);
         config = c;
 
-        cleanups.push(TracingSink.install(c, lanes, outbox, guard));
+        cleanups.push(TracingSink.install(c, lanes, outbox, people, guard));
         if (o.julBridge) cleanups.push(JulBridge.install(guard, logs, () -> logLibraries.get() > 0));
         hookProcess(o.captureUncaught, o.flushOnExit);
         if (!c.dryRun) rules.start();
@@ -105,7 +114,7 @@ final class Client {
         if (captureUncaught) {
             cleanups.push(ProcessHooks.onUncaught(
                     error -> guard.run("uncaught", () -> {
-                        capture(error, null, false, "UncaughtExceptionHandler");
+                        if (error != null) capture(error, null, new Capture.How("UncaughtExceptionHandler", false, null, null));
                         lanes.requestFlush();
                     }),
                     () -> {
@@ -128,6 +137,16 @@ final class Client {
 
     boolean initialized() {
         return initialized;
+    }
+
+    /** Is the SDK off? Says so once, if it is because {@code init} has not run yet. */
+    private boolean off(String what) {
+        if (config != null) return false;
+        if (!initialized && !early.getAndSet(true) && !"false".equals(environment.apply("FITA_ENABLED"))) {
+            guard.warn("early", "Fita." + what + " was used before Fita.init: until it runs, nothing is sent and flags answer the "
+                    + "fallback. Call Fita.init first, when the app starts.");
+        }
+        return true;
     }
 
     /** Is the SDK on (it has a key, and was neither turned off nor closed)? */
@@ -156,6 +175,8 @@ final class Client {
         } catch (Throwable e) {
             guard.warn("internal:metrics", "internal error in metrics, the app carries on: " + e);
         }
+        Logs pending = logs;
+        if (pending != null) pending.drainBurst();
         // the spans that were waiting for init enter the queue first
         Bridge.flushTracing();
         Lanes l = lanes;
@@ -191,7 +212,7 @@ final class Client {
     // ----- logs and errors -----
 
     void log(String level, String message, Map<String, ?> fields) {
-        if (config == null) return;
+        if (off(level)) return;
         guard.run(level, () -> logs.write(level, message, fields, null, System.currentTimeMillis()));
     }
 
@@ -207,36 +228,109 @@ final class Client {
     }
 
     String captureError(Throwable error, Map<String, ?> fields) {
-        return guard.call("captureError", null, () -> capture(error, fields, true, "generic"));
+        if (off("captureError")) return null;
+        return guard.call("captureError", null, () -> capture(error, fields, new Capture.How("generic", true, null, null)));
     }
 
     /** An error nobody handled that an integration caught: sent only once. */
     String captureUnhandled(Throwable error, String mechanism, Map<String, ?> fields) {
-        return guard.call("captureError", null, () -> capture(error, fields, false, mechanism == null ? "generic" : mechanism));
+        return captureUnhandled(error, mechanism, fields, null, null);
     }
 
-    private String capture(Throwable error, Map<String, ?> fields, boolean handled, String mechanism) {
-        return config == null || error == null ? null : capture.send(error, fields, handled, mechanism);
+    /** {@code method} and {@code route}: the request it broke, with the route's template, never the address. */
+    String captureUnhandled(Throwable error, String mechanism, Map<String, ?> fields, String method, String route) {
+        if (error == null) return null;
+        return guard.call("captureError", null, () -> capture(error, fields, new Capture.How(mechanism, false, method, route)));
+    }
+
+    private String capture(Throwable error, Map<String, ?> fields, Capture.How how) {
+        return config == null ? null : capture.send(error, fields, how);
+    }
+
+    // ----- spans and heartbeats -----
+
+    /** Runs {@code body} inside a span; without tracing, runs it just the same. */
+    <T> T span(String name, Map<String, ?> attributes, Supplier<T> body) {
+        if (body == null) return null;
+        Bridge.OpenSpan span = openSpan(name, attributes);
+        if (span == null) return body.get();
+        T result;
+        try {
+            result = Bridge.within(span.context, body::get);
+        } catch (Throwable e) {
+            span.end(e);
+            throw Client.<RuntimeException>same(e);
+        }
+        return Following.follow(result, span::end);
+    }
+
+    static Bridge.OpenSpan openSpan(String name, Map<String, ?> attributes) {
+        return Bridge.span(Text.cut(name == null || name.isEmpty() ? "span" : name, MAX_SPAN_NAME), Fields.copy(attributes));
+    }
+
+    void heartbeat(String slug, HeartbeatStatus status, Double millis) {
+        if (!off("heartbeat")) guard.run("heartbeat", () -> heartbeats.send(slug, status, millis));
+    }
+
+    /** Runs a job and says it ran, or that it failed. An error from the job passes through as it came. */
+    <T> T withHeartbeat(String slug, Supplier<T> job) {
+        if (job == null) return null;
+        long started = System.nanoTime();
+        T result;
+        try {
+            result = job.get();
+        } catch (Throwable e) {
+            ended(slug, started, e);
+            throw e;
+        }
+        if (Following.unknownEnd(result)) {
+            // "it ran" about what has not run yet would silence the alert the heartbeat is for
+            guard.warn("heartbeat:lazy", "withHeartbeat got a " + result.getClass().getSimpleName() + ", whose end it cannot see: "
+                    + "nothing was sent for " + slug + ". Finish the work inside the job, or return a CompletionStage.");
+            return result;
+        }
+        return Following.follow(result, error -> ended(slug, started, error));
+    }
+
+    private void ended(String slug, long started, Throwable error) {
+        heartbeat(slug, error == null ? HeartbeatStatus.OK : HeartbeatStatus.ERROR, (System.nanoTime() - started) / 1e6);
+    }
+
+    /** The same error, for a {@code throw} in a method that does not declare it: a Kotlin body throws anything. */
+    @SuppressWarnings({"unchecked", "TypeParameterUnusedInFormals"})
+    static <E extends Throwable> E same(Throwable error) throws E {
+        throw (E) error;
     }
 
     // ----- analytics and flags -----
 
     void identify(String id, Map<String, ?> traits) {
-        if (config != null) guard.run("identify", () -> analytics.identify(id, traits));
+        if (!off("identify")) guard.run("identify", () -> analytics.identify(id, traits));
     }
 
     void track(String event, Map<String, ?> properties) {
-        if (config != null) guard.run("track", () -> analytics.track(event, properties));
+        if (!off("track")) guard.run("track", () -> analytics.track(event, properties));
     }
 
     boolean flag(String name, boolean fallback) {
         Decisions d = decisions;
+        if (d == null) off("flag");
         return d == null ? fallback : guard.call("flag", fallback, () -> d.flag(name, fallback));
     }
 
     String variant(String name, String fallback) {
         Decisions d = decisions;
+        if (d == null) off("variant");
         return d == null ? fallback : guard.call("variant", fallback, () -> d.variant(name, fallback));
+    }
+
+    /** Every flag, decided for the user of this thread; {@code browser}: only those the browser may see. */
+    Map<String, Map<String, String>> flags(boolean browser) {
+        String name = browser ? "getBrowserFlags" : "getAllFlags";
+        Decisions d = decisions;
+        if (d == null) off(name);
+        Map<String, Map<String, String>> none = new TreeMap<>();
+        return d == null ? none : guard.call(name, none, () -> d.all(browser));
     }
 
     boolean ready(long timeoutMs) {
@@ -248,6 +342,7 @@ final class Client {
 
     void metric(String name, Number value, Map<String, ?> labels, MetricType type, String unit) {
         Meter m = meter;
+        if (m == null) off("metric");
         if (m != null) guard.run("metric", () -> m.record(name, value, labels, type, unit));
     }
 
@@ -271,7 +366,32 @@ final class Client {
     }
 
     /** Runs {@code body} as the user {@code id}. An error from the app passes through as it came. */
-    <T> T withUser(String id, Supplier<T> body) {
-        return body == null ? null : people.withUser(id, body);
+    <T> T withUser(String id, Map<String, ?> traits, Supplier<T> body) {
+        return body == null ? null : people.withUser(id, traits, body);
+    }
+
+    /** Runs {@code body} with the fields in every log and error inside. */
+    <T> T withFields(Map<String, ?> fields, Supplier<T> body) {
+        return body == null ? null : people.withFields(fields, body);
+    }
+
+    // ----- the calls the app makes -----
+
+    /** Is the request routine (the health probe, a static file)? With the SDK off, nothing is. */
+    boolean isRoutine(String method, String path) {
+        Config c = config;
+        return c != null && c.routine.covers(method, path);
+    }
+
+    /** Does the {@code traceparent} go to this address? */
+    boolean isTarget(String url) {
+        Config c = config;
+        return c != null && Address.isTarget(url, c.targets);
+    }
+
+    /** See {@link Steps#begin}. */
+    Consumer<Object[]> step() {
+        Config c = config;
+        return c == null ? null : Steps.begin(c, people);
     }
 }

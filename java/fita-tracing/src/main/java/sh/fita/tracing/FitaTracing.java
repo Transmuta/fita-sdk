@@ -1,6 +1,7 @@
 package sh.fita.tracing;
 
 import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.baggage.propagation.W3CBaggagePropagator;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.propagation.ContextPropagators;
@@ -19,6 +20,9 @@ import java.util.concurrent.TimeUnit;
  * <pre>{@code
  * SdkTracerProvider.builder().addSpanProcessor(FitaTracing.spanProcessor())...
  * }</pre>
+ *
+ * <p>and, for the {@code traceparent} to go only to its own services, {@link #propagator} around its propagator; for
+ * {@code Fita.span} to work without a global OpenTelemetry, {@link #use}.
  *
  * <p>Whoever uses OpenTelemetry's autoconfiguration or the javaagent writes nothing:
  * {@link FitaAutoConfiguration} comes in on its own (in the javaagent, with
@@ -45,7 +49,27 @@ public final class FitaTracing {
      * main package's queue, key and redaction. The sampling is the app's.
      */
     public static SpanProcessor spanProcessor() {
-        return new FitaSpanProcessor();
+        FitaSpanProcessor processor = new FitaSpanProcessor();
+        // in the javaagent, only at the first span: linking loads JMX, and the app has not configured its logging yet
+        return agent() ? processor : processor.linked();
+    }
+
+    /**
+     * The app's propagator, which writes the {@code traceparent} in an outgoing HTTP call only when its address is one
+     * of the {@code tracePropagationTargets} of {@code Fita.init} (none, by default). Messages in a queue always carry
+     * it, and the one that comes in is always read. {@link #start()}, the autoconfiguration and the Spring starter
+     * already use it.
+     */
+    public static TextMapPropagator propagator(TextMapPropagator app) {
+        return app == null || app instanceof TargetsPropagator ? app : new TargetsPropagator(app);
+    }
+
+    /**
+     * The OpenTelemetry {@code Fita.span} opens its spans in. {@link #start()} and the Spring starter already say it,
+     * and the global one needs no saying.
+     */
+    public static void use(OpenTelemetry openTelemetry) {
+        AppSpans.used = openTelemetry;
     }
 
     /**
@@ -58,7 +82,8 @@ public final class FitaTracing {
 
     /**
      * Turns tracing on for an app that does not have an OpenTelemetry yet: an {@code SdkTracerProvider} with
-     * Fita's processor, registered as the global one, with the W3C propagator ({@code traceparent}). The rate
+     * Fita's processor, registered as the global one, with the W3C propagator ({@code traceparent}, which goes only to the
+     * {@code tracePropagationTargets}). The rate
      * asked for ({@code 0.1} = 10% of requests; {@code FITA_SAMPLE_RATE} and the {@code sampleRate} of
      * {@code Fita.init} win) is sampled by {@code trace_id}, and the mark of a {@code traceparent} that comes
      * from outside does not decide: the provider records every span, marks only the sampled ones, and a trace
@@ -84,8 +109,8 @@ public final class FitaTracing {
                         .build();
                 OpenTelemetrySdk sdk = OpenTelemetrySdk.builder()
                         .setTracerProvider(provider)
-                        .setPropagators(ContextPropagators.create(TextMapPropagator.composite(
-                                W3CTraceContextPropagator.getInstance(), W3CBaggagePropagator.getInstance())))
+                        .setPropagators(ContextPropagators.create(propagator(TextMapPropagator.composite(
+                                W3CTraceContextPropagator.getInstance(), W3CBaggagePropagator.getInstance()))))
                         .build();
                 try {
                     GlobalOpenTelemetry.set(sdk);

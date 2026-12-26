@@ -113,7 +113,7 @@ class ObjectInTextTest {
         Map<String, Object> fields = new LinkedHashMap<>();
         for (int i = 0; i < 250; i++) fields.put("a" + i, i);
         fields.put("level", "from the app");
-        c.withUser("u_1", () -> {
+        c.withUser("u_1", null, () -> {
             c.flag("new-flow", false);
             c.fromLogger("info", "the message", fields, "app", System.currentTimeMillis(), null);
             return null;
@@ -146,13 +146,13 @@ class ObjectInTextTest {
     void afterTheCloseNoExposureIsMade() throws Exception {
         ingest.rules = List.of(ClientTest.toggle("new-flow", List.of(ClientTest.EVERYONE), true));
         AtomicInteger seen = new AtomicInteger();
-        Client c = start(new FitaOptions().julBridge(false).beforeSend(item -> {
+        Client c = start(new FitaOptions().julBridge(false).release("v1").beforeSend(item -> {
             seen.incrementAndGet();
             return item;
         }));
         assertTrue(c.ready(5000));
         c.close(1000);
-        assertTrue(c.withUser("u_1", () -> c.flag("new-flow", false)));
+        assertTrue(c.withUser("u_1", null, () -> c.flag("new-flow", false)));
         assertEquals(0, seen.get());
         assertEquals("", err.toString(StandardCharsets.UTF_8));
     }

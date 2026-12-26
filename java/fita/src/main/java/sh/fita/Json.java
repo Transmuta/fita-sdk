@@ -166,7 +166,7 @@ final class Json {
 
     /** Reads bytes in UTF-8, with a cap on size and on depth. */
     static Object parse(byte[] utf8, int maxBytes, int maxDepth) throws ParseException {
-        if (utf8 == null) throw new ParseException("vazio");
+        if (utf8 == null) throw new ParseException("empty");
         if (utf8.length > maxBytes) throw new ParseException("too large");
         String text;
         try {
@@ -183,7 +183,7 @@ final class Json {
 
     /** Reads text, with a cap on depth. */
     static Object parse(String text, int maxDepth) throws ParseException {
-        if (text == null) throw new ParseException("vazio");
+        if (text == null) throw new ParseException("empty");
         Reader r = new Reader(text, maxDepth);
         // the BOM is not JSON, but some servers start with it
         if (r.pos < text.length() && text.charAt(r.pos) == '﻿') r.pos++;

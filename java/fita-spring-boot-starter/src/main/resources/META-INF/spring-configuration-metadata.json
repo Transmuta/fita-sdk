@@ -17,6 +17,20 @@
     {"name": "fita.jul", "type": "java.lang.Boolean", "defaultValue": true, "description": "What the app writes through java.util.logging is sent too (only once, with Spring Boot's bridge)."},
     {"name": "fita.user", "type": "java.lang.Boolean", "defaultValue": true, "description": "Each request runs as the authenticated user (Spring Security's getName(), or a FitaUserResolver)."},
     {"name": "fita.errors", "type": "java.lang.Boolean", "defaultValue": true, "description": "Sends, only once, the error that escapes a request or becomes a 5xx response."},
-    {"name": "fita.tracing", "type": "java.lang.Boolean", "defaultValue": true, "description": "With fita-tracing, puts Fita's processor in Spring's SdkTracerProvider."}
+    {"name": "fita.tracing", "type": "java.lang.Boolean", "defaultValue": true, "description": "With fita-tracing, puts Fita's processor in Spring's SdkTracerProvider."},
+    {"name": "fita.breadcrumbs", "type": "java.lang.Boolean", "defaultValue": true, "description": "The last steps of a request (its logs and the calls it made) go with its error."},
+    {"name": "fita.breadcrumbs-full-paths", "type": "java.lang.Boolean", "defaultValue": false, "description": "The steps and the spans keep the whole path of each address, without hiding what can be a secret in it."},
+    {"name": "fita.buffer-bytes", "type": "org.springframework.util.unit.DataSize", "defaultValue": "10MB", "description": "The cap of the queue of logs, in bytes or as 40MB, with Fita not answering. The queues of errors, events, traces and metrics have a quarter of it each."},
+    {"name": "fita.burst-max", "type": "java.lang.Integer", "defaultValue": 10000, "description": "The burst cap on logs: how many go within fita.burst-period, before the extra ones are dropped. 0 turns it off."},
+    {"name": "fita.burst-period", "type": "java.time.Duration", "defaultValue": "5s", "description": "The period of the burst cap on logs."},
+    {"name": "fita.flags-interval", "type": "java.time.Duration", "defaultValue": "30s", "description": "How often the flag rules are checked, from 1s to 1h."},
+    {"name": "fita.ignore-errors", "type": "java.util.List<java.lang.String>", "description": "Errors that never go to Fita, by a piece of the message or of 'Type: message'."},
+    {"name": "fita.ignore-paths", "type": "java.util.List<java.lang.String>", "description": "More paths whose requests become neither a trace nor a request metric, besides the health probe and the metrics scrape."},
+    {"name": "fita.ignore-static-assets", "type": "java.lang.Boolean", "defaultValue": true, "description": "The static files become neither a trace nor a request metric."},
+    {"name": "fita.keep-properties", "type": "java.util.List<java.lang.String>", "description": "The user's properties Fita keeps; the others only decide flags."},
+    {"name": "fita.redact-allow", "type": "java.util.List<java.lang.String>", "description": "Exact field names whose value goes to Fita in the clear."},
+    {"name": "fita.redact-fields", "type": "java.util.List<java.lang.String>", "description": "More field names to hide."},
+    {"name": "fita.trace-propagation-targets", "type": "java.util.List<java.lang.String>", "description": "The addresses that get the traceparent in the app's calls: a host, *.domain, the beginning of a URL or *. None by default."},
+    {"name": "fita.trace-routine", "type": "java.lang.Boolean", "defaultValue": false, "description": "Keeps the traces and the request metrics of the health probe and of the metrics scrape."}
   ]
 }

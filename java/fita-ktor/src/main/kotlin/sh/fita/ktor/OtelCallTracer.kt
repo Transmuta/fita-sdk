@@ -60,6 +60,11 @@ internal class OtelCallTracer : CallTracer {
         }
     }
 
+    companion object {
+        /** The context of this thread, for the coroutine that starts in it. */
+        fun current(): CoroutineContext = OtelElement(Context.current())
+    }
+
     /**
      * The OpenTelemetry context on each thread where the call's coroutine runs. It runs inside the app's
      * coroutines: an error here would break its call.

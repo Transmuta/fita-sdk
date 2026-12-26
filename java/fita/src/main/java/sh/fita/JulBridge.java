@@ -42,8 +42,9 @@ final class JulBridge extends Handler {
         guard.run("logging", () -> {
             if (Logs.ours(record.getLoggerName())) return;
             String level = level(record.getLevel());
-            // the message is only built if it will be sent
-            if (!logs.enabled(level) || (logLibrary.getAsBoolean() && goesToLibrary())) return;
+            // the message is only built if it will be sent; one in JSON may say a level of its own
+            boolean json = record.getMessage() != null && record.getMessage().startsWith("{");
+            if (!(json || logs.enabled(level)) || (logLibrary.getAsBoolean() && goesToLibrary())) return;
             logs.fromLibrary(level, message(record), null, record.getLoggerName(), record.getMillis(), record.getThrown());
         });
     }

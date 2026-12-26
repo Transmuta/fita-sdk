@@ -51,16 +51,16 @@ class FlagsDeliveryTest {
         ingest.cohortBody = "{\"flags\":{\"vip\":{\"variant\":\"off\",\"value\":\"false\"}}}";
         Client c = start();
         assertTrue(c.ready(5000));
-        c.withUser("u_vip", () -> c.flag("vip", true));
+        c.withUser("u_vip", null, () -> c.flag("vip", true));
         ingest.waitFor("/v1/flags");
         long deadline = System.currentTimeMillis() + 3000;
-        while (c.withUser("u_vip", () -> c.flag("vip", true)) && System.currentTimeMillis() < deadline) Thread.sleep(10);
+        while (c.withUser("u_vip", null, () -> c.flag("vip", true)) && System.currentTimeMillis() < deadline) Thread.sleep(10);
         c.close(1000);
         int asked = ingest.at("/v1/flags").size();
         assertTrue(c.flag("new-flow", false));
-        assertFalse(c.withUser("u_vip", () -> c.flag("vip", true)), "the cohort the api already gave");
-        assertTrue(c.withUser("u_other", () -> c.flag("vip", false)), "without an answer, it decides without the cohort, and not by the fallback");
-        assertEquals("on", c.withUser("u_other", () -> c.variant("vip", "x")));
+        assertFalse(c.withUser("u_vip", null, () -> c.flag("vip", true)), "the cohort the api already gave");
+        assertTrue(c.withUser("u_other", null, () -> c.flag("vip", false)), "without an answer, it decides without the cohort, and not by the fallback");
+        assertEquals("on", c.withUser("u_other", null, () -> c.variant("vip", "x")));
         assertTrue(c.ready(0), "the rules are still here");
         Thread.sleep(100);
         assertEquals(asked, ingest.at("/v1/flags").size(), "after close, it asks nothing else");
@@ -109,10 +109,10 @@ class FlagsDeliveryTest {
             Client c = start();
             assertTrue(c.ready(5000));
             int before = ingest.at("/v1/flags").size();
-            c.withUser("u_1", () -> c.flag("vip", true));
+            c.withUser("u_1", null, () -> c.flag("vip", true));
             ingest.waitFor("/v1/flags", before + 1, 5000);
             Thread.sleep(100);
-            assertFalse(c.withUser("u_1", () -> c.flag("vip", true)), body);
+            assertFalse(c.withUser("u_1", null, () -> c.flag("vip", true)), body);
             c.close(100);
         }
     }

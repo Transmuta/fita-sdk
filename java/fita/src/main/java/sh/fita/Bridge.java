@@ -37,13 +37,21 @@ import javax.management.ObjectName;
  *       {@code onFlag} ({@code BiConsumer<String,String>}), {@code onUser} ({@code Consumer<String>}),
  *       {@code onError} ({@code Consumer<Throwable>}), {@code suppress}
  *       ({@code Function<Supplier<Object>,Object>}, runs outside tracing), {@code flush}
- *       ({@code Runnable}) and {@code capture} ({@code Supplier<Function<Supplier<Object>,Object>>}, the
- *       current context, which runs a body inside it on another thread);
+ *       ({@code Runnable}), {@code capture} ({@code Supplier<Function<Supplier<Object>,Object>>}, the
+ *       current context, which runs a body inside it on another thread) and {@code span}
+ *       ({@code Function<Object[],Object[]>}: of a name and a {@code Map} of attributes, a new span, as what runs a
+ *       body inside it, like that of {@code capture}, and the {@code Consumer<Throwable>} that ends it);
  *   <li>{@code Sink}: {@code sendSpans} ({@code Consumer<Map<String,Object>>}, an OTLP resourceSpans,
  *       already redacted), {@code clean} ({@code Function<Map<String,Object>,Map<String,Object>>}),
  *       {@code resource} ({@code Supplier<Map<String,String>>}, the service, the environment and the
  *       release) and {@code sampleRate} ({@code Supplier<Double>}, the rate from init or from
- *       {@code FITA_SAMPLE_RATE}, or NaN).
+ *       {@code FITA_SAMPLE_RATE}, or NaN), {@code isRoutine} ({@code BiPredicate<String,String>}, of the method and
+ *       the path), {@code inRoutine} ({@code Supplier<Boolean>}, is the request of this thread routine?),
+ *       {@code isTarget} ({@code Predicate<String>}, does the {@code traceparent} go to this URL?),
+ *       {@code cleanUrl} ({@code UnaryOperator<String>}) and {@code cleanPath} ({@code BinaryOperator<String>}, of the
+ *       host and the path) for an outgoing call, and {@code step} ({@code Supplier<Consumer<Object[]>>}, called when
+ *       an outgoing call starts, which gives who to tell the method, the URL and the status when it ends, or
+ *       {@code null}).
  * </ul>
  */
 final class Bridge {
@@ -168,6 +176,40 @@ final class Bridge {
             // without the context, the task runs without it
         }
         return null;
+    }
+
+    /** A span opened by {@code Fita.span}. */
+    static final class OpenSpan {
+        /** What {@link #within} runs a body in. */
+        final Object context;
+        private final Consumer<Throwable> end;
+
+        OpenSpan(Object context, Consumer<Throwable> end) {
+            this.context = context;
+            this.end = end;
+        }
+
+        /** Ends it, with the error that came out of the body, or {@code null}. */
+        void end(Throwable error) {
+            try {
+                end.accept(error);
+            } catch (Throwable e) {
+                // tracing never takes the app down
+            }
+        }
+    }
+
+    /** A new span, or {@code null} without tracing. */
+    @SuppressWarnings("unchecked")
+    static OpenSpan span(String name, Map<String, Object> attributes) {
+        try {
+            Object f = fn("span");
+            if (!(f instanceof Function)) return null;
+            Object[] opened = ((Function<Object[], Object[]>) f).apply(new Object[] {name, attributes});
+            return opened == null ? null : new OpenSpan(opened[0], (Consumer<Throwable>) opened[1]);
+        } catch (Throwable e) {
+            return null; // the body runs without it
+        }
     }
 
     /** Runs {@code body} inside the context from {@link #capture}. An error from the body passes through as it came. */

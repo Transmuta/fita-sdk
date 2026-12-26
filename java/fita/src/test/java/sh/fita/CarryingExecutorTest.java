@@ -113,10 +113,8 @@ class CarryingExecutorTest {
         });
         assertSame(checked, assertThrows(java.util.concurrent.ExecutionException.class, failed::get).getCause());
         // a Runnable that throws a checked exception without declaring it (Kotlin and Scala allow it)
-        Throwable sneaky = assertThrows(java.lang.reflect.UndeclaredThrowableException.class, Fita.wrap((Runnable) () -> sneak(checked))::run);
-        assertSame(checked, sneaky.getCause());
-        sneaky = assertThrows(java.lang.reflect.UndeclaredThrowableException.class, Fita.wrap((Supplier<String>) () -> sneak(checked))::get);
-        assertSame(checked, sneaky.getCause());
+        assertSame(checked, assertThrows(Exception.class, Fita.wrap((Runnable) () -> sneak(checked))::run));
+        assertSame(checked, assertThrows(Exception.class, Fita.wrap((Supplier<String>) () -> sneak(checked))::get));
     }
 
     @SuppressWarnings("unchecked")

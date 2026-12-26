@@ -37,6 +37,7 @@ final class TracingLink {
         f.put("onError", (Consumer<Throwable>) TracingLink::onError);
         f.put("suppress", (Function<Supplier<Object>, Object>) TracingLink::suppress);
         f.put("flush", flush);
+        f.put("span", (Function<Object[], Object[]>) AppSpans::open);
         f.put("capture", (Supplier<Function<Supplier<Object>, Object>>) TracingLink::capture);
         functions = Collections.unmodifiableMap(f);
     }
@@ -79,7 +80,11 @@ final class TracingLink {
     }
 
     private static void onError(Throwable error) {
-        Span s = Span.current();
+        fail(Span.current(), error);
+    }
+
+    /** Marks the span with the error. */
+    static void fail(Span s, Throwable error) {
         if (!s.isRecording()) return;
         String message = null;
         try {

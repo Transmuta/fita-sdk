@@ -35,6 +35,8 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import sh.fita.FakeIngest;
 import sh.fita.Fita;
 import sh.fita.FitaIntegration;
@@ -47,6 +49,10 @@ class DefectsTest {
     static void start() throws Exception {
         ingest = new FakeIngest();
         StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("more", Map.of("fita.ignore-errors", "not ours, neither", "fita.ignore-paths[0]", "/ping",
+                "fita.trace-propagation-targets", "stock.internal", "fita.redact-allow", "token_kind", "fita.redact-fields", "nickname",
+                "fita.burst-max", "3", "fita.burst-period", "1s", "fita.flags-interval", "often", "fita.keep-properties", "plan",
+                "management.endpoints.web.base-path", "/manage")));
         env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("fita.key", "fita_br_sec_test1234567890", "fita.host", ingest.url,
                 "fita.region", "br", "fita.service", "shop", "fita.env", "staging", "fita.release", "r1", "fita.log-level", "warn",
                 "fita.sample-rate", "one tenth", "fita.metrics", "all", "fita.jul", "false")));
@@ -139,6 +145,118 @@ class DefectsTest {
                 }))));
         assertEquals(List.of("/shop/orders/{id} 500"), measured());
         assertEquals(List.of("DefectsTest$NoCause"), errors());
+    }
+
+    @Test
+    void aPropertyWithAWrongValueIsIgnoredWithAWarning() {
+        java.io.PrintStream before = System.err;
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(err, true, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            StandardEnvironment env = new StandardEnvironment();
+            env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("fita.sample-rate", "one tenth", "fita.burst-max", "7")));
+            FitaApplicationListener.options(Binder.get(env));
+        } finally {
+            System.setErr(before);
+        }
+        assertEquals("[fita] fita.sample-rate is not a valid double, and was ignored.", err.toString(java.nio.charset.StandardCharsets.UTF_8).trim());
+    }
+
+    @Test
+    void theErrorSpringHandledInAnAsyncAnswerGoesOnceWhenItEnds() throws Exception {
+        List<AsyncListener> listening = new ArrayList<>();
+        AsyncContext context = AsyncContext.class.cast(Proxy.newProxyInstance(AsyncContext.class.getClassLoader(), new Class<?>[] {AsyncContext.class},
+                (self, method, args) -> {
+                    if (method.getName().equals("addListener")) listening.add((AsyncListener) args[0]);
+                    return null;
+                }));
+        String[] route = {"/later/{id}"};
+        Map<String, Callable<Object>> answers = new HashMap<>(Map.of("isAsyncStarted", () -> true, "getAsyncContext", () -> context));
+        HttpServletRequest async = fake(HttpServletRequest.class, answers);
+        answers.put("getMethod", () -> "GET");
+        answers.put("getServletContext", () -> fake(ServletContext.class, Map.of("getContextPath", () -> "")));
+        answers.put("getAttribute", () -> route[0]);
+        FitaServletFilter filter = new FitaServletFilter(true, true, null);
+        filter.doFilter(async, response(503, true), (a, b) -> {});
+        AsyncListener first = listening.remove(0);
+        first.onTimeout(new AsyncEvent(context));
+        first.onError(new AsyncEvent(context));
+        first.onStartAsync(new AsyncEvent(context));
+        assertSame(first, listening.remove(0));
+        first.onStartAsync(new AsyncEvent(null));
+        answers.put("getAttribute", () -> new IllegalStateException("late"));
+        first.onComplete(new AsyncEvent(context));
+        assertEquals(List.of("IllegalStateException"), errors());
+        Map<String, Object> sent = ingest.errors().get(0);
+        assertEquals(Map.of("method", "GET", "url", "/later/{id}"), sent.get("request"), "the route from before /error");
+        answers.put("getAttribute", () -> {
+            throw new IllegalStateException("already recycled");
+        });
+        first.onComplete(new AsyncEvent(context));
+    }
+
+    @Test
+    void thePropertiesReachTheSdk() throws Exception {
+        assertTrue(FitaIntegration.isRoutine("GET", "/ping"));
+        assertTrue(FitaIntegration.isRoutine("GET", "/manage/health"));
+        assertFalse(FitaIntegration.isRoutine("GET", "/orders"));
+        assertTrue(FitaIntegration.isTarget("http://stock.internal/a"));
+        assertFalse(FitaIntegration.isTarget("http://other.internal/a"));
+        Fita.captureError(new IllegalStateException("this is not ours"));
+        Fita.captureError(new IllegalStateException("neither is this"));
+        Fita.identify("u1", Map.of("properties", Map.of("plan", "pro", "size", 3)));
+        for (int i = 0; i < 10; i++) Fita.warn("full", Map.of("token_kind", "bearer", "nickname", "bia"));
+        assertEquals(List.of(), errors());
+        List<Map<String, Object>> logs = new ArrayList<>();
+        for (Map<String, Object> l : ingest.items("/v1/logs")) if ("full".equals(l.get("message"))) logs.add(l);
+        assertEquals(3, logs.size(), "the burst cap");
+        assertEquals("bearer", logs.get(0).get("token_kind"));
+        assertEquals("[redacted]", logs.get(0).get("nickname"));
+        String events = ingest.at("/v1/events").get(0).body;
+        assertTrue(events.contains("\"plan\"") && !events.contains("\"size\""), events);
+    }
+
+    @Test
+    void theQueueCapTakesASpringSize() throws Exception {
+        assertEquals(40L * 1024 * 1024, cap("40MB"));
+        assertEquals(5000L, cap("5000"));
+    }
+
+    private static long cap(String written) throws Exception {
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("fita.buffer-bytes", written)));
+        java.lang.reflect.Field field = sh.fita.FitaOptions.class.getDeclaredField("bufferBytes");
+        field.setAccessible(true);
+        return field.getLong(FitaApplicationListener.options(Binder.get(env)));
+    }
+
+    @Test
+    void theReactorHelpersRunNothingUntilSomeoneSubscribes() throws Exception {
+        List<String> ran = new ArrayList<>();
+        Mono<String> job = Mono.fromCallable(() -> {
+            ran.add("job");
+            return "ok";
+        });
+        Mono<String> all = FitaReactor.withUser("u1", null, FitaReactor.withFields(Map.of("order", 1),
+                FitaReactor.span("s", null, FitaReactor.withHeartbeat("nightly", job))));
+        Fita.flush(3000);
+        assertEquals(List.of(), ran);
+        assertEquals(0, ingest.at("/api/1/envelope/").size());
+        assertEquals("ok", all.block());
+        assertEquals("ok", all.block(), "each subscription is a run");
+        Fita.flush(3000);
+        assertEquals(List.of("job", "job"), ran);
+        assertEquals(List.of("ok", "ok"), ingest.errors().stream().map(e -> e.get("status")).toList());
+        assertSame(job, FitaReactor.withUser(null, null, job), "nobody: the publisher as it came");
+        Flux<Integer> many = FitaReactor.withUser("u1", Map.of(), FitaReactor.withFields(Map.of("order", 1),
+                FitaReactor.span("s", null, FitaReactor.withHeartbeat("many", Flux.just(1, 2)
+                        .concatWith(Flux.error(new IllegalStateException("third")))))));
+        assertEquals("third", assertThrows(IllegalStateException.class, () -> many.collectList().block()).getMessage());
+        Fita.flush(3000);
+        assertEquals("error", ingest.errors().get(2).get("status"));
+        assertEquals(List.of(1, 2), FitaReactor.withHeartbeat("many", FitaReactor.span("s", null, Flux.just(1, 2))).collectList().block());
+        Flux<Integer> one = Flux.just(1);
+        assertSame(one, FitaReactor.withUser(" ", null, one));
     }
 
     @Test

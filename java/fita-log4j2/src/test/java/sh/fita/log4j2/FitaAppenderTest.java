@@ -89,6 +89,27 @@ class FitaAppenderTest {
         assertEquals(1, fitaAppenders());
     }
 
+    @Test
+    @Order(2)
+    void aJsonLineBecomesTheLogItDescribesAndALaterStepOfTheRequest() throws Exception {
+        org.apache.logging.log4j.ThreadContext.put("tenant", "t1");
+        Fita.withUser("ana", () -> {
+            log.info("{\"level\":\"error\",\"message\":\"payment refused\",\"order\":7,\"password\":\"s3cret\"}");
+            log.info("{\"order\":8}");
+            Fita.captureError(new IllegalStateException("x"));
+        });
+        org.apache.logging.log4j.ThreadContext.remove("tenant");
+        Map<String, Object> refused = logs().get(0);
+        assertEquals("payment refused", refused.get("message"));
+        assertEquals("error", refused.get("level"));
+        assertEquals(7L, ((Number) refused.get("order")).longValue());
+        assertEquals("[redacted]", refused.get("password"));
+        assertEquals("t1", refused.get("tenant"), "the MDC goes too");
+        assertEquals("app.Orders", refused.get("logger"));
+        assertEquals("info", logs().get(1).get("level"), "without a level of its own, the logger's");
+        assertTrue(ingest.errors().get(0).get("breadcrumbs").toString().contains("payment refused"));
+    }
+
     /** The toString of an app class with the password, like Lombok's. */
     static final class User {
         @Override

@@ -68,7 +68,7 @@ class ProcessHooksTest {
     @Test
     void withoutAHandlerItWritesLikeJavaAndTheHandlerTheAppPutLaterStaysOnClose() throws Exception {
         Thread.setDefaultUncaughtExceptionHandler(null);
-        Client c = start(new FitaOptions().flushOnExit(false));
+        Client c = start(new FitaOptions().flushOnExit(false).release("v1"));
         System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
         crash(new IllegalStateException("crashed"));
         String written = err.toString(StandardCharsets.UTF_8);
@@ -91,7 +91,7 @@ class ProcessHooksTest {
         never.identify("u_1", Map.of());
         never.fromLogger("info", "x", null, "app", 0, null);
         assertNull(never.captureUnhandled(new IllegalStateException(), null, null));
-        assertNull(never.withUser("u_1", null));
+        assertNull(never.withUser("u_1", null, null));
         assertTrue(never.flush(10));
         assertTrue(never.close(10));
         never.init(null);

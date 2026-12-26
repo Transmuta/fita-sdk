@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +56,7 @@ class ProcessTest {
         Map<String, String> env = pb.environment();
         env.keySet().removeIf(k -> k.startsWith("FITA_"));
         env.put("FITA_KEY", ClientTest.KEY);
+        env.put("FITA_RELEASE", "v1");
         env.put("FITA_HOST", host);
         env.put("FITA_SERVICE", "process");
         pb.redirectError(dir.resolve(mode + ".err").toFile());
@@ -136,8 +138,9 @@ class ProcessTest {
         }
         assertEquals(List.of("debug d1 null null", "debug d2 7 null", "info i1 null null", "info i2 7 null", "warn w1 null null",
                 "warn w2 7 null", "error e1 null null", "error e2 7 null", "info with the user null u_3"), logs);
-        assertEquals(List.of(Map.of(), Map.of("order", 7L)),
-                List.of(ingest.errors().get(0).get("extra"), ingest.errors().get(1).get("extra")));
+        // several go at once, and arrive in any order
+        assertEquals(Set.of(Map.of(), Map.of("order", 7L)),
+                Set.of(ingest.errors().get(0).get("extra"), ingest.errors().get(1).get("extra")));
         List<Object> events = new ArrayList<>();
         for (Map<String, Object> e : ingest.items("/v1/events")) events.add(e.get("type") + " " + e.get("name"));
         assertEquals(List.of("identify null", "identify null", "event viewed", "event purchased", "exposure null"), events);

@@ -37,6 +37,7 @@ dependencies {
     compileOnly("jakarta.servlet:jakarta.servlet-api:6.0.0")
     compileOnly("org.springframework.security:spring-security-core:$securityMin")
     compileOnly("io.micrometer:context-propagation:1.1.3")
+    compileOnly("io.micrometer:micrometer-observation:1.14.7")
     compileOnly("io.projectreactor:reactor-core:3.7.6")
 }
 

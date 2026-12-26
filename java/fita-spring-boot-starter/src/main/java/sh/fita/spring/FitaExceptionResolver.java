@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.core.Ordered;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.ModelAndView;
+import sh.fita.FitaIntegration;
 
 /**
  * Stores in the request the error Spring MVC is about to handle (the {@code @ExceptionHandler}, the
@@ -22,7 +23,9 @@ public final class FitaExceptionResolver implements HandlerExceptionResolver, Or
     @Override
     public ModelAndView resolveException(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         try {
-            if (request != null && ex != null) request.setAttribute(ERROR_ATTRIBUTE, ex);
+            if (request == null || ex == null) return null;
+            FitaIntegration.remember(ex); // whose it was, for the response that ends on another thread
+            request.setAttribute(ERROR_ATTRIBUTE, ex);
         } catch (Throwable e) {
             // never changes the app's response
         }

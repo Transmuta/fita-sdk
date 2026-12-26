@@ -56,7 +56,7 @@ class IntegrationTest {
     }
 
     FitaOptions options() {
-        return new FitaOptions().key(KEY).host(ingest.url).julBridge(false).flushOnExit(false).captureUncaught(false).service("checkout");
+        return new FitaOptions().key(KEY).host(ingest.url).julBridge(false).flushOnExit(false).captureUncaught(false).service("checkout").release("v1");
     }
 
     String warnings() {
@@ -66,7 +66,7 @@ class IntegrationTest {
     @Test
     void aLogFromALibraryGoesWithItsLoggerFieldsAndErrorButNotWhatTheSdkWrites() throws Exception {
         Client c = start(options());
-        c.withUser("u_1", () -> {
+        c.withUser("u_1", null, () -> {
             c.fromLogger("warn", "order 7 late", Map.of("order", 7, "senha", "x"), "app.Orders", 1_700_000_000_000L,
                     new IllegalStateException("full queue"));
             return null;
@@ -119,20 +119,22 @@ class IntegrationTest {
         Client c = start(options());
         RuntimeException cause = new IllegalStateException("database timeout");
         RuntimeException err = new RuntimeException("gateway down", cause);
-        assertNotNull(c.captureUnhandled(err, "spring", null));
-        assertNull(c.captureUnhandled(err, "spring", null), "the same error, again");
-        assertNull(c.captureUnhandled(new RuntimeException("Request processing failed", err), "servlet", null),
+        String id = c.captureUnhandled(err, "spring", null);
+        assertNotNull(id);
+        assertEquals(id, c.captureUnhandled(err, "spring", null), "the same error, again: the event is the earlier one");
+        assertEquals(id, c.captureError(err, null), "the app's captureError too");
+        assertEquals(id, c.captureUnhandled(new RuntimeException("Request processing failed", err), "servlet", null),
                 "a wrapper of the error already sent");
-        // the app's captureError always sends, and marks: the automatic path after it does not repeat
+        // what the app sends is marked: the automatic path after it does not repeat
         RuntimeException handled = new RuntimeException("handled by the app");
-        assertNotNull(c.captureError(handled, null));
-        assertNull(c.captureUnhandled(handled, "spring", null));
+        assertEquals(c.captureError(handled, null), c.captureUnhandled(handled, "spring", null));
         assertNotNull(c.captureUnhandled(new RuntimeException("other"), "spring", null));
         c.flush(3000);
         assertEquals(3, ingest.waitFor("/api/1/envelope/", 3, 5000).size());
         Thread.sleep(200);
         assertEquals(3, ingest.at("/api/1/envelope/").size());
-        String body = ingest.at("/api/1/envelope/").get(0).body;
+        // the errors go together, and arrive in any order
+        String body = ingest.at("/api/1/envelope/").stream().map(r -> r.body).filter(b -> b.contains("gateway down")).findFirst().orElseThrow();
         assertTrue(body.contains("\"mechanism\":{\"type\":\"spring\",\"handled\":false}"), body);
     }
 
@@ -140,7 +142,7 @@ class IntegrationTest {
     void theWrappedTaskCarriesThePersonAndTheFlagsToAnotherThread() throws Exception {
         Client c = start(options());
         People.Carried[] carried = new People.Carried[1];
-        c.withUser("u_9", () -> {
+        c.withUser("u_9", null, () -> {
             carried[0] = c.people().carry();
             return null;
         });
@@ -149,12 +151,12 @@ class IntegrationTest {
         Thread t = new Thread(() -> {
             try {
                 carried[0].call(() -> {
-                    seen[0] = c.people().copy().user.get("id");
+                    seen[0] = c.people().current().id();
                     c.log("info", "on the other thread", null);
                     return null;
                 });
-                Scope after = c.people().copy();
-                seen[1] = after == null ? "nobody" : after.user.get("id");
+                Scope after = c.people().current();
+                seen[1] = after == null ? "nobody" : after.id();
             } catch (Exception e) {
                 throw new AssertionError(e);
             }
@@ -171,13 +173,13 @@ class IntegrationTest {
     void theTaskErrorPassesAsItCameAndAPersonOnThePoolThreadIsRestored() throws Exception {
         Client c = start(options());
         People.Carried none = c.people().carry();
-        c.withUser("u_pool", () -> {
+        c.withUser("u_pool", null, () -> {
             Exception e = assertThrows(java.io.IOException.class, () -> none.call(() -> {
                 assertNull(c.people().copy(), "a task without a user runs without one, even on a thread that had one");
                 throw new java.io.IOException("disk");
             }));
             assertEquals("disk", e.getMessage());
-            assertEquals("u_pool", c.people().copy().user.get("id"));
+            assertEquals("u_pool", c.people().current().id());
             return null;
         });
     }
@@ -353,7 +355,7 @@ class IntegrationTest {
         Client c = start(options());
         String[] who = new String[1];
         Scope lazy = new Scope(() -> who[0]);
-        Scope previous = c.people().enter(lazy);
+        People.State previous = c.people().enter(lazy);
         try {
             c.log("info", "before the login", null);
             who[0] = "u_late";

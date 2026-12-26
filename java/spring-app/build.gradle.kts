@@ -20,6 +20,9 @@ dependencies {
     testImplementation("io.micrometer:context-propagation")
     if (boot4) {
         testImplementation("org.springframework.boot:spring-boot-starter-opentelemetry")
+        // the builders of the HTTP clients, which 3.5 brings with the web starters
+        testImplementation("org.springframework.boot:spring-boot-starter-restclient")
+        testImplementation("org.springframework.boot:spring-boot-starter-webclient")
     } else {
         testImplementation("org.springframework.boot:spring-boot-starter-actuator")
         testImplementation("io.micrometer:micrometer-tracing-bridge-otel")

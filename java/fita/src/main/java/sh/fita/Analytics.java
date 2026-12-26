@@ -7,29 +7,29 @@ import java.util.Map;
 final class Analytics {
     private final Outbox outbox;
     private final People people;
+    private final Config config;
+    private final Guard guard;
 
-    Analytics(Outbox outbox, People people) {
+    Analytics(Config config, Outbox outbox, People people, Guard guard) {
+        this.config = config;
+        this.guard = guard;
         this.outbox = outbox;
         this.people = people;
     }
 
-    /** {@code traits}: the e-mail, the name and the company. Inside the user's {@code withUser}, flags use them. */
+    /** {@code traits}: see {@link Person#traits}. Inside the user's {@code withUser}, flags use them. */
     void identify(String id, Map<String, ?> traits) {
-        if (id == null || id.isEmpty()) return;
-        Map<String, Object> own = Fields.copy(traits);
-        Scope person = people.current();
-        if (person != null && id.equals(person.id())) {
-            for (String k : new String[] {"email", "name", "company"}) {
-                Object v = own.get(k);
-                if (v instanceof String && !((String) v).isEmpty()) person.user.put(k, (String) v);
-            }
+        String known = Person.id(id);
+        if (known == null) {
+            guard.warn("identify", "identify needs the user's id: nothing was sent.");
+            return;
         }
-        // the name is not sent: Fita does not ask for it
-        Map<String, Object> sent = new LinkedHashMap<>();
-        for (String k : new String[] {"email", "company"}) if (own.get(k) != null) sent.put(k, own.get(k));
+        Map<String, Object> own = Person.traits(traits);
+        Scope person = people.current();
+        if (person != null && known.equals(person.id())) person.know(own);
         Map<String, Object> e = item("identify");
-        e.put("traits", sent);
-        putPerson(e, id);
+        e.put("traits", Person.kept(own, config.keepProperties));
+        putPerson(e, known);
         outbox.event(e, 2);
     }
 
@@ -38,6 +38,10 @@ final class Analytics {
         Map<String, Object> e = item("event");
         e.put("name", Text.cut(event, 200));
         e.put("properties", Fields.copy(properties));
+        // the page is the route's template, never the address, and none outside a request
+        RequestContext request = people.request();
+        String route = request == null ? null : request.route();
+        if (route != null) e.put("path", route);
         Scope person = people.current();
         if (person != null) {
             putPerson(e, person.id());

@@ -15,11 +15,15 @@ final class Logs {
     private final Config config;
     private final Outbox outbox;
     private final People people;
+    private final Guard guard;
+    private final Burst burst;
 
-    Logs(Config config, Outbox outbox, People people) {
+    Logs(Config config, Outbox outbox, People people, Guard guard) {
         this.config = config;
         this.outbox = outbox;
         this.people = people;
+        this.guard = guard;
+        this.burst = new Burst(config.burstMax, config.burstPeriodMs);
     }
 
     // and not a Map.of, which throws when asked for null
@@ -41,15 +45,42 @@ final class Logs {
     /** {@code logger}: who wrote it, or {@code null}; {@code when}: the time, in milliseconds. */
     void write(String level, String message, Map<String, ?> fields, String logger, long when) {
         if (!enabled(level)) return;
+        String text = String.valueOf(message);
+        RequestContext request = people.request();
         Map<String, Object> own = Fields.copy(fields);
-        Map<String, Object> data = new LinkedHashMap<>(own);
-        // what belongs to the SDK wins over an app field with the same name
+        // before the cap: the step is the request's, and costs nothing to Fita
+        if (config.breadcrumbs && request != null) request.trail.log(level, hideSecretValues(text, own, config.policy));
+        Burst.Entry entry = burst.admit(System.currentTimeMillis(), LEVELS.get(level) >= LEVELS.get("warn"));
+        if (entry.dropped > 0) sayDropped(entry.dropped);
+        if (!entry.keep) return;
+        // the closest to the log wins: its own fields over those of withFields, and the SDK's over the app's
+        Map<String, Object> data = new LinkedHashMap<>();
+        if (request != null) data.putAll(request.fields);
+        data.putAll(own);
         putContext(data);
         data.put("dt", Outbox.iso(when));
         data.put("level", level);
-        data.put("message", hideSecretValues(String.valueOf(message), own, config.policy));
+        data.put("message", hideSecretValues(text, own, config.policy));
         if (logger != null) data.put("logger", logger);
         outbox.send(Lanes.LOGS, "log", data, LEVELS.get(level), Json::writeBytes);
+    }
+
+    /** The SDK's own log with what the burst cap dropped, which does not count against it. */
+    private void sayDropped(int dropped) {
+        guard.warn("burst", Burst.message(dropped) + " (the burst option). The ones over it do not reach Fita.");
+        Map<String, Object> data = new LinkedHashMap<>();
+        putContext(data);
+        data.put("dt", Outbox.iso(System.currentTimeMillis()));
+        data.put("level", "warn");
+        data.put("message", Burst.message(dropped));
+        data.put("fita.dropped", dropped);
+        outbox.send(Lanes.LOGS, "log", data, LEVELS.get("warn"), Json::writeBytes);
+    }
+
+    /** Says what the burst cap dropped and was not said yet, at the flush. */
+    void drainBurst() {
+        int dropped = burst.drain();
+        if (dropped > 0) sayDropped(dropped);
     }
 
     // the service, the user with their flags and the active span
@@ -67,13 +98,17 @@ final class Logs {
 
     /**
      * A log that came from the app's logging: the level, the message already formatted, the fields (the MDC,
-     * the SLF4J pairs), who wrote it, the time and the error, which becomes the {@code error} field.
+     * the SLF4J pairs), who wrote it, the time and the error, which becomes the {@code error} field. A message that is a
+     * JSON object becomes the log it describes ({@link LogLine}); the fields that came apart win over its own.
      */
     void fromLibrary(String level, String message, Map<String, ?> fields, String logger, long when, Throwable thrown) {
-        if (!enabled(level)) return;
-        Map<String, Object> all = Fields.copy(fields);
+        LogLine line = LogLine.read(message, level);
+        String own = line == null ? level : line.level;
+        if (!enabled(own)) return;
+        Map<String, Object> all = line == null ? new LinkedHashMap<>() : line.fields;
+        all.putAll(Fields.copy(fields));
         if (thrown != null) all.put("error", Errors.field(thrown));
-        write(level, message, all, logger, when);
+        write(own, line == null ? message : line.message, all, logger, when);
     }
 
     /**

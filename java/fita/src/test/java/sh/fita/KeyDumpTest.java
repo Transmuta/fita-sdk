@@ -90,7 +90,7 @@ class KeyDumpTest {
                 Map<String, Object> roots = new HashMap<>();
                 roots.put("options", options);
                 roots.put("client", client);
-                client.withUser("u_1", () -> {
+                client.withUser("u_1", null, () -> {
                     roots.put("user", client.people().copy());
                     roots.put("task", client.people().carry());
                     return null;

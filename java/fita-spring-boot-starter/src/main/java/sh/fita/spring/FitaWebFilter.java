@@ -5,6 +5,7 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
+import sh.fita.FitaIntegration;
 
 /**
  * Fita's filter on each WebFlux request: it sends to Fita, only once, the error that escapes the request (the
@@ -31,12 +32,29 @@ public final class FitaWebFilter implements WebFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        Mono<Void> handled = errors ? chain.filter(exchange).doOnError(e -> AppErrors.report(e, "spring.webflux")) : chain.filter(exchange);
-        if (!user || !FitaPersonAccessor.AVAILABLE) return handled;
+        Object request = exchange.getAttribute(FitaRequestWebFilter.REQUEST);
+        if (!user) return guarded(exchange, chain.filter(exchange), request);
         return exchange.getPrincipal()
                 .mapNotNull(principal -> SpringSecurity.userId(principal, resolver))
-                .map(id -> FitaPersonAccessor.withPerson(handled, id))
-                .defaultIfEmpty(handled)
+                .map(id -> {
+                    Object person = FitaIntegration.with(request, FitaIntegration.personFor(id));
+                    return guarded(exchange, chain.filter(exchange), person)
+                            .contextWrite(context -> context.put(FitaPersonAccessor.KEY, person));
+                })
+                .switchIfEmpty(Mono.fromSupplier(() -> guarded(exchange, chain.filter(exchange), request)))
                 .flatMap(m -> m);
+    }
+
+    // the error goes with the user and the request, whatever the thread it comes out on
+    private Mono<Void> guarded(ServerWebExchange exchange, Mono<Void> handled, Object person) {
+        if (!errors) return handled;
+        return handled.doOnError(error -> {
+            Object previous = FitaIntegration.enter(person);
+            try {
+                AppErrors.report(error, "spring.webflux", exchange.getRequest().getMethod().name(), FitaRequestWebFilter.route(exchange));
+            } finally {
+                FitaIntegration.leave(previous);
+            }
+        });
     }
 }

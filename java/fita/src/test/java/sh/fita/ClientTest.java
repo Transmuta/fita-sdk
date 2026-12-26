@@ -29,55 +29,7 @@ import org.junit.jupiter.api.Test;
 
 /** The client, against a fake ingest on the machine itself. */
 @SuppressWarnings("unchecked")
-class ClientTest {
-    static final String KEY = "fita_br_sec_test1234567890";
-    static final Map<String, Object> EVERYONE = Map.of("who", Map.of("kind", "everyone"), "percent", 100L, "split", Map.of("on", 100L));
-
-    FakeIngest ingest;
-    ByteArrayOutputStream err;
-    Map<String, String> env;
-    Client client;
-
-    static Map<String, Object> toggle(String key, List<Object> rules, boolean on) {
-        Map<String, Object> f = new LinkedHashMap<>();
-        f.put("key", key);
-        f.put("kind", "toggle");
-        f.put("variants", List.of(Map.of("key", "off", "value", "false"), Map.of("key", "on", "value", "true")));
-        f.put("fallback", "off");
-        f.put("on", on);
-        f.put("rules", rules);
-        f.put("rest", "off");
-        return f;
-    }
-
-    @BeforeEach
-    void setUp() throws Exception {
-        ingest = new FakeIngest();
-        err = new ByteArrayOutputStream();
-        env = new HashMap<>();
-    }
-
-    @AfterEach
-    void tearDown() {
-        if (client != null) client.close(500);
-        ingest.close();
-        Bridge.tracingBox().set(null);
-    }
-
-    Client start(FitaOptions o) {
-        client = new Client(new PrintStream(err, true, StandardCharsets.UTF_8), env::get);
-        client.init(o);
-        return client;
-    }
-
-    FitaOptions options() {
-        return new FitaOptions().key(KEY).host(ingest.url).julBridge(false).flushOnExit(false).captureUncaught(false).service("checkout");
-    }
-
-    String warnings() {
-        return err.toString(StandardCharsets.UTF_8);
-    }
-
+class ClientTest extends WithClient {
     @Test
     void logsGoInBatchesWithTheKeyInTheHeaderAndNeverInTheAddress() throws Exception {
         Client c = start(options());
@@ -162,15 +114,15 @@ class ClientTest {
     }
 
     @Test
-    void theRedactOptionAllowsAnExactNameAndWarnsWhenItTriesAPassword() throws Exception {
+    void theRedactOptionAllowsAnExactNameAndWarnsOfWhatGoesInTheClear() throws Exception {
         Client c = start(options().redact(new RedactOptions().allow("card_brand", "password").fields("resume")));
         c.log("info", "x", Map.of("card_brand", "visa", "password", "p", "resume", 7));
         c.flush(3000);
         Map<String, Object> log = ingest.items("/v1/logs").get(0);
         assertEquals("visa", log.get("card_brand"));
-        assertEquals("[redacted]", log.get("password"));
+        assertEquals("p", log.get("password"));
         assertEquals("[redacted]", log.get("resume"));
-        assertTrue(warnings().contains("does not release password"));
+        assertTrue(warnings().contains("redact.allow lets password through"), warnings());
     }
 
     @Test
@@ -232,7 +184,7 @@ class ClientTest {
     void errorsGoInTheSentryEnvelopeWithTheChainAndThePerson() throws Exception {
         Client c = start(options().release("abc123"));
         String[] id = new String[1];
-        c.withUser("u_1", () -> {
+        c.withUser("u_1", null, () -> {
             id[0] = c.captureError(new IllegalStateException("gateway down", new RuntimeException("database timeout")),
                     Map.of("order", 88231, "senha", "x"));
             return null;
@@ -314,7 +266,7 @@ class ClientTest {
         Client c = start(options());
         assertTrue(c.ready(5000));
         for (int i = 0; i < 3; i++) {
-            c.withUser("u_9", () -> {
+            c.withUser("u_9", null, () -> {
                 c.flag("new-flow", false);
                 c.log("info", "inside", null);
                 c.captureError(new RuntimeException("x"), null);
@@ -343,12 +295,12 @@ class ClientTest {
     void withUserRestoresThePreviousPersonAndLetsTheAppErrorPass() {
         Client c = start(options());
         RuntimeException boom = new RuntimeException("from the app");
-        RuntimeException got = assertThrows(RuntimeException.class, () -> c.withUser("u_1", () -> {
+        RuntimeException got = assertThrows(RuntimeException.class, () -> c.withUser("u_1", null, () -> {
             throw boom;
         }));
         assertEquals(boom, got);
-        assertEquals("u_2", c.withUser("u_1", () -> c.withUser("u_2", () -> "u_2")));
-        assertEquals("ok", c.withUser(null, () -> "ok"));
+        assertEquals("u_2", c.withUser("u_1", null, () -> c.withUser("u_2", null, () -> "u_2")));
+        assertEquals("ok", c.withUser(null, null, () -> "ok"));
     }
 
     @Test
@@ -381,7 +333,7 @@ class ClientTest {
     }
 
     static void askFor(Client c, String prefix, int people) {
-        for (int i = 0; i < people; i++) c.withUser(prefix + i, () -> c.flag("vip", true));
+        for (int i = 0; i < people; i++) c.withUser(prefix + i, null, () -> c.flag("vip", true));
     }
 
     @Test
@@ -432,13 +384,13 @@ class ClientTest {
         ingest.cohortBody = "{\"flags\":{\"vip\":{\"variant\":\"on\",\"value\":\"true\"}}}";
         Client c = start(options());
         assertTrue(c.ready(5000));
-        assertFalse(c.withUser("u_1", () -> c.flag("vip", false)));
+        assertFalse(c.withUser("u_1", null, () -> c.flag("vip", false)));
         FakeIngest.Received ask = ingest.waitFor("/v1/flags").get(0);
         assertEquals("{\"env\":\"production\",\"context\":{\"id\":\"u_1\"}}", ask.body);
         long deadline = System.currentTimeMillis() + 3000;
         boolean on = false;
         while (!on && System.currentTimeMillis() < deadline) {
-            on = c.withUser("u_1", () -> c.flag("vip", false));
+            on = c.withUser("u_1", null, () -> c.flag("vip", false));
             Thread.sleep(20);
         }
         assertTrue(on);
@@ -447,7 +399,7 @@ class ClientTest {
     @Test
     void trackAndIdentifyLeaveWithThePersonOfTheRequest() throws Exception {
         Client c = start(options());
-        c.withUser("u_4932", () -> {
+        c.withUser("u_4932", null, () -> {
             c.identify("u_4932", Map.of("email", "ana@example.com", "company", "Shop X", "name", "Ana"));
             c.track("purchased", Map.of("revenue", 129.9, "order", 88231));
             return null;
@@ -517,8 +469,10 @@ class ClientTest {
         c.identify(null, null);
         c.flag(null, false);
         c.variant(null, null);
-        assertNull(c.captureError(null, null));
+        assertNotNull(c.captureError(null, null));
+        assertNull(c.captureUnhandled(null, "spring", null));
         c.flush(3000);
+        assertEquals("No error was given (null)", ContractTest.list((Map<String, Object>) ingest.errors().get(0).get("exception"), "values").get(0).get("value"));
         List<Map<String, Object>> items = ingest.items("/v1/logs");
         assertEquals(3, items.size());
         assertEquals(Map.of("me", "[circular]"), items.get(1).get("me"));
@@ -646,7 +600,7 @@ class ClientTest {
         Bridge.tracingBox().set(link);
         Client c = start(options());
         assertTrue(c.ready(5000));
-        c.withUser("u_1", () -> {
+        c.withUser("u_1", null, () -> {
             c.flag("new-flow", false);
             c.log("info", "x", null);
             c.captureError(new RuntimeException("failed"), null);
@@ -707,7 +661,7 @@ class ClientTest {
         ingest.rules = List.of(toggle("new-flow", List.of(EVERYONE), true));
         Client c = start(options());
         assertTrue(c.ready(5000));
-        assertEquals("ok", c.withUser("u_1", () -> {
+        assertEquals("ok", c.withUser("u_1", null, () -> {
             assertTrue(c.flag("new-flow", false));
             c.log("info", "x", null);
             assertNotNull(c.captureError(new RuntimeException("y"), null));

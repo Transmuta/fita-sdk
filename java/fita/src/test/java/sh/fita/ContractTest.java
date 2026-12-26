@@ -55,6 +55,17 @@ class ContractTest {
             assertEquals(k.get("expected"), Redact.redactText((String) k.get("input"), new Redact.Policy(null, null, null, Boolean.TRUE.equals(k.get("patterns")))),
                     (String) k.get("name"));
         }
+        for (Map<String, Object> k : v2(c, "text", 5)) {
+            assertEquals(k.get("expected"), Redact.redactText((String) k.get("input"), policy((Map<String, Object>) k.getOrDefault("options", Map.of()))),
+                    (String) k.get("name"));
+        }
+    }
+
+    /** The cases of version 2 of the rule. */
+    private static List<Map<String, Object>> v2(Map<String, Object> c, String key, int atLeast) {
+        List<Map<String, Object>> cases = list((Map<String, Object>) c.get("v2"), key);
+        assertTrue(cases.size() >= atLeast);
+        return cases;
     }
 
     /** A text in repeated pieces: {@code [text, times]}. */
@@ -88,10 +99,14 @@ class ContractTest {
     @Test
     void redactFields() throws Exception {
         Map<String, Object> c = load("redact.json");
-        for (Map<String, Object> k : list(c, "fields")) {
+        List<Object> replaced = (List<Object>) ((Map<String, Object>) c.get("v2")).get("replaces");
+        List<Map<String, Object>> cases = new ArrayList<>(list(c, "fields"));
+        assertTrue(cases.removeIf(k -> replaced.contains(k.get("name"))));
+        cases.addAll(v2(c, "fields", 5));
+        for (Map<String, Object> k : cases) {
             Redact.Policy policy = policy((Map<String, Object>) k.get("options"));
             assertEquals(k.get("expected"), Redact.redact(k.get("input"), policy), (String) k.get("name"));
-            assertEquals(k.get("refused"), policy.refused, (String) k.get("name"));
+            if (k.get("released") != null) assertEquals(k.get("released"), policy.released, (String) k.get("name"));
         }
     }
 
@@ -109,8 +124,11 @@ class ContractTest {
     /** An object turned into text, from the whole text, and again on the already redacted one. */
     @Test
     void redactObjects() throws Exception {
-        List<Map<String, Object>> cases = list(load("redact.json"), "objects");
+        Map<String, Object> c = load("redact.json");
+        List<Map<String, Object>> cases = new ArrayList<>(list(c, "objects"));
         assertTrue(cases.size() >= 46);
+        assertTrue(cases.removeIf(k -> ((List<Object>) ((Map<String, Object>) c.get("v2")).get("replaces")).contains(k.get("name"))));
+        cases.addAll(v2(c, "objects", 4));
         for (Map<String, Object> k : cases) {
             Redact.Policy policy = policy((Map<String, Object>) k.getOrDefault("options", Map.of()));
             String clean = Redact.redactText((String) k.get("input"), policy);

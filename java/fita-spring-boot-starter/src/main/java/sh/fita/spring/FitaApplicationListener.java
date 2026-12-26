@@ -1,13 +1,17 @@
 package sh.fita.spring;
 
+import java.time.Duration;
+import java.util.Locale;
 import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ApplicationListener;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.util.ClassUtils;
+import org.springframework.util.unit.DataSize;
 import sh.fita.FitaIntegration;
 import sh.fita.FitaOptions;
+import sh.fita.RedactOptions;
 
 /**
  * Turns Fita on at the beginning of Spring Boot's startup, right after the app's logging is ready (the
@@ -51,19 +55,32 @@ public final class FitaApplicationListener implements ApplicationListener<Applic
                 .release(text(binder, "fita.release"))
                 .logLevel(text(binder, "fita.log-level"))
                 .metrics(text(binder, "fita.metrics"))
-                .julBridge(flag(binder, "fita.jul", true));
+                .julBridge(flag(binder, "fita.jul", true))
+                .breadcrumbs(flag(binder, "fita.breadcrumbs", true))
+                .breadcrumbsFullPaths(flag(binder, "fita.breadcrumbs-full-paths", false))
+                .traceRoutine(flag(binder, "fita.trace-routine", false))
+                .ignoreStaticAssets(flag(binder, "fita.ignore-static-assets", true))
+                .ignoreErrors(list(binder, "fita.ignore-errors"))
+                .keepProperties(list(binder, "fita.keep-properties"))
+                .ignorePaths(list(binder, "fita.ignore-paths"))
+                .tracePropagationTargets(list(binder, "fita.trace-propagation-targets"))
+                .flagsInterval(value(binder, "fita.flags-interval", Duration.class))
+                .redact(new RedactOptions().fields(list(binder, "fita.redact-fields")).allow(list(binder, "fita.redact-allow")));
+        DataSize buffer = value(binder, "fita.buffer-bytes", DataSize.class);
+        if (buffer != null) o.bufferBytes(buffer.toBytes());
+        Integer burst = value(binder, "fita.burst-max", Integer.class);
+        Duration period = value(binder, "fita.burst-period", Duration.class);
+        if (burst != null || period != null) o.burst(burst == null ? 10_000 : burst, period == null ? Duration.ofSeconds(5) : period);
+        // the orchestrator's probe and the metrics scrape, in Actuator's paths
+        String actuator = text(binder, "management.endpoints.web.base-path");
+        String base = actuator == null ? "/actuator" : actuator.equals("/") ? "" : actuator;
+        o.ignorePaths(base + "/health", base + "/prometheus");
         // Spring's app name comes after OTEL_SERVICE_NAME, like the package name
         if (text(binder, "fita.service") == null && empty(System.getenv("OTEL_SERVICE_NAME"))) {
             o.service(text(binder, "spring.application.name"));
         }
-        String rate = text(binder, "fita.sample-rate");
-        if (rate != null) {
-            try {
-                o.sampleRate(Double.parseDouble(rate));
-            } catch (NumberFormatException e) {
-                // the SDK warns about FITA_SAMPLE_RATE; here, a wrong text is left out
-            }
-        }
+        Double rate = value(binder, "fita.sample-rate", Double.class);
+        if (rate != null) o.sampleRate(rate);
         return o;
     }
 
@@ -90,6 +107,21 @@ public final class FitaApplicationListener implements ApplicationListener<Applic
             // a ${FITA_KEY} without the variable, for example
             return null;
         }
+    }
+
+    private static <T> T value(Binder binder, String name, Class<T> type) {
+        try {
+            return binder.bind(name, type).orElse(null);
+        } catch (Throwable e) {
+            System.err.println("[fita] " + name + " is not a valid " + type.getSimpleName().toLowerCase(Locale.ROOT) + ", and was ignored.");
+            return null;
+        }
+    }
+
+    // separated by commas, or a list in YAML
+    private static String[] list(Binder binder, String name) {
+        String[] v = value(binder, name, String[].class);
+        return v == null ? new String[0] : v;
     }
 
     static boolean flag(Binder binder, String name, boolean fallback) {

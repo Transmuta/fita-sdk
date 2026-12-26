@@ -1,5 +1,6 @@
 package sh.fita;
 
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -56,6 +57,11 @@ public final class Fita {
         CLIENT.log("debug", message, fields);
     }
 
+    /** A {@code debug} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void debug(String message, Throwable error) {
+        CLIENT.log("debug", message, error == null ? null : Map.of("error", error));
+    }
+
     /** An {@code info} log. */
     public static void info(String message) {
         CLIENT.log("info", message, null);
@@ -64,6 +70,11 @@ public final class Fita {
     /** An {@code info} log, with fields. */
     public static void info(String message, Map<String, ?> fields) {
         CLIENT.log("info", message, fields);
+    }
+
+    /** An {@code info} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void info(String message, Throwable error) {
+        CLIENT.log("info", message, error == null ? null : Map.of("error", error));
     }
 
     /** A {@code warn} log. */
@@ -76,6 +87,11 @@ public final class Fita {
         CLIENT.log("warn", message, fields);
     }
 
+    /** A {@code warn} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void warn(String message, Throwable error) {
+        CLIENT.log("warn", message, error == null ? null : Map.of("error", error));
+    }
+
     /** An {@code error} log. */
     public static void error(String message) {
         CLIENT.log("error", message, null);
@@ -84,6 +100,11 @@ public final class Fita {
     /** An {@code error} log, with fields. */
     public static void error(String message, Map<String, ?> fields) {
         CLIENT.log("error", message, fields);
+    }
+
+    /** An {@code error} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void error(String message, Throwable error) {
+        CLIENT.log("error", message, error == null ? null : Map.of("error", error));
     }
 
     /**
@@ -105,8 +126,9 @@ public final class Fita {
     }
 
     /**
-     * Says who the user is, with {@code email}, {@code name} and {@code company}. Inside the same user's
-     * {@code withUser}, the e-mail and the company also count for the flags.
+     * Says who the user is, with {@code email}, {@code company} and {@code properties} (a map of text, numbers and
+     * booleans). Of the properties, Fita keeps those in {@link FitaOptions#keepProperties}. Inside the same user's
+     * {@code withUser}, they also count for the flags.
      */
     public static void identify(String id, Map<String, ?> traits) {
         CLIENT.identify(id, traits);
@@ -175,10 +197,7 @@ public final class Fita {
      */
     public static void withUser(String id, Runnable body) {
         if (body == null) return;
-        CLIENT.withUser(id, () -> {
-            body.run();
-            return null;
-        });
+        withUser(id, null, body);
     }
 
     /**
@@ -187,12 +206,157 @@ public final class Fita {
      * {@code Fita.withUser(id, Supplier { ... })}.
      */
     public static <T> T withUser(String id, Supplier<T> body) {
-        return CLIENT.withUser(id, body);
+        return CLIENT.withUser(id, null, body);
     }
 
     /**
-     * The task carries the user of the current {@code withUser} (and the flags they have already seen) to
-     * the thread that runs it; with {@code sh.fita:fita-tracing}, the trace too. What counts is the moment
+     * Like {@link #withUser(String, Runnable)}, with what the flag rules use of the user: {@code email},
+     * {@code company}, {@code properties} (a map of text, numbers and booleans) and {@code device}. The e-mail also
+     * goes with the errors; the rest is not sent.
+     */
+    public static void withUser(String id, Map<String, ?> traits, Runnable body) {
+        if (body == null) return;
+        Object unused = CLIENT.withUser(id, traits, () -> {
+            body.run();
+            return null;
+        });
+    }
+
+    /**
+     * Like {@link #withUser(String, Map, Runnable)}, returning what the body returns. A {@code CompletableFuture} (or
+     * another {@code CompletionStage}) that ends with an error later still has this user in it.
+     */
+    public static <T> T withUser(String id, Map<String, ?> traits, Supplier<T> body) {
+        return CLIENT.withUser(id, traits, body);
+    }
+
+    /**
+     * Runs {@code body} with these fields in every log and in every error inside, on this thread and on those that
+     * {@link #wrap(Runnable)} reaches. The fields of a log win over them, and an inner {@code withFields} adds to the
+     * outer one.
+     *
+     * <pre>{@code
+     * Fita.withFields(Map.of("order", order.id()), () -> charge(order));
+     * }</pre>
+     */
+    public static void withFields(Map<String, ?> fields, Runnable body) {
+        if (body == null) return;
+        Object unused = CLIENT.withFields(fields, () -> {
+            body.run();
+            return null;
+        });
+    }
+
+    /** Like {@link #withFields(Map, Runnable)}, returning what the body returns. */
+    public static <T> T withFields(Map<String, ?> fields, Supplier<T> body) {
+        return CLIENT.withFields(fields, body);
+    }
+
+    /**
+     * Runs {@code body} inside a span of the current trace. It takes tracing ({@code sh.fita:fita-tracing}); without it,
+     * only the body runs. An error that comes out marks the span, and passes through as it came.
+     */
+    public static void span(String name, Runnable body) {
+        span(name, null, body);
+    }
+
+    /**
+     * Like {@link #span(String, Runnable)}, returning what the body returns. With a {@code CompletableFuture} (or
+     * another {@code CompletionStage}), the span ends when it ends. What only runs later, when someone asks (a
+     * {@code Stream}, a {@code Mono}), is not run here, and is outside the span.
+     */
+    public static <T> T span(String name, Supplier<T> body) {
+        return CLIENT.span(name, null, body);
+    }
+
+    /** Like {@link #span(String, Runnable)}, with attributes: text, a number, a boolean or a list of them. */
+    public static void span(String name, Map<String, ?> attributes, Runnable body) {
+        if (body == null) return;
+        Object unused = CLIENT.span(name, attributes, () -> {
+            body.run();
+            return null;
+        });
+    }
+
+    /** Like {@link #span(String, Supplier)}, with attributes. */
+    public static <T> T span(String name, Map<String, ?> attributes, Supplier<T> body) {
+        return CLIENT.span(name, attributes, body);
+    }
+
+    /**
+     * Says a scheduled job ran, to the heartbeat with this slug in Monitors. The heartbeat has to accept the project's
+     * key, an option in it that is off by default.
+     */
+    public static void heartbeat(String slug) {
+        CLIENT.heartbeat(slug, HeartbeatStatus.OK, null);
+    }
+
+    /** Says how the job went. */
+    public static void heartbeat(String slug, HeartbeatStatus status) {
+        CLIENT.heartbeat(slug, status, null);
+    }
+
+    /** Says how the job went and how long it took. */
+    public static void heartbeat(String slug, HeartbeatStatus status, Duration took) {
+        CLIENT.heartbeat(slug, status, took == null ? null : (Double) (double) millis(took, 0));
+    }
+
+    /**
+     * Runs a job and says it ran, with how long it took, or that it failed, if an error comes out of it (which passes
+     * through as it came). It does not send the error: use {@link #captureError(Throwable)}.
+     *
+     * <pre>{@code
+     * Fita.withHeartbeat("nightly-backup", () -> backup.run());
+     * }</pre>
+     */
+    public static void withHeartbeat(String slug, Runnable job) {
+        if (job == null) return;
+        Object unused = CLIENT.withHeartbeat(slug, () -> {
+            job.run();
+            return null;
+        });
+    }
+
+    /**
+     * Like {@link #withHeartbeat(String, Runnable)}, returning what the job returns. A {@code CompletableFuture} (or
+     * another {@code CompletionStage}) counts when it ends. What has not run yet (a {@code Stream}, a {@code Mono}) and
+     * a plain {@code Future} say nothing to Fita, with a warning: nobody could tell whether the job ran.
+     */
+    public static <T> T withHeartbeat(String slug, Supplier<T> job) {
+        return CLIENT.withHeartbeat(slug, job);
+    }
+
+    /**
+     * Every flag decided for the user of this thread, by name, each with its {@code variant} and {@code value}: for the
+     * app's own server code. It does not count as the user having seen them.
+     */
+    public static Map<String, Map<String, String>> getAllFlags() {
+        return CLIENT.flags(false);
+    }
+
+    /**
+     * The flags marked for the browser in Fita, decided for the user of this thread, for the {@code bootstrap} of the
+     * browser's SDK: the page starts with them, without a request. Write it in the page with
+     * {@link #toHtmlJson(Object)}.
+     */
+    public static Map<String, Map<String, String>> getBrowserFlags() {
+        return CLIENT.flags(true);
+    }
+
+    /**
+     * A value as JSON that can go inside the page's HTML, in a {@code <script>}: nothing in it closes the tag.
+     *
+     * <pre>{@code
+     * "<script>window.flags = " + Fita.toHtmlJson(Fita.getBrowserFlags()) + "</script>"
+     * }</pre>
+     */
+    public static String toHtmlJson(Object value) {
+        return HtmlJson.of(value);
+    }
+
+    /**
+     * The task carries the user of the current {@code withUser} (and the flags they have already seen), the
+     * fields of {@code withFields} and the steps of the request to the thread that runs it; with {@code sh.fita:fita-tracing}, the trace too. What counts is the moment
      * of the {@code wrap}, not the moment it runs.
      *
      * <pre>{@code
@@ -208,11 +372,8 @@ public final class Fita {
                     task.run();
                     return null;
                 });
-            } catch (RuntimeException e) {
-                throw e;
             } catch (Exception e) {
-                // a Runnable does not throw checked exceptions
-                throw new java.lang.reflect.UndeclaredThrowableException(e);
+                throw Client.<RuntimeException>same(e);
             }
         };
     }
@@ -231,10 +392,8 @@ public final class Fita {
         return () -> {
             try {
                 return carried.call(task::get);
-            } catch (RuntimeException e) {
-                throw e;
             } catch (Exception e) {
-                throw new java.lang.reflect.UndeclaredThrowableException(e);
+                throw Client.<RuntimeException>same(e);
             }
         };
     }
@@ -253,6 +412,15 @@ public final class Fita {
     public static ExecutorService wrap(ExecutorService executor) {
         if (executor == null || executor instanceof CarryingExecutor) return executor;
         return new CarryingExecutor(executor);
+    }
+
+    /**
+     * An {@code HttpClient} whose calls go as steps of the request with its error ({@link FitaOptions#breadcrumbs}).
+     * With {@code sh.fita:fita-tracing} and an instrumented client, or with the clients of Spring in the starter, the
+     * calls are already there.
+     */
+    public static HttpClient wrap(HttpClient client) {
+        return client == null || client instanceof SteppingHttpClient ? client : new SteppingHttpClient(client, CLIENT);
     }
 
     /** Waits for the flag rules for up to 1 s. {@code true} if they arrived. */

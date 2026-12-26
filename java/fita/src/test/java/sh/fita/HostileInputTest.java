@@ -2,6 +2,7 @@ package sh.fita;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -194,8 +195,9 @@ class HostileInputTest {
         assertNotNull(c.captureUnhandled(new Unreadable(), "spring", null));
         Unreadable cause = new Unreadable();
         assertNotNull(c.captureUnhandled(new IllegalStateException("gateway down", cause), "spring", null));
-        assertNotNull(c.captureUnhandled(cause, "spring", null), "the cause is another error, and was not sent on its own");
-        assertNull(c.captureUnhandled(new RuntimeException("wrapper", cause), "spring", null), "now the cause was already sent");
+        String sent = c.captureUnhandled(cause, "spring", null);
+        assertNotNull(sent, "the cause is another error, and was not sent on its own");
+        assertEquals(sent, c.captureUnhandled(new RuntimeException("wrapper", cause), "spring", null), "now the cause was already sent");
         assertTrue(c.flush(3000));
         assertEquals(4, ingest.errors().size());
     }
@@ -217,9 +219,11 @@ class HostileInputTest {
         }
         Client c = start(options());
         SameCode first = new SameCode();
-        assertNotNull(c.captureUnhandled(first, "spring", null));
-        assertNotNull(c.captureUnhandled(new SameCode(), "spring", null), "another error, with the same code");
-        assertNull(c.captureUnhandled(first, "spring", null), "the same object, again");
+        String id = c.captureUnhandled(first, "spring", null);
+        assertNotNull(id);
+        String other = c.captureUnhandled(new SameCode(), "spring", null);
+        assertNotEquals(id, other, "another error, with the same code");
+        assertEquals(id, c.captureUnhandled(first, "spring", null), "the same object, again");
     }
 
     @Test

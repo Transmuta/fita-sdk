@@ -16,9 +16,10 @@ import org.springframework.web.servlet.HandlerMapping;
 import sh.fita.FitaIntegration;
 
 /**
- * Measures each Spring MVC request ({@code http.server.request.duration}). It is the first of the filters: it
- * also counts the ones Spring Security rejected. The route is the template Spring found
- * ({@code /orders/{id}}), and never the URL. It does not change the response.
+ * Opens each Spring MVC request in Fita, for its fields and steps to be its own, and measures it
+ * ({@code http.server.request.duration}). It is the first of the filters: it also counts the ones Spring Security
+ * rejected. The route is the template Spring found ({@code /orders/{id}}), and never the URL. The health probe, the
+ * metrics scrape and the static files are not measured. It does not change the response.
  */
 public final class FitaRequestFilter implements Filter, Ordered {
     /** The filter; the starter creates one. */
@@ -31,14 +32,25 @@ public final class FitaRequestFilter implements Filter, Ordered {
 
     @Override
     public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain) throws IOException, ServletException {
-        if (!FitaIntegration.measuresRequests() || !(req instanceof HttpServletRequest request)
+        if (!FitaIntegration.active() || !(req instanceof HttpServletRequest request)
                 || !(res instanceof HttpServletResponse response)) {
             chain.doFilter(req, res);
             return;
         }
+        String path = path(request);
+        Object previous = FitaIntegration.openRequest(request.getMethod(), path, userAgent(request), () -> route(request));
+        try {
+            if (FitaIntegration.measuresRequests() && !FitaIntegration.isRoutine(request.getMethod(), path)) measured(request, response, chain);
+            else chain.doFilter(request, response);
+        } finally {
+            FitaIntegration.leave(previous);
+        }
+    }
+
+    private static void measured(HttpServletRequest request, HttpServletResponse response, FilterChain chain) throws IOException, ServletException {
         Measure measure = new Measure(request, response);
         try {
-            chain.doFilter(req, res);
+            chain.doFilter(request, response);
         } catch (IOException | ServletException | RuntimeException | Error e) {
             measure.failed(e);
             throw e;
@@ -122,7 +134,26 @@ public final class FitaRequestFilter implements Filter, Ordered {
         }
     }
 
-    private static String route(HttpServletRequest request) {
+    // without the prefix the app is under, which is not in the list of the paths
+    private static String path(HttpServletRequest request) {
+        try {
+            String path = request.getRequestURI();
+            String prefix = request.getContextPath();
+            return path != null && prefix != null && path.startsWith(prefix) ? path.substring(prefix.length()) : path;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static String userAgent(HttpServletRequest request) {
+        try {
+            return request.getHeader("user-agent");
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    static String route(HttpServletRequest request) {
         Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         // the prefix is the one the app configured, and not the one that came in the URL
         return Routes.of(request.getServletContext().getContextPath(), pattern == null ? null : pattern.toString());

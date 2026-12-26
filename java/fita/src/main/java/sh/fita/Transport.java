@@ -68,10 +68,15 @@ final class Transport {
             this.body = body;
         }
 
-        /** The {@code flags} of the JSON body, or {@code null}. Without a 2xx or with the body past the cap, it throws. */
-        Object flags(int maxBytes, int maxDepth) throws Json.ParseException {
+        /** The JSON body. Without a 2xx or with the body past the cap, it throws. */
+        Object json(int maxBytes, int maxDepth) throws Json.ParseException {
             if (status < 200 || status >= 300 || body == null) throw new IllegalStateException("http " + status);
-            Object parsed = Json.parse(body, maxBytes, maxDepth);
+            return Json.parse(body, maxBytes, maxDepth);
+        }
+
+        /** The {@code flags} of the JSON body, or {@code null}. */
+        Object flags(int maxBytes, int maxDepth) throws Json.ParseException {
+            Object parsed = json(maxBytes, maxDepth);
             return parsed instanceof Map ? ((Map<?, ?>) parsed).get("flags") : null;
         }
     }

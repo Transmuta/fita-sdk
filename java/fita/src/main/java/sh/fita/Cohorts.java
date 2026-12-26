@@ -33,18 +33,45 @@ final class Cohorts {
     // the questions waiting for an answer, guarded by the lock
     private final Object lock = new Object();
     private final Set<String> pending = new HashSet<>();
-    private final ArrayDeque<Map<String, Object>> queue = new ArrayDeque<>();
+    private final ArrayDeque<Question> queue = new ArrayDeque<>();
     private int threads;
     private double backoff;
     private long resumeAt = System.nanoTime();
 
+    /** For a flag without a cohort rule. */
+    static final Answer NOT_NEEDED = new Answer(Collections.emptyMap());
+
     /** One user's flags, and when the api reported them. */
-    private static final class Answer {
+    static final class Answer {
         final Map<?, ?> flags;
         final long at = System.nanoTime();
 
         Answer(Map<?, ?> flags) {
             this.flags = flags;
+        }
+
+        /** The {@code variant} and the {@code value} of the flag, like {@link Flags#evaluate}, or {@code null}. */
+        Map<String, String> decision(Object key) {
+            Object flag = flags.get(key);
+            if (!(flag instanceof Map)) return null;
+            Object variant = ((Map<?, ?>) flag).get("variant");
+            Object value = ((Map<?, ?>) flag).get("value");
+            if (!(variant instanceof String)) return null;
+            Map<String, String> out = new LinkedHashMap<>();
+            out.put("variant", (String) variant);
+            out.put("value", value instanceof String ? (String) value : "");
+            return out;
+        }
+    }
+
+    /** One question: the user's whole context, which is what the answer is for. */
+    private static final class Question {
+        final String key;
+        final Map<String, Object> context;
+
+        Question(String key, Map<String, Object> context) {
+            this.key = key;
+            this.context = context;
         }
     }
 
@@ -55,35 +82,24 @@ final class Cohorts {
     }
 
     /**
-     * What the api said about the flag {@code key} for the user in {@code context} ({@code variant} and
-     * {@code value}, like {@link Flags#evaluate}), or {@code null} if it has not said yet. An expired answer is
-     * used until the new one arrives.
+     * What the api said about the user in {@code context}, or {@code null} if it has not said yet. An expired answer is
+     * used until the new one arrives. The same user on another plan or device may get another one: the answer is for
+     * the whole context.
      */
-    Map<String, String> decision(Object key, Map<String, Object> context) {
-        Object id = context.get("id");
-        if (!(id instanceof String) || ((String) id).isEmpty()) return null;
-        Answer known = answers.get(id);
-        if (known == null || System.nanoTime() - known.at >= ANSWER_NANOS) ask((String) id, context);
-        return known == null ? null : decision(known.flags.get(key));
-    }
-
-    private static Map<String, String> decision(Object flag) {
-        if (!(flag instanceof Map)) return null;
-        Object variant = ((Map<?, ?>) flag).get("variant");
-        Object value = ((Map<?, ?>) flag).get("value");
-        if (!(variant instanceof String)) return null;
-        Map<String, String> out = new LinkedHashMap<>();
-        out.put("variant", (String) variant);
-        out.put("value", value instanceof String ? (String) value : "");
-        return out;
+    Answer answer(Map<String, Object> context) {
+        if (!(context.get("id") instanceof String)) return NOT_NEEDED; // nobody is in no cohort
+        String key = Json.write(context);
+        Answer known = answers.get(key);
+        if (known == null || System.nanoTime() - known.at >= ANSWER_NANOS) ask(new Question(key, context));
+        return known;
     }
 
     /** Puts the question in the queue and returns right away. */
-    private void ask(String id, Map<String, Object> context) {
+    private void ask(Question question) {
         synchronized (lock) {
             if (stop.getCount() == 0 || pending.size() >= MAX_PENDING || System.nanoTime() - resumeAt < 0) return;
-            if (!pending.add(id)) return;
-            queue.add(context);
+            if (!pending.add(question.key)) return;
+            queue.add(question);
             if (threads >= MAX_THREADS) return;
             if (Threads.start(this::work, "fita-cohort") != null) threads++;
             else if (threads == 0) forgetQueue();
@@ -97,26 +113,25 @@ final class Cohorts {
 
     private void work() {
         while (true) {
-            Map<String, Object> context;
+            Question question;
             synchronized (lock) {
-                context = queue.poll();
-                if (context == null) {
+                question = queue.poll();
+                if (question == null) {
                     threads--;
                     return;
                 }
             }
-            String id = (String) context.get("id");
             boolean ok = false;
             try {
-                Map<?, ?> flags = fetch(context);
+                Map<?, ?> flags = fetch(question.context);
                 if (answers.size() > MAX_ANSWERS) answers.clear();
-                answers.put(id, new Answer(flags));
+                answers.put(question.key, new Answer(flags));
                 ok = true;
             } catch (Throwable e) {
                 // without the answer, the cohort rule does not match
             }
             synchronized (lock) {
-                pending.remove(id);
+                pending.remove(question.key);
                 if (ok) {
                     backoff = 0;
                 } else if (System.nanoTime() - resumeAt >= 0) {
@@ -130,7 +145,7 @@ final class Cohorts {
     }
 
     private Map<?, ?> fetch(Map<String, Object> context) throws Json.ParseException {
-        if (stop.getCount() == 0) throw new IllegalStateException("fechado");
+        if (stop.getCount() == 0) throw new IllegalStateException("closed");
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("env", config.env);
         payload.put("context", context);

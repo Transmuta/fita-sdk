@@ -2,6 +2,7 @@ package sh.fita.ktor
 
 import io.ktor.server.application.ApplicationCall
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** The server span of a call, or nothing without tracing. */
 internal interface CallTracer {
@@ -12,6 +13,9 @@ internal interface CallSpan {
     fun element(): CoroutineContext
     fun end(call: ApplicationCall, error: Throwable?)
 }
+
+/** This thread's span, for the coroutine that starts in it. Only called with fita-tracing in the app. */
+internal fun otelElement(): CoroutineContext = safely { OtelCallTracer.current() } ?: EmptyCoroutineContext
 
 internal object KtorTracing {
     /** The app's OpenTelemetry, with fita-tracing and without the javaagent (which already traces Ktor). */

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Fita's processor: it delivers each span that ends to the main package, which sends it through the same
@@ -39,6 +40,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code flush} does not send what is waiting. With a rate of 1 (the default), each span is sent when it ends,
  * as always.
  *
+ * <p>A request that is routine (the health probe, the metrics scrape, a static file) is not delivered, with everything
+ * born inside it: the decision is of the request's span, by its id, and never of the trace, which may have come from
+ * another service with other requests in it.
+ *
+ * <p>The spans of outgoing HTTP calls also become the steps of the request that made them, which go with its error.
+ *
  * <p>No defect here reaches the app: each entry point swallows its own error.
  */
 final class FitaSpanProcessor implements SpanProcessor {
@@ -49,6 +56,11 @@ final class FitaSpanProcessor implements SpanProcessor {
     private final Map<String, ReadWriteSpan> roots = new ConcurrentHashMap<>();
     // the spans of the SDK's own requests, which are not delivered
     private final Set<String> dropped = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // the routine requests and what was born in them; in two halves, so that the oldest go and the ones in course stay
+    private final Set<String> routine = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Set<String> olderRoutine = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // who to tell when an outgoing call ends, by span_id
+    private final Map<String, Consumer<Object[]>> calls = new ConcurrentHashMap<>();
     private final TailBuffer tail;
     private final Delivery delivery = new Delivery();
     private final TracingLink link = new TracingLink(roots::get, delivery::flush);
@@ -62,6 +74,16 @@ final class FitaSpanProcessor implements SpanProcessor {
         this.tail = tail;
     }
 
+    /** Links itself to the main package now, without waiting for the first span. */
+    FitaSpanProcessor linked() {
+        try {
+            link.link();
+        } catch (Throwable e) {
+            // the first span tries again
+        }
+        return this;
+    }
+
     @Override
     public void onStart(Context parentContext, ReadWriteSpan span) {
         try {
@@ -73,6 +95,14 @@ final class FitaSpanProcessor implements SpanProcessor {
                 return;
             }
             SpanContext parent = Span.fromContext(parentContext == null ? Context.root() : parentContext).getSpanContext();
+            if (isRoutine(parent, span)) {
+                keepOut(span.getSpanContext().getSpanId());
+                return;
+            }
+            if (span.getKind() == SpanKind.CLIENT) {
+                Consumer<Object[]> step = MainPackage.step();
+                if (step != null && calls.size() < MAX_DROPPED) calls.put(span.getSpanContext().getSpanId(), step);
+            }
             boolean local = !parent.isValid() || parent.isRemote();
             if (!local && span.getKind() != SpanKind.SERVER) return;
             String traceId = span.getSpanContext().getTraceId();
@@ -82,6 +112,26 @@ final class FitaSpanProcessor implements SpanProcessor {
         } catch (Throwable e) {
             // tracing never takes the app down
         }
+    }
+
+    // on this thread and in its parents, before asking the attributes
+    private boolean isRoutine(SpanContext parent, ReadWriteSpan span) {
+        if (parent.isValid() && !parent.isRemote() && isOut(parent.getSpanId())) return true;
+        if (MainPackage.inRoutine()) return true;
+        return span.getKind() == SpanKind.SERVER && MainPackage.isRoutine(HttpAttributes.method(span::getAttribute), HttpAttributes.path(span::getAttribute));
+    }
+
+    private void keepOut(String spanId) {
+        if (routine.size() >= MAX_DROPPED / 2) {
+            olderRoutine.clear();
+            olderRoutine.addAll(routine);
+            routine.clear();
+        }
+        routine.add(spanId);
+    }
+
+    private boolean isOut(String spanId) {
+        return routine.contains(spanId) || olderRoutine.contains(spanId);
     }
 
     @Override
@@ -94,7 +144,12 @@ final class FitaSpanProcessor implements SpanProcessor {
         try {
             if (disabled) return;
             SpanContext sc = span.getSpanContext();
-            if (dropped.remove(sc.getSpanId())) return;
+            if (dropped.remove(sc.getSpanId()) || isOut(sc.getSpanId())) return;
+            Consumer<Object[]> step = calls.isEmpty() ? null : calls.remove(sc.getSpanId());
+            // Micrometer's names are not these: in Spring, the starter sees its calls even when the trace is not sampled
+            if (step != null && HttpAttributes.method(span::getAttribute) != null && HttpAttributes.url(span::getAttribute) != null) {
+                step.accept(new Object[] {HttpAttributes.method(span::getAttribute), HttpAttributes.url(span::getAttribute), HttpAttributes.status(span::getAttribute)});
+            }
             ReadWriteSpan root = roots.get(sc.getTraceId());
             boolean isRoot = root != null && root.getSpanContext().getSpanId().equals(sc.getSpanId());
             if (isRoot) roots.remove(sc.getTraceId());
@@ -104,6 +159,9 @@ final class FitaSpanProcessor implements SpanProcessor {
                 SpanContext parent = data.getParentSpanContext();
                 isRoot = !parent.isValid() || parent.isRemote();
             }
+            // an instrumentation that only writes the attributes at the end (Micrometer): the request itself stays out
+            if (isRoot && data.getKind() == SpanKind.SERVER
+                    && MainPackage.isRoutine(HttpAttributes.anyMethod(span::getAttribute), HttpAttributes.path(span::getAttribute))) return;
             double rate = Sampling.rate();
             // a sampled one is sent when it ends; a span the app's sampler did not mark waits, like the one
             // outside the rate
@@ -138,6 +196,9 @@ final class FitaSpanProcessor implements SpanProcessor {
             tail.clear();
             roots.clear();
             dropped.clear();
+            routine.clear();
+            olderRoutine.clear();
+            calls.clear();
             link.unlink();
         } catch (Throwable e) {
             // same here
