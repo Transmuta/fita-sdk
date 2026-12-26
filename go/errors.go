@@ -7,18 +7,24 @@ package fita
 //
 // The chain of causes comes from errors.Unwrap (and from the Unwrap() []error of errors.Join, depth first),
 // from the error the app saw down to the deepest cause, and it goes reversed: the deepest cause first, the
-// app's error last, with at most 5. The stack (stack.go) goes on the last one.
+// app's error last. At most 5 causes deep, and 10 errors with the ones a group gathers. The stack (stack.go) goes on
+// the last one.
 
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 )
 
-// maxCauses is how many errors of the chain go in the event; maxWalk, how many are read from it.
+// maxCauses is how many errors of a chain go in the event, and maxValues, how many with those of a group; maxWalk, how
+// many are read to know whether the error already went.
 const (
 	maxCauses = 5
+	maxValues = 10
 	maxWalk   = 64
 )
 
@@ -41,38 +47,68 @@ func typeName(v any) string {
 	return t.Name()
 }
 
-// errorText is the message of the error. Error() is the app's code, and it may panic.
+// errorText is the message of the error, without a row's values (rows.go). Error() is the app's code, and it may panic.
 func errorText(err error) (s string) {
 	defer func() {
 		if recover() != nil {
 			s = "<" + typeName(err) + ">"
 		}
 	}()
-	return err.Error()
+	return withoutRows(err.Error())
 }
 
 // causes returns the chain as the app sees it: the error first, then its cause, and so on, without
 // repeating (an Unwrap cycle does not hang) and with a cap.
-func causes(err error) []error {
+func causes(err error) []error { return walkCauses(err, maxWalk, maxWalk) }
+
+// walkCauses is causes with its caps: how deep each chain goes, and how many errors in total.
+func walkCauses(err error, deep, total int) []error {
 	var out []error
 	seen := map[any]bool{}
-	var visit func(e error)
-	visit = func(e error) {
-		if e == nil || len(out) >= maxWalk || markSeen(seen, e) {
+	var visit func(e error, depth int)
+	visit = func(e error, depth int) {
+		if e == nil || depth >= deep || len(out) >= total || markSeen(seen, e) {
 			return
 		}
 		out = append(out, e)
-		switch u := e.(type) {
-		case interface{ Unwrap() []error }:
-			for _, child := range safeUnwrapMany(u) {
-				visit(child)
-			}
-		case interface{ Unwrap() error }:
-			visit(safeUnwrap(u))
+		inside, cause := unwrapped(e)
+		for _, child := range inside {
+			visit(child, depth) // an error of a group is beside it, and not below it
+		}
+		visit(cause, depth+1)
+	}
+	visit(err, 0)
+	return out
+}
+
+// unwrapped is what is inside an error: its cause, or the errors it gathers (errors.Join, a fmt.Errorf with two %w).
+func unwrapped(e error) (inside []error, cause error) {
+	switch u := e.(type) {
+	case interface{ Unwrap() []error }:
+		return safeUnwrapMany(u), nil
+	case interface{ Unwrap() error }:
+		return nil, safeUnwrap(u)
+	}
+	return nil, nil
+}
+
+// exceptionText is the message Fita shows: a group without one takes those of the errors inside.
+func exceptionText(err error) string {
+	text := errorText(err)
+	if text != "" {
+		return withoutDetails(text, err)
+	}
+	inside, _ := unwrapped(err)
+	var messages []string
+	for _, e := range inside {
+		if e == nil {
+			continue
+		}
+		if m := withoutDetails(errorText(e), e); m != "" && !slices.Contains(messages, m) && len(messages) < 3 {
+			messages = append(messages, m)
 		}
 	}
-	visit(err)
-	return out
+	return strings.Join(messages, "; ")
 }
 
 // markSeen stores the error and says whether it had already gone by. One that cannot be a map key is not stored,
@@ -107,15 +143,12 @@ func safeUnwrapMany(u interface{ Unwrap() []error }) (e []error) {
 }
 
 // exceptionValues is the chain in Sentry's exception.values format: from the deepest cause to the error
-// the app saw, keeping the 5 closest to it. The stack goes on the last one.
+// the app saw, keeping the ones closest to it. The stack goes on the last one.
 func exceptionValues(err error, frames []map[string]any) []map[string]any {
-	chain := causes(err)
-	if len(chain) > maxCauses {
-		chain = chain[:maxCauses]
-	}
+	chain := walkCauses(err, maxCauses, maxValues)
 	out := make([]map[string]any, 0, len(chain))
 	for i := len(chain) - 1; i >= 0; i-- {
-		value := map[string]any{"type": typeName(chain[i]), "value": errorText(chain[i])}
+		value := map[string]any{"type": typeName(chain[i]), "value": exceptionText(chain[i])}
 		if mod := baseType(chain[i]).PkgPath(); mod != "" {
 			value["module"] = mod
 		}
@@ -143,20 +176,22 @@ func envelope(event map[string]any, sdk map[string]string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	header, err := dumps(map[string]any{"event_id": event["event_id"], "sent_at": nowISO(time.Now()), "sdk": sdk})
-	if err != nil {
-		return nil, err
+	return jsonLines(
+		map[string]any{"event_id": event["event_id"], "sent_at": nowISO(time.Now()), "sdk": sdk},
+		map[string]any{"type": "event", "length": len(body)},
+		json.RawMessage(body),
+	)
+}
+
+// jsonLines writes each value as JSON, one per line.
+func jsonLines(values ...any) ([]byte, error) {
+	var out []byte
+	for _, v := range values {
+		line, err := dumps(v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(append(out, line...), '\n')
 	}
-	item, err := dumps(map[string]any{"type": "event", "length": len(body)})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, 0, len(header)+len(item)+len(body)+3)
-	out = append(out, header...)
-	out = append(out, '\n')
-	out = append(out, item...)
-	out = append(out, '\n')
-	out = append(out, body...)
-	out = append(out, '\n')
 	return out, nil
 }

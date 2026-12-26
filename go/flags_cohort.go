@@ -16,7 +16,8 @@ const (
 	maxCohortRequests = 100 // questions at the same time
 )
 
-// cohortAnswers keeps the api's answer for each user.
+// cohortAnswers keeps the api's answer for each user, by everything that decides the flag: the same user on another plan
+// or device may get another one.
 type cohortAnswers struct {
 	mu      sync.Mutex
 	answers map[string]cohortAnswer
@@ -29,49 +30,54 @@ type cohortAnswer struct {
 }
 
 // decide answers with the api's last answer, even an expired one, and asks again once it has expired. false: the
-// api has not said anything about this user yet. Without cfg (the client is closed), it does not ask.
-func (a *cohortAnswers) decide(cfg *config, flag, context map[string]any) (decision, bool) {
-	id, _ := context["id"].(string)
-	if id == "" {
-		return decision{}, false
+// api has not said anything about this flag. known is false while the user's cohorts are still to come. Without cfg (the
+// client is closed), it does not ask.
+func (a *cohortAnswers) decide(cfg *config, flag, context map[string]any) (d decision, ok, known bool) {
+	if id, _ := context["id"].(string); id == "" {
+		return decision{}, false, true
 	}
-	answer, ask := a.lookup(id, cfg != nil)
+	key, err := dumps(context)
+	if err != nil {
+		return decision{}, false, false
+	}
+	answer, ask := a.lookup(string(key), cfg != nil)
 	if ask {
 		body, _ := dumps(map[string]any{"env": cfg.env, "context": context})
-		go a.fetch(cfg, id, body)
+		go a.fetch(cfg, string(key), body)
 	}
-	key, _ := flag["key"].(string)
-	chosen, _ := answer.flags[key].(map[string]any)
+	known = !answer.at.IsZero()
+	name, _ := flag["key"].(string)
+	chosen, _ := answer.flags[name].(map[string]any)
 	variant, ok := chosen["variant"].(string)
 	if !ok {
-		return decision{}, false
+		return decision{}, false, known
 	}
 	value, _ := chosen["value"].(string)
-	return decision{Variant: variant, Value: value}, true
+	return decision{Variant: variant, Value: value}, true, known
 }
 
 // lookup returns what is known about the user, and whether it is time to ask (and marks the question as asked).
 // mayAsk false: only what is known.
-func (a *cohortAnswers) lookup(id string, mayAsk bool) (answer cohortAnswer, ask bool) {
+func (a *cohortAnswers) lookup(who string, mayAsk bool) (answer cohortAnswer, ask bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	answer, has := a.answers[id]
-	if fresh := has && time.Since(answer.at) < cohortTTL; !mayAsk || fresh || a.pending[id] || len(a.pending) >= maxCohortRequests {
+	answer, has := a.answers[who]
+	if fresh := has && time.Since(answer.at) < cohortTTL; !mayAsk || fresh || a.pending[who] || len(a.pending) >= maxCohortRequests {
 		return answer, false
 	}
 	if a.pending == nil {
 		a.pending = map[string]bool{}
 	}
-	a.pending[id] = true
+	a.pending[who] = true
 	return answer, true
 }
 
 // fetch asks the question. One that fails is not stored: the next lookup asks again.
-func (a *cohortAnswers) fetch(cfg *config, id string, body []byte) {
+func (a *cohortAnswers) fetch(cfg *config, who string, body []byte) {
 	defer func() {
 		_ = recover()
 		a.mu.Lock()
-		delete(a.pending, id)
+		delete(a.pending, who)
 		a.mu.Unlock()
 	}()
 	headers := map[string]string{
@@ -93,5 +99,5 @@ func (a *cohortAnswers) fetch(cfg *config, id string, body []byte) {
 	if a.answers == nil || len(a.answers) > maxCohortAnswers {
 		a.answers = map[string]cohortAnswer{}
 	}
-	a.answers[id] = cohortAnswer{at: time.Now(), flags: flags}
+	a.answers[who] = cohortAnswer{at: time.Now(), flags: flags}
 }

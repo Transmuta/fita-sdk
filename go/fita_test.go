@@ -50,7 +50,10 @@ func TestThePackageFunctionsTalkToTheDefaultClient(t *testing.T) {
 	Identify(ctx, "u_1", Traits{Email: "ana@example.com"})
 	Track(ctx, "purchased", nil)
 	Metric("queue", 3, nil)
-	if CaptureError(ctx, nil, nil) != "" || CaptureError(ctx, errors.New("it fell over"), nil) == "" {
+	if len(AllFlags(ctx)) != 2 || len(BrowserFlags(ctx)) != 0 {
+		t.Fatal("every flag")
+	}
+	if CaptureError(ctx, errors.New("it fell over"), nil) == "" {
 		t.Fatal("the error id")
 	}
 	if !Flush(2 * time.Second) {
@@ -209,4 +212,15 @@ func TestTheHooksOfTheIntegrations(t *testing.T) {
 	if l := f.items(t, "/v1/logs")[0]; l["dt"] != "2026-12-01T10:00:00.000Z" || l["logger"] != "zap" || l["user_id"] != "u_1" {
 		t.Fatalf("the log: %v", l)
 	}
+}
+
+func TestThePackageHeartbeatsTalkToTheDefaultClient(t *testing.T) {
+	f := newFakeIngest(t)
+	c, _ := testClient(t, f, Options{})
+	asDefault(t, c)
+	Heartbeat("backup", Took(time.Second))
+	if err := WithHeartbeat("report", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor(t, "/api/1/envelope/", 2)
 }

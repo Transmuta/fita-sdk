@@ -5,23 +5,56 @@ package fita
 
 import (
 	"context"
+	"maps"
+	"net/http"
 	"time"
 
 	"fita.sh/go/internal/hook"
 )
 
 func init() {
-	hook.Request = func(ctx context.Context) context.Context { return withRequestScope(orBackground(ctx)) }
+	hook.Request = func(ctx context.Context) context.Context { return openRequest(orBackground(ctx), &request{}) }
+	hook.OpenRequest = func(r *http.Request, route func() string) context.Context {
+		return openRequest(r.Context(), newRequestOf(r, route))
+	}
+	hook.SkipsRequest = func(method, path string) bool {
+		cfg := std.cfg.Load()
+		return cfg != nil && cfg.skipsRequest(method, path)
+	}
+	hook.Propagates = func(more []string) func(string) bool {
+		own := readTargets("", more, nil, nil)
+		return func(address string) bool {
+			cfg := std.cfg.Load()
+			return isTarget(address, own) || (cfg != nil && isTarget(address, cfg.targets))
+		}
+	}
+	hook.ContextFields = func(ctx context.Context) map[string]any {
+		if rc := contextFrom(ctx); rc != nil {
+			return maps.Clone(rc.fields)
+		}
+		return nil
+	}
+	hook.Logged = func(ctx context.Context, level, message string) {
+		if cfg := std.cfg.Load(); cfg != nil && levels[level] >= cfg.minLevel && !cfg.breadcrumbs.Disabled {
+			defer std.guard("hook.Logged")
+			contextFrom(ctx).step(logStep(level, message))
+		}
+	}
+	hook.Called = func(ctx context.Context, method, address string, status int) {
+		cfg, rc := std.cfg.Load(), contextFrom(ctx)
+		if cfg == nil || rc == nil || cfg.breadcrumbs.Disabled {
+			return
+		}
+		defer std.guard("hook.Called")
+		if clean := cleanAddress(address, cfg.breadcrumbs.FullPaths); clean != "" {
+			rc.step(callStep(method, clean, status))
+		}
+	}
 	hook.Panic = func(ctx context.Context, v any, mechanism string) { std.capturePanic(ctx, v, mechanism) }
 	hook.PanicText = func(v any) string { return std.panicText(v) }
 	hook.Error = func(ctx context.Context, err error, mechanism string) {
-		if err == nil {
-			return
-		}
 		defer std.guard("hook.Error")
-		// no stack: the error came back from the handler, and the stack of this moment would be the framework's,
-		// not the one of where the error was born
-		std.capture(orBackground(ctx), exception{err: err, handled: false, mechanism: mechanism}, nil)
+		std.captureUnhandled(ctx, err, mechanism)
 	}
 	hook.Log = func(ctx context.Context, level, message string, fields map[string]any, origin string, when time.Time) {
 		defer std.guard(origin)

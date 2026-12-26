@@ -9,12 +9,23 @@ package hook
 
 import (
 	"context"
+	"net/http"
 	"time"
 )
 
 var (
 	// Request returns ctx with the request scope (the same ctx, if it already has one).
 	Request func(ctx context.Context) context.Context
+	// OpenRequest is Request with what the SDK keeps of the request: the method, the device of the User-Agent and its
+	// route. route gives the template, once the router has matched it, and never the address.
+	OpenRequest func(r *http.Request, route func() string) context.Context
+	// SkipsRequest says whether the request is left out of the traces and the request metric (a health probe, a static
+	// file).
+	SkipsRequest func(method, path string) bool
+	// Propagates returns what says whether the traceparent goes to an address: one of the app's targets, or of more.
+	Propagates func(more []string) func(address string) bool
+	// Called keeps an outgoing call as a step of the request in ctx. status 0: there was no response.
+	Called func(ctx context.Context, method, address string, status int)
 	// Panic sends a request's panic, only once per request.
 	Panic func(ctx context.Context, v any, mechanism string)
 	// PanicText is the text of a panic value, for the span status: an object comes out already without what cannot go.
@@ -26,6 +37,10 @@ var (
 	Log func(ctx context.Context, level, message string, fields map[string]any, origin string, when time.Time)
 	// LogEnabled says whether the level goes out to Fita (the SDK is on and the level is above the minimum).
 	LogEnabled func(level string) bool
+	// ContextFields are the fields of WithFields in ctx.
+	ContextFields func(ctx context.Context) map[string]any
+	// Logged keeps a log as a step of the request in ctx, for a logger that only gives the ctx apart from the record.
+	Logged func(ctx context.Context, level, message string)
 	// Fields are the fields ctx puts in a log: user_id, flag.<name>, trace_id and span_id.
 	Fields func(ctx context.Context) map[string]any
 	// Flush sends what is in the queue and waits, for up to timeout, when the process is about to end.

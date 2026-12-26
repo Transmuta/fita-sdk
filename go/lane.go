@@ -5,10 +5,13 @@ package fita
 // It gathers and sends in one go, whichever comes first: 1 s, 500 items or 1 MB. Without a connection, it
 // keeps items up to the cap (10 MB on the server) and tries again in 1 s, 2 s, 4 s… up to 5 min. When full, it
 // drops the lowest priority first (debug, then info), and errors are the last to go. Each queue sends in a
-// goroutine, which does not keep the process open.
+// goroutine, which does not keep the process open. The errors go up to 20 at once (contract/sending.json): Fita only
+// answers an error once it is stored, and one at a time a burst would still be here when the process ends. After a
+// failure, a single request goes, to find out whether Fita is back.
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -28,7 +31,8 @@ var errClosed = errors.New("queue closed")
 
 type item struct {
 	data     []byte
-	priority int // 0 debug, 1 info, 2 warning, 3 error
+	priority int  // 0 debug, 1 info, 2 warning, 3 error
+	flying   bool // in the middle of a request
 }
 
 // lane is a send queue: logs, errors, events, spans or metrics, each with its own. The batch being sent stays
@@ -37,6 +41,7 @@ type lane struct {
 	maxItems  int // items in a request
 	maxBytes  int // bytes in a request
 	maxBuffer int // bytes kept
+	parallel  int // requests at once; 0 is one
 	interval  time.Duration
 	send      func([][]byte) sendResult
 	onRefused func(status int, code string)
@@ -45,7 +50,8 @@ type lane struct {
 	mu      sync.Mutex
 	items   []*item
 	bytes   int
-	sending bool
+	flying  int // requests in the middle
+	round   int // goes up with each failure: the ones that left before it do not count again
 	closed  bool
 	running bool // the sending goroutine, which is born with the first item
 	backoff time.Duration
@@ -131,7 +137,7 @@ func (l *lane) ensureRunning() {
 // requestFlush asks for the sending now, without waiting.
 func (l *lane) requestFlush() {
 	l.mu.Lock()
-	if len(l.items) == 0 && !l.sending {
+	if l.empty() {
 		l.mu.Unlock()
 		return
 	}
@@ -143,7 +149,7 @@ func (l *lane) requestFlush() {
 }
 
 // empty says whether there is nothing in the queue or in the middle of a request. With mu locked.
-func (l *lane) empty() bool { return len(l.items) == 0 && !l.sending }
+func (l *lane) empty() bool { return len(l.items) == 0 && l.flying == 0 }
 
 // wait waits for the queue to empty until the deadline. true if it emptied.
 func (l *lane) wait(deadline time.Time) bool {
@@ -181,6 +187,9 @@ func (l *lane) take() []*item {
 	var batch []*item
 	size := 0
 	for _, it := range l.items {
+		if it.flying {
+			continue
+		}
 		if len(batch) >= l.maxItems {
 			break
 		}
@@ -193,30 +202,45 @@ func (l *lane) take() []*item {
 	return batch
 }
 
-// run sends the batches, one at a time, until the queue closes.
+// ready says whether there is something to send and room for one more request. With mu locked.
+func (l *lane) ready() bool {
+	limit := max(1, l.parallel)
+	if l.backoff > 0 {
+		limit = 1
+	}
+	return l.flying < limit && slices.ContainsFunc(l.items, func(it *item) bool { return !it.flying })
+}
+
+// run sends the batches until the queue closes.
 func (l *lane) run() {
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	for {
-		batch := l.next(timer)
-		if batch == nil {
+		batch, round := l.next(timer)
+		switch {
+		case batch == nil:
 			return
+		case l.parallel > 1:
+			go l.deliver(batch, round)
+		default:
+			l.deliver(batch, round)
 		}
-		l.deliver(batch)
 	}
 }
 
-// next waits for the time of the next batch. nil: the queue closed.
-func (l *lane) next(timer *time.Timer) []*item {
+// next waits for the time of the next batch, and says the round it leaves in. nil: the queue closed.
+func (l *lane) next(timer *time.Timer) ([]*item, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for {
-		if len(l.items) == 0 {
-			l.due = time.Time{}
-			l.broadcast()
+		if !l.ready() {
+			if len(l.items) == 0 {
+				l.due = time.Time{}
+				l.broadcast()
+			}
 			if l.closed {
 				l.running = false
-				return nil
+				return nil, 0
 			}
 			l.mu.Unlock()
 			<-l.wake
@@ -229,8 +253,12 @@ func (l *lane) next(timer *time.Timer) []*item {
 		}
 		delay := time.Until(at)
 		if delay <= 0 {
-			l.sending = true
-			return l.take()
+			batch := l.take()
+			for _, it := range batch {
+				it.flying = true
+			}
+			l.flying++
+			return batch, l.round
 		}
 		l.mu.Unlock()
 		timer.Reset(delay)
@@ -243,21 +271,31 @@ func (l *lane) next(timer *time.Timer) []*item {
 }
 
 // deliver sends a batch and updates the queue.
-func (l *lane) deliver(batch []*item) {
+func (l *lane) deliver(batch []*item, round int) {
 	data := make([][]byte, len(batch))
 	for i, it := range batch {
 		data[i] = it.data
 	}
 	result := l.trySend(data)
 	l.mu.Lock()
-	l.sending = false
+	l.flying--
+	current := round == l.round
 	if result.retry {
-		l.postpone(result.retryAfter)
+		for _, it := range batch {
+			it.flying = false
+		}
+		if current {
+			l.postpone(result.retryAfter)
+		}
 	} else {
+		if current {
+			l.backoff, l.wakeAt = 0, time.Time{}
+		}
 		l.discard(batch)
 	}
 	l.broadcast()
 	l.mu.Unlock()
+	l.poke()
 	if !result.ok && !result.retry && l.onRefused != nil {
 		defer func() { _ = recover() }()
 		l.onRefused(result.status, result.code)
@@ -276,6 +314,7 @@ func (l *lane) trySend(data [][]byte) (r sendResult) {
 
 // postpone schedules the next attempt: the wait Fita asked for, or the doubling one. With mu locked.
 func (l *lane) postpone(asked time.Duration) {
+	l.round++
 	l.backoff = nextBackoff(l.backoff)
 	wait := l.backoff
 	if asked > 0 {
@@ -289,8 +328,6 @@ func (l *lane) postpone(asked time.Duration) {
 // discard removes from the queue the batch that went, or that Fita rejected. Part of it may already be gone, if the
 // queue filled up during the request. With mu locked.
 func (l *lane) discard(batch []*item) {
-	l.backoff = 0
-	l.wakeAt = time.Time{}
 	done := make(map[*item]bool, len(batch))
 	for _, it := range batch {
 		done[it] = true

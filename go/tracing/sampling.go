@@ -105,6 +105,8 @@ func (s sampler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingRe
 	var keep bool
 	if parent.IsValid() && !parent.IsRemote() {
 		keep = parent.IsSampled()
+	} else if isRoutine(p.Kind, p.Attributes) {
+		keep = false // and so whoever this request calls does not keep it either
 	} else {
 		keep = sampled(p.TraceID, s.rate())
 	}

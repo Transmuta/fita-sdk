@@ -5,10 +5,13 @@ package tracing
 
 import (
 	"context"
+	"reflect"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+
+	"fita.sh/go/internal/bridge"
 )
 
 // link is the link with the main package: which span is active, and what to put on it.
@@ -52,9 +55,31 @@ func (l *link) OnError(ctx context.Context, err error) {
 	if !s.IsRecording() {
 		return
 	}
-	// RecordError writes the type and the message, without the stack or the source code
-	s.RecordError(err)
-	s.SetStatus(codes.Error, err.Error())
+	recordError(s, err)
+}
+
+// recordError writes the type and the message of the error, without the stack or the source code, and marks the span.
+func recordError(s trace.Span, err error) {
+	var message string
+	if errors, ok := bridge.CurrentSink().(bridge.Errors); ok {
+		message = errors.ErrorText(err)
+	} else {
+		message = err.Error()
+	}
+	s.AddEvent("exception", trace.WithAttributes(
+		attribute.String("exception.type", typeName(err)),
+		attribute.String("exception.message", message),
+	))
+	s.SetStatus(codes.Error, message)
+}
+
+// typeName is the type as OpenTelemetry's RecordError writes it.
+func typeName(err error) string {
+	t := reflect.TypeOf(err)
+	if t.PkgPath() == "" {
+		return t.String()
+	}
+	return t.PkgPath() + "." + t.Name()
 }
 
 // Flush delivers the spans that were waiting for fita.Init.

@@ -25,12 +25,25 @@ type exception struct {
 // CaptureError sends an error to Errors, with the errors.Unwrap chain and the caller's stack.
 // It returns the event id (the same one Fita shows), or "".
 func (c *Client) CaptureError(ctx context.Context, err error, fields Fields) (id string) {
-	if c == nil || err == nil {
+	if c == nil {
 		return ""
 	}
 	defer c.guard("CaptureError")
 	return c.capture(orBackground(ctx), exception{err: err, frames: stackFrames(false), handled: true, mechanism: "generic"}, fields)
 }
+
+// captureUnhandled sends an error that came back from the app's handler, only once. It has no stack: the one of this
+// moment would be the framework's, and not that of where the error was born.
+func (c *Client) captureUnhandled(ctx context.Context, err error, mechanism string) {
+	if err != nil {
+		c.capture(orBackground(ctx), exception{err: err, handled: false, mechanism: mechanism}, nil)
+	}
+}
+
+// noError is what is sent when the app captures nothing: an event without an error would be a blank line in Fita.
+type noError struct{}
+
+func (noError) Error() string { return "No error was given (nil)" }
 
 // capturePanic sends the panic that is taking the goroutine down, only once per request. It must be
 // called from inside the defer that caught it: the stack of where it happened is still there.
@@ -76,8 +89,15 @@ func (c *Client) panicText(v any) string {
 
 // capture sends the error and returns the event id, or "" when the SDK is off.
 func (c *Client) capture(ctx context.Context, e exception, fields Fields) string {
+	c.early("fita.CaptureError")
 	cfg := c.cfg.Load()
-	if cfg == nil || e.err == nil {
+	if cfg == nil {
+		return ""
+	}
+	if e.err == nil {
+		e.err, e.typeName = noError{}, "Error"
+	}
+	if name, text := e.identity(); cfg.ignoreErrors.matches(name, text) {
 		return ""
 	}
 	s := scopeFrom(ctx)
@@ -98,6 +118,11 @@ func (c *Client) capture(ctx context.Context, e exception, fields Fields) string
 	return id
 }
 
+// identity is the type and the message Fita shows for the error.
+func (e exception) identity() (name, text string) {
+	return first(e.typeName, typeName(e.err)), exceptionText(e.err)
+}
+
 // errorEvent is the event in Sentry's format, still without the event_id.
 func errorEvent(ctx context.Context, cfg *config, e exception, fields Fields) map[string]any {
 	values := exceptionValues(e.err, e.frames)
@@ -114,7 +139,16 @@ func errorEvent(ctx context.Context, cfg *config, e exception, fields Fields) ma
 	for name, variant := range s.variants() {
 		tags["flag."+name] = variant
 	}
+	rc := contextFrom(ctx)
 	extra := map[string]any{}
+	if e.handled && rc != nil {
+		maps.Copy(extra, rc.fields)
+	} else {
+		maps.Copy(extra, rc.allFields())
+	}
+	for name, value := range errorDetails(e.err) {
+		extra["error."+name] = value
+	}
 	maps.Copy(extra, fields)
 	contexts := map[string]any{
 		"runtime": map[string]any{"name": "go", "version": runtime.Version()},
@@ -138,10 +172,20 @@ func errorEvent(ctx context.Context, cfg *config, e exception, fields Fields) ma
 	if cfg.release != "" {
 		event["release"] = cfg.release
 	}
-	if id, email := s.person(); id != "" {
+	if rc != nil {
+		if steps := rc.trail.values(); len(steps) > 0 && !cfg.breadcrumbs.Disabled {
+			event["breadcrumbs"] = map[string]any{"values": steps}
+		}
+		if rc.request != nil {
+			if r := rc.request.describe(); len(r) > 0 {
+				event["request"] = r
+			}
+		}
+	}
+	if id, traits := s.person(); id != "" {
 		user := map[string]any{"id": id}
-		if email != "" {
-			user["email"] = email
+		if traits.Email != "" {
+			user["email"] = traits.Email
 		}
 		event["user"] = user
 	}

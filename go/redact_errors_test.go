@@ -50,9 +50,9 @@ func (r reason) String() string { return string(r) }
 
 func TestAnErrorThatIsANumberOrATextGoesWithItsMessage(t *testing.T) {
 	for want, v := range map[string]any{
-		`{"message":"no such file or directory","name":"Errno"}`: syscall.ENOENT,
-		`{"message":"quota exceeded","name":"quota"}`:            quota(3),
-		`{"message":"reason: token=[redacted]","name":"reason"}`: reason("token=abc"),
+		`{"code":"ENOENT","errno":2,"message":"no such file or directory","name":"Errno"}`: syscall.ENOENT,
+		`{"message":"quota exceeded","name":"quota"}`:                                      quota(3),
+		`{"message":"reason: token=[redacted]","name":"reason"}`:                           reason("token=abc"),
 	} {
 		if got := asJSON(t, clean(v)); got != want {
 			t.Errorf("%T: got %s, want %s", v, got, want)
@@ -109,7 +109,7 @@ func TestBytesTimesStructsErrorsAndOthers(t *testing.T) {
 		"list":     []string{"529.982.247-25", "ok"},
 		"map":      map[int]string{2: "b", 1: "a"},
 	}))
-	want := `{"bytes":"[3 bytes]","duration":"1.5s","error":{"message":"save: disk","name":"wrapError"},"list":["[redacted]","ok"],"map":{"1":"a","2":"b"},"order":{"Customer":"Ana","id":7,"password":"[redacted]"},"status":"paid","when":"2026-12-15T13:30:00Z"}`
+	want := `{"bytes":"[3 bytes]","duration":"1.5s","error":{"cause":{"message":"disk","name":"errorString"},"message":"save: disk","name":"wrapError"},"list":["[redacted]","ok"],"map":{"1":"a","2":"b"},"order":{"Customer":"Ana","id":7,"password":"[redacted]"},"status":"paid","when":"2026-12-15T13:30:00Z"}`
 	if got != want {
 		t.Fatalf("\ngot  %s\nwant %s", got, want)
 	}
@@ -274,8 +274,8 @@ func TestTheTypesOfTheAppGoAsTheValueTheyHold(t *testing.T) {
 
 func TestRedactFieldsAndPatternsThatAreEmptyHideNothing(t *testing.T) {
 	p := makePolicy(RedactOptions{Fields: []string{"", "--"}, Allow: []string{"__"}, FieldPatterns: []*regexp.Regexp{nil}})
-	if got := asJSON(t, redact(map[string]any{"order": 1}, p)); got != `{"order":1}` || len(p.refused) != 0 {
-		t.Fatalf("%s, refused %v", got, p.refused)
+	if got := asJSON(t, redact(map[string]any{"order": 1}, p)); got != `{"order":1}` || len(p.released) != 0 {
+		t.Fatalf("%s, refused %v", got, p.released)
 	}
 }
 
@@ -342,5 +342,24 @@ func TestNumbersOutsideWhatJSONHasBecomeEmptyText(t *testing.T) {
 		if got := flagText(in); got != want {
 			t.Errorf("%v became %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestTheNamesAlreadyDecidedHaveACap(t *testing.T) {
+	p := makePolicy(RedactOptions{})
+	for range 2 {
+		for i := range maxKnownNames + 50 {
+			if !p.isSecretName(fmt.Sprintf("token_%d", i), otherValue) || p.isSecretName(fmt.Sprintf("order_%d", i), otherValue) {
+				t.Fatal("the decision")
+			}
+		}
+	}
+	if !p.isSecretName("tokens", otherValue) || p.isSecretName("tokens", numberValue) {
+		t.Fatal("the kind of the value is part of it")
+	}
+	before := len(p.known.hide)
+	p.isSecretName(strings.Repeat("a", maxKnownName+1), otherValue)
+	if before > maxKnownNames || len(p.known.hide) != before {
+		t.Fatalf("%d names kept", before)
 	}
 }

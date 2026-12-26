@@ -28,7 +28,6 @@ import (
 	"sync"
 
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 
@@ -91,7 +90,8 @@ func unset(tp trace.TracerProvider) bool {
 
 // Start turns on tracing for an app that does not have an OpenTelemetry yet: a TracerProvider with Fita's
 // sampler and processor, registered as the global one, and W3C's propagator (traceparent), if the app has no
-// other. If the app already has a TracerProvider from OpenTelemetry's SDK, Fita joins it as one more
+// other: it writes the header in the app's queues and, of the HTTP calls, only in the ones to the
+// TracePropagationTargets of fita.Init. If the app already has a TracerProvider from OpenTelemetry's SDK, Fita joins it as one more
 // processor (the app's sampler decides what is recorded, and Fita's fraction, what goes), instead of
 // registering a second one; if it is of another type, nothing changes, and the SDK warns. Calling it again
 // returns the same one.
@@ -152,7 +152,7 @@ func register(o Options) *Tracing {
 	)
 	otel.SetTracerProvider(provider)
 	if len(otel.GetTextMapPropagator().Fields()) == 0 {
-		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+		otel.SetTextMapPropagator(newPropagator())
 	}
 	return &Tracing{shutdown: provider.Shutdown}
 }

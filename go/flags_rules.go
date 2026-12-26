@@ -4,6 +4,7 @@ package fita
 // decision is made here, without waiting for the network. With Fita down, the last ones that arrived stand.
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -25,6 +26,13 @@ type flagRules struct {
 
 func newFlagRules() *flagRules {
 	return &flagRules{loaded: make(chan struct{})}
+}
+
+// all are the rules in memory: replace swaps the whole map, and nobody writes to one that is out.
+func (r *flagRules) all() map[string]map[string]any {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.byName
 }
 
 func (r *flagRules) get(name string) map[string]any {
@@ -92,9 +100,14 @@ func (r *flagRules) fetch(cfg *config, warn warnFunc) time.Duration {
 	case status == http.StatusNotModified:
 		r.arrived()
 	case status >= 200 && status < 300:
-		rules, ok := parseRules(body)
-		if !ok {
+		rules, problem := parseRules(body)
+		if problem == rulesUnreadable {
 			return r.failed()
+		}
+		if problem == rulesUnknown {
+			// the last rules stay, and so does the ETag of before: the next answer comes whole, and not a 304
+			warn("flags:schema", "Fita sent flag rules in a format this version does not know: the last ones it understood stand. Update fita.sh/go.")
+			break
 		}
 		r.replace(rules, newEtag)
 		r.arrived()
@@ -108,12 +121,27 @@ func (r *flagRules) fetch(cfg *config, warn warnFunc) time.Duration {
 	return time.Duration(float64(cfg.flagsInterval) * (0.9 + rand.Float64()*0.2))
 }
 
+type rulesProblem int
+
+const (
+	rulesFine       rulesProblem = iota
+	rulesUnreadable              // not JSON: something between the app and Fita answered
+	rulesUnknown                 // from a Fita newer than this version
+)
+
+// rulesSchema is the format of the rules this version knows. A Fita from before the field sends the same one.
+const rulesSchema = json.Number("1")
+
 // parseRules reads Fita's answer. A flag in a shape the SDK does not know is left out, without taking the
 // others with it.
-func parseRules(body []byte) (map[string]map[string]any, bool) {
-	var parsed map[string]any
-	if decodeNumbers(body, &parsed) != nil {
-		return nil, false
+func parseRules(body []byte) (map[string]map[string]any, rulesProblem) {
+	var answer any
+	if decodeNumbers(body, &answer) != nil {
+		return nil, rulesUnreadable
+	}
+	parsed, ok := answer.(map[string]any)
+	if schema, has := parsed["schema"]; !ok || (has && schema != rulesSchema) {
+		return nil, rulesUnknown
 	}
 	list, _ := parsed["flags"].([]any)
 	rules := make(map[string]map[string]any, len(list))
@@ -123,7 +151,7 @@ func parseRules(body []byte) (map[string]map[string]any, bool) {
 			rules[m["key"].(string)] = m
 		}
 	}
-	return rules, true
+	return rules, rulesFine
 }
 
 // pollRules reads the rules until Close.

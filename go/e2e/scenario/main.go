@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -49,8 +50,11 @@ func checkout(w http.ResponseWriter, r *http.Request) {
 	expect("internal-limit", fita.Flag(ctx, "internal-limit", false), true)
 	fita.Identify(ctx, "u_4932", fita.Traits{Email: "ana@example.com", Company: "Shop X"})
 	fita.Track(ctx, "purchased", fita.Fields{"revenue": 129.9, "order": 88231})
-	fita.Info(ctx, "charging order", fita.Fields{"order": 88231, "password": "must-not-leak", "cpf": "529.982.247-25"})
+	fita.Info(ctx, "charging order", fita.Fields{"order": 88231, "password": "must-not-leak", "cpf": "529.982.247-25",
+		"prompt_tokens": 812, "hasPassword": true, "token_count": 3, "reset_token": 482913})
 	slog.InfoContext(ctx, "order 88231 confirmed")
+	// a structured logger's line: its own message, level and fields (contract/log-lines.json)
+	log.Print(`{"message":"payment queued","severity":"warning","gateway":"pix"}`)
 	// a span without an error inside the request with an error, through the app's OpenTelemetry: it has to arrive
 	// along with it, with fraction 0
 	_, span := otel.Tracer("scenario").Start(ctx, "check stock")
@@ -74,6 +78,12 @@ func stock(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// health is the probe, failing: even with an error, the routine does not become a trace (contract/routine.json).
+func health(w http.ResponseWriter, r *http.Request) {
+	fita.Info(r.Context(), "health probed", nil)
+	w.WriteHeader(http.StatusServiceUnavailable)
+}
+
 // get calls the app's own server and returns the status (0 if the call failed).
 func get(caller *http.Client, url string) int {
 	resp, err := caller.Get(url)
@@ -87,7 +97,8 @@ func get(caller *http.Client, url string) int {
 func main() {
 	// the traces start before the SDK: whatever is born before Init waits for it
 	traces := tracing.Start(tracing.Options{})
-	fita.Init(fita.Options{})
+	// a name that looks like a credential's and is not one: the app lets it through (contract/redact.json, version 2)
+	fita.Init(fita.Options{Redact: fita.RedactOptions{Allow: []string{"token_count"}}})
 	// the app's log: slog keeps writing to stderr, and Fita gets it too
 	slog.SetDefault(fita.Logger())
 
@@ -113,12 +124,14 @@ func main() {
 			http.NotFound(w, r)
 		}
 	})
+	mux.HandleFunc("GET /healthz", health)
 	server := &http.Server{Handler: fitahttp.Handler(mux)}
 	go func() { _ = server.Serve(ln) }()
 	// no proxy: the call goes to the machine itself
 	caller := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 10 * time.Second}
 	base := "http://" + ln.Addr().String()
 	expect("the request responded", get(caller, base+"/v1/checkout?token=must-not-leak"), http.StatusBadGateway)
+	expect("the health probe responded", get(caller, base+"/healthz"), http.StatusServiceUnavailable)
 	expect("the request without an error responded", get(caller, base+"/v1/stock"), http.StatusOK)
 	shutdown, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

@@ -35,7 +35,7 @@ func Middleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) (err error) {
 			r := c.Request()
-			ctx, measure := serve.Time(hook.Request(r.Context()))
+			ctx, measure := serve.Request(r, c.Path)
 			ctx, span := serve.Start(ctx, r)
 			c.SetRequest(r.WithContext(ctx))
 			defer func() {

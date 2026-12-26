@@ -171,6 +171,9 @@ func testClient(t *testing.T, f *fakeIngest, o Options) (*Client, *syncBuffer) {
 	if o.Host == "" && f != nil {
 		o.Host = f.URL
 	}
+	if o.FlagsInterval > 0 && o.FlagsInterval < minFlagsInterval {
+		c.flagsEvery, o.FlagsInterval = o.FlagsInterval, 0 // faster than an app may ask for
+	}
 	c.Init(o)
 	t.Cleanup(func() { c.Close(time.Second) })
 	return c, out

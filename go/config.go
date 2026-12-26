@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 )
 
 const (
 	defaultFlagsInterval = 30 * time.Second
+	minFlagsInterval     = time.Second
+	maxFlagsInterval     = time.Hour
 	defaultBuffer        = 10 * 1024 * 1024
 )
 
@@ -45,6 +48,14 @@ type config struct {
 	sampleSet     bool // false: no SampleRate, so the tracing package's one applies
 	batch         Batch
 	buffer        int // the cap of the logs queue, in bytes; the others get a quarter of it
+	burstMax      int // 0: no cap
+	burstPeriod   time.Duration
+	ignoreErrors  ignoreRules
+	breadcrumbs   Breadcrumbs
+	keep          []string // the user's properties that Identify sends
+	ignorePaths   []string
+	ignoreStatic  bool
+	targets       []target
 }
 
 func env(name string) string {
@@ -85,8 +96,8 @@ func newConfig(o Options, warn warnFunc) *config {
 	environment := first(env("FITA_ENV"), o.Env, "production")
 	level := minLevel(first(env("FITA_LOG_LEVEL"), o.LogLevel), environment, warn)
 	p := makePolicy(o.Redact)
-	if len(p.refused) > 0 {
-		warn("init:allow", fmt.Sprintf("Redact.Allow does not release %s: password, token, key, authorization and cookie never leave the app.", strings.Join(p.refused, ", ")))
+	if len(p.released) > 0 {
+		warn("init:allow", fmt.Sprintf("Redact.Allow lets %s through: the value goes to Fita in the clear.", strings.Join(p.released, ", ")))
 	}
 	rate, rateSet, rateProblem := sampleRate(env("FITA_SAMPLE_RATE"), o.SampleRate)
 	if rateProblem != "" {
@@ -96,24 +107,64 @@ func newConfig(o Options, warn warnFunc) *config {
 	for i, w := range batchWarnings {
 		warn(fmt.Sprintf("init:batch:%d", i), w)
 	}
+	keepRoutine, set := readSwitch("FITA_TRACE_ROUTINE", env("FITA_TRACE_ROUTINE"), warn)
+	if !set {
+		keepRoutine = o.TraceRoutine
+	}
+	ignoreStatic, set := readSwitch("FITA_IGNORE_STATIC_ASSETS", env("FITA_IGNORE_STATIC_ASSETS"), warn)
+	if !set {
+		ignoreStatic = !o.TraceStaticAssets
+	}
+	burstMax, burstPeriod := burstLimits(o.Burst, warn)
+	release := findRelease(o.Release)
+	if release == "" && environment != "development" {
+		warn("init:release", "no release: set FITA_RELEASE to this deploy's commit (or Release in fita.Init), so Fita can tell which deploy an error started in. go build also writes the commit into the binary when it runs inside the git repository.")
+	}
 	serverName, _ := os.Hostname()
 	return &config{
 		key:           k.seal(),
 		host:          host,
 		service:       first(env("FITA_SERVICE"), o.Service, env("OTEL_SERVICE_NAME"), discoveredService(), "go"),
 		env:           environment,
-		release:       findRelease(o.Release),
+		release:       release,
 		minLevel:      level,
 		dryRun:        environment == "development",
 		beforeSend:    o.BeforeSend,
 		policy:        p,
-		flagsInterval: positiveOr(o.FlagsInterval, defaultFlagsInterval),
+		flagsInterval: flagsInterval(o.FlagsInterval, warn),
 		serverName:    serverName,
 		sampleRate:    rate,
 		sampleSet:     rateSet,
 		batch:         batch,
-		buffer:        positiveOr(o.BufferBytes, defaultBuffer),
+		buffer:        bufferBytes(o.BufferBytes, warn),
+		burstMax:      burstMax,
+		burstPeriod:   burstPeriod,
+		ignoreErrors:  readIgnoreErrors(o.IgnoreErrors, o.IgnoreErrorPatterns, warn),
+		breadcrumbs:   o.Breadcrumbs,
+		keep:          keepNames(o.KeepProperties),
+		ignorePaths:   ignoredPaths(append(slices.Clone(o.IgnorePaths), splitList(env("FITA_IGNORE_PATHS"))...), keepRoutine),
+		ignoreStatic:  ignoreStatic,
+		targets:       readTargets(env("FITA_TRACE_PROPAGATION_TARGETS"), o.TracePropagationTargets, o.TracePropagationPatterns, warn),
 	}
+}
+
+// flagsInterval puts the interval within range: each read is a request to Fita.
+func flagsInterval(asked time.Duration, warn warnFunc) time.Duration {
+	if asked == 0 {
+		return defaultFlagsInterval
+	}
+	value := min(maxFlagsInterval, max(minFlagsInterval, asked))
+	if value != asked {
+		warn("init:flags", fmt.Sprintf("FlagsInterval goes from %s to %s: using %s.", minFlagsInterval, maxFlagsInterval, value))
+	}
+	return value
+}
+
+func bufferBytes(asked int, warn warnFunc) int {
+	if asked < 0 {
+		warn("init:buffer", fmt.Sprintf("BufferBytes of %d is not valid: using %d (10 MB).", asked, defaultBuffer))
+	}
+	return positiveOr(asked, defaultBuffer)
 }
 
 func positiveOr[T ~int | ~int64](value, fallback T) T {

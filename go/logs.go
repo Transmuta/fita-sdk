@@ -4,7 +4,9 @@ package fita
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"strings"
 	"time"
 )
 
@@ -40,26 +42,58 @@ func (c *Client) logPublic(ctx context.Context, level, message string, fields Fi
 // same name. origin is the library it came from (slog, zap, zerolog), and when, the time of the record (zero: now).
 func (c *Client) log(ctx context.Context, level, message string, fields Fields, origin string, when time.Time) {
 	cfg := c.cfg.Load()
-	if cfg == nil || levels[level] < cfg.minLevel {
+	if cfg == nil {
+		c.early(first(origin, "fita."+strings.ToUpper(level[:1])+level[1:]))
+		return
+	}
+	if levels[level] < cfg.minLevel {
+		return
+	}
+	rc := contextFrom(ctx)
+	if rc != nil && !cfg.breadcrumbs.Disabled {
+		rc.step(logStep(level, message))
+	}
+	keep, summary := c.burst.admit(time.Now(), levels[level] >= levels["warn"])
+	c.sayDropped(summary)
+	if !keep {
 		return
 	}
 	data := make(map[string]any, len(fields)+10)
+	if rc != nil {
+		maps.Copy(data, rc.fields)
+	}
 	maps.Copy(data, fields)
+	addContext(ctx, data)
+	if origin != "" {
+		data["logger"] = origin
+	}
+	c.sendLog(cfg, level, message, data, when)
+}
+
+// sendLog puts a log in the queue, with what every one has.
+func (c *Client) sendLog(cfg *config, level, message string, data map[string]any, when time.Time) {
 	data["service"], data["env"] = cfg.service, cfg.env
 	if cfg.release != "" {
 		data["release"] = cfg.release
 	}
-	addContext(ctx, data)
 	if when.IsZero() {
 		when = time.Now()
 	}
 	data["dt"] = nowISO(when)
 	data["level"] = level
 	data["message"] = message
-	if origin != "" {
-		data["logger"] = origin
-	}
 	c.enqueue("logs", "log", data, levels[level], itemJSON)
+}
+
+// sayDropped sends the SDK's own log with how many the burst cap dropped, which does not count against it.
+func (c *Client) sayDropped(n int) {
+	cfg := c.cfg.Load()
+	if n == 0 || cfg == nil {
+		return
+	}
+	message := fmt.Sprintf("fita: %d logs dropped by the burst cap", n)
+	c.warn("burst", message+" (Options.Burst). The ones over it do not reach Fita.")
+	c.sendLog(cfg, "warn", message, map[string]any{"fita.dropped": n}, time.Time{})
 }
 
 // addContext puts in a log what ctx knows: user_id, flag.<name>, trace_id and span_id.

@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
@@ -277,6 +278,7 @@ func TestStart(t *testing.T) {
 			t.Skip("the global one was already registered in this process (-count greater than 1)")
 		}
 		t.Setenv("FITA_SAMPLE_RATE", "1")
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator()) // none, as in an app that did not set one
 		tr := Start(Options{})
 		if Start(Options{}) != tr {
 			t.Fatal("calling it again returns the same one")
@@ -287,6 +289,9 @@ func TestStart(t *testing.T) {
 		}
 		if fields := otel.GetTextMapPropagator().Fields(); !strings.Contains(strings.Join(fields, ","), "traceparent") {
 			t.Fatalf("the propagator: %v", fields)
+		}
+		if _, ours := otel.GetTextMapPropagator().(propagator); !ours {
+			t.Fatal("the one that sends the header to every address")
 		}
 		_, s := tp.Tracer("x").Start(context.Background(), "y")
 		if !s.SpanContext().IsSampled() {

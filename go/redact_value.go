@@ -29,6 +29,7 @@ var (
 	stringerType  = reflect.TypeFor[fmt.Stringer]()
 	marshalerType = reflect.TypeFor[json.Marshaler]()
 	textType      = reflect.TypeFor[encoding.TextMarshaler]()
+	numberType    = reflect.TypeFor[json.Number]()
 )
 
 // walker is one pass over the value.
@@ -95,8 +96,7 @@ func (w *walker) walk(v any, depth int) (out any) {
 	}
 	switch {
 	case t.Implements(errorType):
-		err := v.(error)
-		return w.walk(map[string]any{"name": typeName(err), "message": err.Error()}, depth)
+		return w.walk(plainError(v.(error)), depth)
 	case t.Implements(marshalerType) || t.Implements(textType):
 		return w.viaJSON(v, depth)
 	case t.Implements(stringerType):
@@ -216,7 +216,7 @@ func (w *walker) object(rv reflect.Value, depth int) any {
 		}
 		// the field name is the app's text as much as the value; the one from before decides whether it hides
 		name := w.p.text(e.key)
-		if w.p.isSecretName(e.key) {
+		if w.p.isSecretName(e.key, otherValue) && w.p.isSecretName(e.key, kindOf(e.val)) {
 			out[name] = Redacted
 			continue
 		}
@@ -242,4 +242,27 @@ func keyText(k reflect.Value) (s string) {
 		return k.String()
 	}
 	return fmt.Sprint(k.Interface())
+}
+
+// kindOf is what the value is for the redaction: a count and a bool may stay under a secret's name. One that writes
+// itself (time.Duration, a Status with String) goes as text, and is not a number.
+func kindOf(v reflect.Value) valueKind {
+	for (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer) && !v.IsNil() {
+		v = v.Elem()
+	}
+	if !v.IsValid() {
+		return otherValue
+	}
+	t := v.Type()
+	switch {
+	case t == numberType:
+		return numberValue
+	case v.Kind() == reflect.Bool:
+		return boolValue
+	case t.Implements(stringerType) || t.Implements(errorType) || t.Implements(textType) || t.Implements(marshalerType):
+		return otherValue
+	case v.CanInt() || v.CanUint() || v.CanFloat():
+		return numberValue
+	}
+	return otherValue
 }

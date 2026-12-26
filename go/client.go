@@ -39,8 +39,13 @@ type Client struct {
 
 	metrics meter
 
+	burst      *burst        // written in Init, before cfg
+	flagsEvery time.Duration // the interval of the rules, which only the tests change
+
 	inBeforeSend atomic.Int32
-	lastWait     failedWait
+	// Init ran, even if it left the SDK off: from there on, silence is what the app chose or was warned about
+	asked    atomic.Bool
+	lastWait failedWait
 }
 
 func newClient() *Client {
@@ -83,6 +88,7 @@ func (c *Client) Init(o Options) {
 	defer c.guard("Init")
 	c.initMu.Lock()
 	defer c.initMu.Unlock()
+	c.asked.Store(true)
 	if c.cfg.Load() != nil || c.closed.Load() {
 		c.warn("init:twice", "fita.Init was called again; the first configuration stands.")
 		return
@@ -94,7 +100,9 @@ func (c *Client) Init(o Options) {
 	if cfg == nil {
 		return
 	}
+	cfg.flagsInterval = positiveOr(c.flagsEvery, cfg.flagsInterval)
 	c.secret.Store(&cfg.key)
+	c.burst = &burst{max: cfg.burstMax, period: cfg.burstPeriod}
 	c.lanes = newLanes(cfg, c.warn)
 	c.sink = &clientSink{c: c, cfg: cfg}
 	bridge.SetSink(c.sink)
@@ -106,6 +114,14 @@ func (c *Client) Init(o Options) {
 	if !cfg.dryRun {
 		go c.pollRules()
 	}
+}
+
+// early warns once that a call came before Init, and that what it gave Fita is lost.
+func (c *Client) early(what string) {
+	if c.asked.Load() || c.asked.Swap(true) || strings.EqualFold(env("FITA_ENABLED"), "false") {
+		return
+	}
+	c.warn("early", what+" was used before fita.Init: until it runs, nothing is sent and the flags answer the fallback. Call fita.Init first, when the app starts.")
 }
 
 // Flush sends what is in the queue and waits for up to timeout. It returns true if everything was sent.
@@ -133,6 +149,7 @@ func (c *Client) flushAll(timeout time.Duration, last bool) bool {
 	}
 	// the spans that were waiting for fita.Init go into the queue first
 	traced(func(t bridge.Tracing) { t.Flush() })
+	c.sayDropped(c.burst.drain())
 	// all of them start sending before we wait for the first one: there is a single timeout, for all of them
 	for _, l := range c.lanes {
 		l.requestFlush()

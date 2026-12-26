@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +116,14 @@ func contractPolicy(options map[string]any) *policy {
 	return makePolicy(o)
 }
 
+// optionsOf is what a case asks of the redaction: in options, or in the case itself.
+func optionsOf(tc map[string]any) map[string]any {
+	if options, ok := tc["options"].(map[string]any); ok {
+		return options
+	}
+	return tc
+}
+
 func asList(v any) []any {
 	l, _ := v.([]any)
 	return l
@@ -155,9 +164,19 @@ func TestContractRedact(t *testing.T) {
 			}
 		})
 	}
-	for _, tc := range list(c["text"]) {
+	// version 2 replaces some cases of the first one
+	v2 := c["v2"].(map[string]any)
+	replaced := map[any]bool{}
+	for _, name := range v2["replaces"].([]any) {
+		replaced[name] = true
+	}
+	current := func(block string) []map[string]any {
+		kept := slices.DeleteFunc(list(c[block]), func(tc map[string]any) bool { return replaced[tc["name"]] })
+		return append(kept, list(v2[block])...)
+	}
+	for _, tc := range current("text") {
 		t.Run("text "+tc["name"].(string), func(t *testing.T) {
-			if got := contractPolicy(tc).text(tc["input"].(string)); got != tc["expected"] {
+			if got := contractPolicy(optionsOf(tc)).text(tc["input"].(string)); got != tc["expected"] {
 				t.Fatalf("got %q, want %q", got, tc["expected"])
 			}
 		})
@@ -165,10 +184,9 @@ func TestContractRedact(t *testing.T) {
 	if len(list(c["objects"])) < 30 {
 		t.Fatal("the file does not have the cases of an object turned into text")
 	}
-	for _, tc := range list(c["objects"]) {
+	for _, tc := range current("objects") {
 		t.Run("object "+tc["name"].(string), func(t *testing.T) {
-			options, _ := tc["options"].(map[string]any)
-			p := contractPolicy(options)
+			p := contractPolicy(optionsOf(tc))
 			got := p.text(tc["input"].(string))
 			if got != tc["expected"] {
 				t.Fatalf("got %q, want %q", got, tc["expected"])
@@ -178,14 +196,14 @@ func TestContractRedact(t *testing.T) {
 			}
 		})
 	}
-	for _, tc := range list(c["fields"]) {
+	for _, tc := range current("fields") {
 		t.Run("fields "+tc["name"].(string), func(t *testing.T) {
 			p := contractPolicy(tc["options"].(map[string]any))
 			if got := redact(tc["input"], p); !sameJSON(t, got, tc["expected"]) {
 				t.Fatalf("got %v, want %v", got, tc["expected"])
 			}
-			if !sameJSON(t, p.refused, tc["refused"]) {
-				t.Fatalf("refused %v, want %v", p.refused, tc["refused"])
+			if want, ok := tc["released"]; ok && !sameJSON(t, p.released, want) {
+				t.Fatalf("released %v, want %v", p.released, want)
 			}
 		})
 	}

@@ -42,6 +42,24 @@ type Sampler interface {
 	SampleRate() (rate float64, ok bool)
 }
 
+// Requests is what the Sink offers on top about the app's HTTP requests. It is separate for the same reason as Sampler.
+type Requests interface {
+	// Skips says whether a request the app receives is left out of the traces (a health probe, a static file).
+	Skips(method, path string) bool
+	// Propagates says whether the traceparent goes to this address, in a request the app makes.
+	Propagates(address string) bool
+	// CleanAddress is the address of a request the app makes, without what can be a secret in its path.
+	CleanAddress(address string) string
+}
+
+// Errors is what the Sink offers on top about the texts of the errors. It is separate for the same reason as Sampler.
+type Errors interface {
+	// ErrorText is the message of the error, without a row's values.
+	ErrorText(err error) string
+	// WithoutRows does the same to the text alone, of a span that another instrumentation wrote.
+	WithoutRows(text string) string
+}
+
 // SpanKind is the kind of the span, with OpenTelemetry's numbering.
 type SpanKind int
 

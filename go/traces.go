@@ -50,6 +50,23 @@ func (s *clientSink) Clean(attributes map[string]any) map[string]any {
 	return out
 }
 
+// Skips says whether a request the app receives is left out of the traces.
+func (s *clientSink) Skips(method, path string) bool { return s.cfg.skipsRequest(method, path) }
+
+// Propagates says whether the traceparent goes to this address.
+func (s *clientSink) Propagates(address string) bool { return isTarget(address, s.cfg.targets) }
+
+// CleanAddress is the address of an outgoing call as its span carries it.
+func (s *clientSink) CleanAddress(address string) string {
+	return cleanSpanAddress(address, s.cfg.breadcrumbs.FullPaths)
+}
+
+// ErrorText is the message of an error as the event in Errors has it.
+func (s *clientSink) ErrorText(err error) string { return exceptionText(err) }
+
+// WithoutRows is the text of an error that somebody else already wrote, without a row's values.
+func (s *clientSink) WithoutRows(text string) string { return withoutRows(text) }
+
 // Resource gives the service, the environment and the version.
 func (s *clientSink) Resource() (service, env, release string) {
 	return s.cfg.service, s.cfg.env, s.cfg.release

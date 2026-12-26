@@ -33,7 +33,7 @@ const Version = "0.1.0"
 func Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		request := c.Request.Context()
-		ctx, measure := serve.Time(hook.Request(request))
+		ctx, measure := serve.Request(c.Request, c.FullPath)
 		ctx, span := serve.Start(ctx, c.Request)
 		c.Request = c.Request.WithContext(ctx)
 		defer func() {

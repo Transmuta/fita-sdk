@@ -3,18 +3,22 @@ package fita
 // The user in ctx: what belongs to whom when a WithUser comes inside another, and the caps.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
 )
 
+// requestOf is the ctx of a request, as a middleware opens it.
+func requestOf(ctx context.Context) context.Context { return openRequest(ctx, &request{}) }
+
 func TestTheFirstUserIsTheOneOfTheRequest(t *testing.T) {
 	c := newClient()
-	request := withRequestScope(bg)
-	if withRequestScope(request) != request {
+	request := requestOf(bg)
+	if requestOf(request) != request {
 		t.Fatal("the inner middleware uses the outer one's scope")
 	}
-	if who := scopeFrom(request).flagContext(); len(who) != 0 {
+	if who := whoIn(request); len(who) != 0 {
 		t.Fatalf("the request does not have a user yet: %v", who)
 	}
 	if c.WithUser(request, "") != request {
@@ -33,8 +37,8 @@ func TestTheFirstUserIsTheOneOfTheRequest(t *testing.T) {
 		t.Fatal("the variant did not go up")
 	}
 	scopeFrom(ana).identify("bia", Traits{Email: "bia@example.com"})
-	if _, email := scopeFrom(ana).person(); email != "" {
-		t.Fatalf("another user's email: %q", email)
+	if _, traits := scopeFrom(ana).person(); traits.Email != "" {
+		t.Fatalf("another user's email: %q", traits.Email)
 	}
 }
 
@@ -56,7 +60,7 @@ func TestTheScopeDoesNotGrowForever(t *testing.T) {
 }
 
 func TestThePanicOfARequestIsSentOnceEvenFromInside(t *testing.T) {
-	request := withRequestScope(bg)
+	request := requestOf(bg)
 	inside := scopeFrom(newClient().WithUser(request, "ana"))
 	if !inside.markPanicked() || scopeFrom(request).markPanicked() {
 		t.Fatal("a panic seen from inside already counts for the request")

@@ -202,3 +202,27 @@ func TestThePanicWithAnObjectDoesNotPutThePasswordInTheSpan(t *testing.T) {
 		t.Fatalf("the error: %v", sent)
 	}
 }
+
+func TestTheErrorHasTheRouteOfEchoAndTheProbeIsNotMeasured(t *testing.T) {
+	fita.Flush(2 * time.Second)
+	ingest.Reset()
+	h := app(true)
+	for _, path := range []string{"/orders/error", "/orders/panic", "/orders/captured", "/healthz", "/app.css"} {
+		request(h, path)
+	}
+	fita.Flush(2 * time.Second)
+	events := ingest.Errors()
+	if len(events) != 3 {
+		t.Fatalf("%d errors", len(events))
+	}
+	for _, ev := range events {
+		if r, _ := ev["request"].(map[string]any); r["method"] != "GET" || r["url"] != "/orders/:id" {
+			t.Errorf("the request: %v", ev["request"])
+		}
+	}
+	for _, r := range ingest.Requests() {
+		if strings.Contains(r, " 404 ") {
+			t.Errorf("measured %s", r)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -34,7 +35,18 @@ type Measure struct {
 	outer bool
 }
 
-// Time starts the measurement. With the request metrics off, ctx comes back as it was.
+// Request opens a request: the place of its user, fields and steps, and its measurement. route gives the template of
+// its route, once the router has matched it.
+func Request(r *http.Request, route func() string) (context.Context, Measure) {
+	ctx := hook.OpenRequest(r, route)
+	if hook.SkipsRequest(r.Method, r.URL.Path) { // nobody is behind it: a health probe, a static file
+		return ctx, Measure{}
+	}
+	return Time(ctx)
+}
+
+// Time starts the measurement. With the request metrics off, ctx comes back as it was. The fitagin and the fitaecho of
+// before Request call it.
 func Time(ctx context.Context) (context.Context, Measure) {
 	if t, ok := ctx.Value(timingKey{}).(*timing); ok {
 		return ctx, Measure{t: t}

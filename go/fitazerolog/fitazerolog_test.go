@@ -213,3 +213,21 @@ func TestWhatIsNotARecordNeverBecomesAnErrorInTheLogOfTheApp(t *testing.T) {
 		t.Fatalf("these went out: %v", logs)
 	}
 }
+
+func TestTheHookGivesTheFieldsOfTheContextAndTheStepOfTheError(t *testing.T) {
+	ingest.Reset()
+	logger := zerolog.New(fitazerolog.Writer()).Hook(fitazerolog.Hook())
+	ctx := fita.WithFields(context.Background(), fita.Fields{"tenant": "x", "order": 1, "password": "must-not-leak"})
+	logger.Warn().Ctx(ctx).Int("order", 2).Msg("low stock")
+	logger.Debug().Ctx(ctx).Msg("below Fita's level")
+	fita.CaptureError(ctx, errors.New("x"), nil)
+	fita.Flush(2 * time.Second)
+	l := ingest.Logs()[0]
+	if l["tenant"] != "x" || l["order"] != float64(2) || l["password"] != "[redacted]" || l["fita"] != nil {
+		t.Fatalf("the log: %v", l)
+	}
+	crumbs := ingest.Errors()[0]["breadcrumbs"].(map[string]any)["values"].([]any)
+	if step := crumbs[0].(map[string]any); len(crumbs) != 1 || step["message"] != "low stock" || step["level"] != "warning" {
+		t.Fatalf("the steps: %v", crumbs)
+	}
+}

@@ -116,6 +116,7 @@ func (c *Client) Metric(name string, value float64, labels Labels, options ...Me
 	if c == nil {
 		return
 	}
+	c.early("fita.Metric")
 	a := c.metrics.aggregator.Load()
 	if a == nil {
 		return

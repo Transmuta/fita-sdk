@@ -8,6 +8,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"maps"
 	"reflect"
 	"strings"
 )
@@ -112,7 +113,14 @@ func (h *slogHandler) send(ctx context.Context, r slog.Record) {
 		addAttr(target, a)
 		return true
 	})
-	c.log(orBackground(ctx), slogLevel(r.Level), r.Message, fields, "slog", r.Time)
+	level, message := slogLevel(r.Level), r.Message
+	// what comes from the log package may be a line another logger wrote as JSON
+	if line, ok := readLogLine(message, level); ok {
+		level, message = line.level, line.message
+		maps.Copy(line.fields, fields)
+		fields = line.fields
+	}
+	c.log(orBackground(ctx), level, message, fields, "slog", r.Time)
 }
 
 func nest(fields map[string]any, groups []string) map[string]any {

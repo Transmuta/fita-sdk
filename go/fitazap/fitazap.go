@@ -89,6 +89,11 @@ func (c *core) Write(e zapcore.Entry, fields []zapcore.Field) error {
 				}
 				continue
 			}
+			if err, ok := f.Interface.(error); ok && f.Type == zapcore.ErrorType {
+				// zap would write only its message: whole, Fita also gets the type, the causes and the driver's code
+				_ = enc.AddReflected(f.Key, err)
+				continue
+			}
 			f.AddTo(enc)
 		}
 	}

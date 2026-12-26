@@ -106,7 +106,7 @@ func TestBeforeSendCanDropAndChange(t *testing.T) {
 	}
 }
 
-func TestTheRedactOptionAllowsAnExactNameAndWarnsWhenItTriesAPassword(t *testing.T) {
+func TestTheRedactOptionAllowsAnExactNameAndWarnsWhenItIsACredentials(t *testing.T) {
 	f := newFakeIngest(t)
 	c, out := testClient(t, f, Options{Redact: RedactOptions{Allow: []string{"cpf", "password"}, Fields: []string{"badge"}}})
 	c.Info(bg, "x", Fields{"cpf": "529.982.247-25", "password": "y", "badge": 7})
@@ -115,10 +115,10 @@ func TestTheRedactOptionAllowsAnExactNameAndWarnsWhenItTriesAPassword(t *testing
 	if log["cpf"] != "[redacted]" && log["cpf"] != "529.982.247-25" {
 		t.Fatalf("cpf: %v", log["cpf"])
 	}
-	if log["password"] != Redacted || log["badge"] != Redacted {
-		t.Fatalf("something that could not go went out: %v", log)
+	if log["password"] != "y" || log["badge"] != Redacted {
+		t.Fatalf("what the app chose: %v", log)
 	}
-	if !strings.Contains(out.String(), "does not release password") {
+	if !strings.Contains(out.String(), "Redact.Allow lets password through: the value goes to Fita in the clear.") {
 		t.Fatalf("the warning is missing: %q", out.String())
 	}
 }
@@ -273,16 +273,38 @@ func TestErrorsJoinBecomesPartOfTheChain(t *testing.T) {
 	}
 }
 
-func TestANilErrorSendsNothing(t *testing.T) {
+// brokenPointer is an error whose Error reads the pointer, as most do.
+type brokenPointer struct{ code string }
+
+func (e *brokenPointer) Error() string { return "code " + e.code }
+
+func TestANilErrorIsSaidInsteadOfABlankEvent(t *testing.T) {
 	f := newFakeIngest(t)
-	c, _ := testClient(t, f, Options{})
-	if id := c.CaptureError(bg, nil, nil); id != "" {
-		t.Fatalf("id: %q", id)
+	c, out := testClient(t, f, Options{Release: "v1"})
+	if c.CaptureError(bg, nil, nil) == "" {
+		t.Fatal("without an id")
 	}
-	c.Flush(time.Second)
-	if len(f.at("/api/1/envelope/")) != 0 {
-		t.Fatal("sent a nil error")
+	c.Flush(2 * time.Second)
+	last := lastValue(t, f.waitFor(t, "/api/1/envelope/", 1)[0].event(t))
+	if nothing := contract(t, "error_details.json")["nothing"].(string); last["type"] != "Error" || last["value"] != nothing+" (nil)" {
+		t.Fatalf("the event: %v", last)
 	}
+	// a nil pointer inside the interface is not nil, and does not take the app down
+	var typed *brokenPointer
+	if c.CaptureError(bg, typed, nil) == "" || c.CaptureError(bg, fmt.Errorf("save: %w", error(nil)), nil) == "" {
+		t.Fatal("without an id")
+	}
+	c.Error(bg, "a typed nil", Fields{"error": typed})
+	c.Flush(2 * time.Second)
+	if len(f.at("/api/1/envelope/")) != 3 || len(f.items(t, "/v1/logs")) != 1 || out.String() != "" {
+		t.Fatalf("lost one of them: %q", out.String())
+	}
+}
+
+func lastValue(t *testing.T, ev map[string]any) map[string]any {
+	t.Helper()
+	values := ev["exception"].(map[string]any)["values"].([]any)
+	return values[len(values)-1].(map[string]any)
 }
 
 // ----- Analytics -----

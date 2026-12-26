@@ -69,6 +69,9 @@ func (c *Client) callBeforeSend(cfg *config, kind string, data map[string]any) (
 	return cfg.beforeSend(kind, data)
 }
 
+// errorsAtOnce is how many errors are in the middle of a request at once.
+const errorsAtOnce = 20
+
 // newLanes builds the queues, one per product: one that fills up or is rejected does not hold the others.
 func newLanes(cfg *config, warn warnFunc) map[string]*lane {
 	bearer := map[string]string{
@@ -93,7 +96,7 @@ func newLanes(cfg *config, warn warnFunc) map[string]*lane {
 		return l
 	}
 	b, small := cfg.batch, cfg.buffer/4
-	return map[string]*lane{
+	lanes := map[string]*lane{
 		"logs": build("logs", b.MaxItems, cfg.buffer, b.Interval, post("/v1/logs", bearer, joined("[", "]"))),
 		// an error goes alone and right away: Sentry's envelope carries a single event
 		"errors": build("errors", 1, small, 0, post("/api/1/envelope/", sentry, func(items [][]byte) []byte { return items[0] })),
@@ -103,6 +106,8 @@ func newLanes(cfg *config, warn warnFunc) map[string]*lane {
 		// and here, a resourceMetrics with up to 500 points
 		"metrics": build("metrics", min(b.MaxItems, 20), small, b.Interval, post("/v1/metrics", bearer, joined(`{"resourceMetrics":[`, "]}"))),
 	}
+	lanes["errors"].parallel = errorsAtOnce
+	return lanes
 }
 
 // joined puts the items, already in JSON, in a list between before and after.

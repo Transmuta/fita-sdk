@@ -79,7 +79,7 @@ func TestTheRegionOfTheKeyWinsAndADifferentOneWarnsOnce(t *testing.T) {
 	if !strings.Contains(out.String(), `the region "xx" does not exist`) {
 		t.Fatalf("the warning: %q", out.String())
 	}
-	_, out = testClient(t, f, Options{Region: "BR"})
+	_, out = testClient(t, f, Options{Region: "BR", Release: "v1"})
 	if out.String() != "" {
 		t.Fatalf("the same region does not warn: %q", out.String())
 	}

@@ -248,11 +248,11 @@ func TestTheAnswerOfTheCohortDecidesUntilItExpires(t *testing.T) {
 	defer srv.Close()
 	cfg := newConfig(Options{Key: testKey, Host: srv.URL}, func(string, string) {})
 	var a cohortAnswers
-	who := map[string]any{"id": "u1"}
-	if _, ok := a.decide(cfg, cohortFlag(), map[string]any{}); ok || len(a.pending) != 0 {
+	who, key := map[string]any{"id": "u1"}, `{"id":"u1"}`
+	if _, ok, known := a.decide(cfg, cohortFlag(), map[string]any{}); ok || !known || len(a.pending) != 0 {
 		t.Fatal("without a user, there is nothing to ask")
 	}
-	if _, ok := a.decide(cfg, cohortFlag(), who); ok {
+	if _, ok, known := a.decide(cfg, cohortFlag(), who); ok || known {
 		t.Fatal("the question does not hold the app")
 	}
 	<-asked
@@ -269,7 +269,7 @@ func TestTheAnswerOfTheCohortDecidesUntilItExpires(t *testing.T) {
 		}
 	}
 	settle()
-	if d, ok := a.decide(cfg, cohortFlag(), who); !ok || d != (decision{Variant: "on", Value: "true"}) {
+	if d, ok, known := a.decide(cfg, cohortFlag(), who); !ok || !known || d != (decision{Variant: "on", Value: "true"}) {
 		t.Fatalf("the answer: %+v %v", d, ok)
 	}
 	if len(asked) != 0 {
@@ -277,15 +277,15 @@ func TestTheAnswerOfTheCohortDecidesUntilItExpires(t *testing.T) {
 	}
 	// once expired, it still stands while the next one does not arrive
 	a.mu.Lock()
-	a.answers["u1"] = cohortAnswer{at: time.Now().Add(-2 * cohortTTL), flags: a.answers["u1"].flags}
+	a.answers[key] = cohortAnswer{at: time.Now().Add(-2 * cohortTTL), flags: a.answers[key].flags}
 	a.mu.Unlock()
-	if _, ok := a.decide(cfg, cohortFlag(), who); !ok {
+	if _, ok, _ := a.decide(cfg, cohortFlag(), who); !ok {
 		t.Fatal("the expired answer disappeared")
 	}
 	<-asked
 	settle()
 	// a flag the api does not know decides without the cohort
-	if _, ok := a.decide(cfg, toggle("other", true), who); ok {
+	if _, ok, _ := a.decide(cfg, toggle("other", true), who); ok {
 		t.Fatal("made up an answer")
 	}
 }
@@ -315,11 +315,11 @@ func TestTheCohortQuestionThatFailsIsAskedAgainAndHasACap(t *testing.T) {
 
 func TestTheExposureGoesAgainAfterADay(t *testing.T) {
 	var e exposures
-	if !e.first("a", "u1") || e.first("a", "u1") || !e.first("a", "u2") || !e.first("b", "u1") {
-		t.Fatal("once per user and per flag")
+	if !e.first("a", "u1", "on") || e.first("a", "u1", "on") || !e.first("a", "u2", "on") || !e.first("b", "u1", "on") || !e.first("a", "u1", "off") {
+		t.Fatal("once per flag, user and variant")
 	}
-	e.at["a\x00u1"] = time.Now().Add(-exposureTTL)
-	if !e.first("a", "u1") {
+	e.at["a\x00u1\x00on"] = time.Now().Add(-exposureTTL)
+	if !e.first("a", "u1", "on") {
 		t.Fatal("the next day, it goes again")
 	}
 }
@@ -358,10 +358,10 @@ var rulePercent = json.Number("100")
 func TestAfterTheCloseTheFlagAnswersWithTheLastRulesWithoutTheNetwork(t *testing.T) {
 	f := newFakeIngest(t)
 	f.set(func(f *fakeIngest) { f.rules = []any{toggle("shipping", true), cohortFlag()} })
-	c, out := testClient(t, f, Options{})
+	c, out := testClient(t, f, Options{Release: "v1"})
 	c.Ready(5 * time.Second)
 	// for Ana, Fita already answered, and the answer has expired
-	c.cohorts.answers = map[string]cohortAnswer{"ana": {
+	c.cohorts.answers = map[string]cohortAnswer{`{"id":"ana"}`: {
 		at: time.Now().Add(-2 * cohortTTL), flags: map[string]any{"beta": map[string]any{"variant": "on", "value": "true"}},
 	}}
 	c.Close(2 * time.Second)

@@ -77,14 +77,27 @@ func sampleRate(raw string, option float64) (rate float64, ok bool, problem stri
 	if raw != "" {
 		v, err := strconv.ParseFloat(raw, 64)
 		if err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
-			return math.Min(1, math.Max(0, v)), true, ""
+			rate = math.Min(1, math.Max(0, v))
+			return rate, true, outside("FITA_SAMPLE_RATE", v, rate)
 		}
 		problem = fmt.Sprintf("FITA_SAMPLE_RATE=%q is not a number from 0 to 1, and was ignored.", raw)
 	}
 	if option == 0 || math.IsNaN(option) {
 		return 0, false, problem
 	}
-	return math.Min(1, math.Max(0, option)), true, problem
+	rate = math.Min(1, math.Max(0, option))
+	if problem == "" {
+		problem = outside("SampleRate", option, rate)
+	}
+	return rate, true, problem
+}
+
+// outside says what became of a rate out of range: someone who writes 10 for 10% gets every trace.
+func outside(name string, given, used float64) string {
+	if given == used {
+		return ""
+	}
+	return fmt.Sprintf("%s goes from 0 to 1, and %v is outside: using %v (0.1 is 10%%).", name, given, used)
 }
 
 // batchLimits puts the batch within range. It returns the batch and the warnings about what changed.

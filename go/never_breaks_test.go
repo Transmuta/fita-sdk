@@ -21,6 +21,14 @@ func TestANilClientDoesNothingInEveryMethod(t *testing.T) {
 	c.Identify(bg, "u1", Traits{Email: "ana@example.com"})
 	c.Track(bg, "purchased", nil)
 	c.Metric("queue", 1, nil)
+	c.Heartbeat("backup")
+	ran := false
+	if err := c.WithHeartbeat("backup", func() error { ran = true; return nil }); err != nil || !ran {
+		t.Fatal("the job runs all the same")
+	}
+	if len(c.AllFlags(bg))+len(c.BrowserFlags(bg)) != 0 || contextFrom(c.WithFields(bg, Fields{"a": 1})).fields["a"] != 1 {
+		t.Fatal("the flags or the fields of a nil client")
+	}
 	if id := c.CaptureError(bg, errors.New("x"), nil); id != "" {
 		t.Fatalf("the id of an error that was not sent: %q", id)
 	}

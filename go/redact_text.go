@@ -46,7 +46,7 @@ func (p *policy) text(value string) string {
 		out = redactDocuments(out)
 	}
 	if params {
-		out = redactParams(out)
+		out = p.redactParams(out)
 	}
 	return out
 }
@@ -148,19 +148,17 @@ func redactJWT(s string) string {
 // redactParams hides the value of a parameter with a secret's name: at the start of the text or after ?, &, ; or
 // a space, up to the &, the #, the quote or the space. The start matters: OpenTelemetry records the query without
 // the ? (url.query = "token=…&id=7"), and a log writes "token=abc".
-func redactParams(s string) string {
+func (p *policy) redactParams(s string) string {
 	var b strings.Builder
 	last, at := 0, 0
 	for {
 		end := runOf(s, at, isNameByte)
 		if end < len(s) && s[end] == '=' && isSecretParam(s[at:end]) && !alreadyHidden(s, end+1) {
-			b.WriteString(s[last : end+1])
-			b.WriteString(Redacted)
-			end++
-			for end < len(s) && !strings.ContainsRune("&#\"'", rune(s[end])) && spaceAt(s, end) == 0 {
-				end++
+			if stop := paramEnd(s, end+1); p.isSecretParam(s[at:end], s[end+1:stop]) {
+				b.WriteString(s[last : end+1])
+				b.WriteString(Redacted)
+				last, end = stop, stop
 			}
-			last = end
 		}
 		for at = -1; end < len(s); end++ {
 			if size := spaceAt(s, end); size > 0 {
@@ -176,6 +174,37 @@ func redactParams(s string) string {
 			return rest(&b, s, last)
 		}
 	}
+}
+
+// paramEnd is where the value of a parameter that starts at i ends.
+func paramEnd(s string, i int) int {
+	for i < len(s) && !strings.ContainsRune("&#\"'", rune(s[i])) && spaceAt(s, i) == 0 {
+		i++
+	}
+	return i
+}
+
+// bareKind is what a value written with no quotes is: true and false (True, in Python), a number, or neither. What
+// comes after it in a sentence or closes the object (500, or 500}) is not part of it.
+func bareKind(value string) valueKind {
+	value = strings.TrimRight(value, ",;)}]")
+	if strings.EqualFold(value, "true") || strings.EqualFold(value, "false") {
+		return boolValue
+	}
+	value = strings.TrimPrefix(value, "-")
+	whole := runOf(value, 0, isDigit)
+	if whole == 0 {
+		return otherValue
+	}
+	if whole < len(value) && value[whole] == '.' {
+		if end := runOf(value, whole+1, isDigit); end > whole+1 {
+			whole = end
+		}
+	}
+	if whole == len(value) {
+		return numberValue
+	}
+	return otherValue
 }
 
 // alreadyHidden says whether the value that starts at i was already redacted as the field of an object: it is between

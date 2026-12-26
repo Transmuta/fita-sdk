@@ -21,11 +21,14 @@ func (p *policy) redactObjects(s string) string {
 		i = runOf(s, i, isNameByte)
 		value, stop, ok := fieldValue(s, start, i)
 		// the name comes last: it costs the most, and almost no word of a text is a field
-		if !ok || !p.isSecretName(s[start:i]) {
+		if !ok || !p.isSecretName(s[start:i], otherValue) {
 			continue
 		}
 		end, hidden := hideValue(s, value, stop)
 		if end == value {
+			continue
+		}
+		if hidden == Redacted && !p.isSecretName(s[start:i], bareKind(s[value:end])) {
 			continue
 		}
 		b.WriteString(s[last:value])

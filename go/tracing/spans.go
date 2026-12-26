@@ -57,6 +57,10 @@ func (l *link) Extract(ctx context.Context, header http.Header) context.Context 
 
 // Inject writes only the traceparent (and the tracestate), and never the baggage, which may carry the app's data.
 func (l *link) Inject(ctx context.Context, header http.Header) {
+	if sc := trace.SpanContextFromContext(ctx); l.p.leftOut(sc.SpanID()) {
+		// the trace does not exist: whoever is called must not keep its part of it
+		ctx = trace.ContextWithSpanContext(ctx, sc.WithTraceFlags(sc.TraceFlags().WithSampled(false)))
+	}
 	propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(header))
 }
 
@@ -68,8 +72,6 @@ func (s *bridgeSpan) SetAttributes(attributes map[string]any) {
 func (s *bridgeSpan) SetName(name string)     { s.s.SetName(name) }
 func (s *bridgeSpan) SetError(message string) { s.s.SetStatus(codes.Error, message) }
 func (s *bridgeSpan) RecordError(err error) {
-	// the type and the message, without the stack
-	s.s.RecordError(err)
-	s.s.SetStatus(codes.Error, err.Error())
+	recordError(s.s, err)
 }
 func (s *bridgeSpan) End() { s.s.End() }

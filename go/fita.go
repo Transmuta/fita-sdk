@@ -74,14 +74,19 @@ func Error(ctx context.Context, message string, fields Fields) {
 // CaptureError sends an error to Errors, with the errors.Unwrap chain (and the errors.Join one) and the
 // caller's stack. It returns the event id, or "".
 func CaptureError(ctx context.Context, err error, fields Fields) string {
-	if err == nil {
-		return ""
-	}
-	defer std.guard("CaptureError")
-	return std.capture(orBackground(ctx), exception{err: err, frames: stackFrames(false), handled: true, mechanism: "generic"}, fields)
+	return std.CaptureError(ctx, err, fields)
 }
 
-// Identify says who the user is: the email and the company.
+// Heartbeat says that the job of the heartbeat with this slug (in Monitors) ran, or failed with fita.Failed. The
+// heartbeat must accept the Sentry check-in, an option in it.
+//
+//	fita.Heartbeat("backup-nightly", fita.Took(time.Since(started)))
+func Heartbeat(slug string, options ...HeartbeatOption) { std.Heartbeat(slug, options...) }
+
+// WithHeartbeat runs the job, says how it went and returns its error.
+func WithHeartbeat(slug string, job func() error) error { return std.WithHeartbeat(slug, job) }
+
+// Identify says who the user is, for Analytics: the email, the company and the properties in KeepProperties.
 func Identify(ctx context.Context, id string, traits Traits) { std.Identify(ctx, id, traits) }
 
 // Track sends an event of your own. The revenue property, in BRL, becomes revenue.
@@ -108,8 +113,24 @@ func Variant(ctx context.Context, name string, fallback string) string {
 	return std.Variant(ctx, name, fallback)
 }
 
-// WithUser returns a ctx that belongs to the user id.
-func WithUser(ctx context.Context, id string) context.Context { return std.WithUser(ctx, id) }
+// AllFlags is every flag decided for the user of ctx, without counting that they saw it.
+func AllFlags(ctx context.Context) map[string]FlagDecision { return std.AllFlags(ctx) }
+
+// BrowserFlags is AllFlags with only the flags that Fita marks for the browser, for the page to start with them
+// (bootstrap, in the browser SDK).
+func BrowserFlags(ctx context.Context) map[string]FlagDecision { return std.BrowserFlags(ctx) }
+
+// WithUser returns a ctx that belongs to the user id. traits says what the flag rules compare.
+//
+//	ctx = fita.WithUser(ctx, user.ID, fita.Traits{Email: user.Email, Properties: fita.Fields{"plan": user.Plan}})
+func WithUser(ctx context.Context, id string, traits ...Traits) context.Context {
+	return std.WithUser(ctx, id, traits...)
+}
+
+// WithFields returns a ctx whose logs and errors carry these fields.
+func WithFields(ctx context.Context, fields Fields) context.Context {
+	return std.WithFields(ctx, fields)
+}
 
 // Ready waits for the flag rules for up to timeout: true if they arrived.
 func Ready(timeout time.Duration) bool { return std.Ready(timeout) }

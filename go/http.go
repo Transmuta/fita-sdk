@@ -44,7 +44,7 @@ var (
 			TLSHandshakeTimeout:   5 * time.Second,
 			ResponseHeaderTimeout: sendWait,
 			IdleConnTimeout:       60 * time.Second,
-			MaxIdleConnsPerHost:   4,
+			MaxIdleConnsPerHost:   errorsAtOnce + 4, // one per error in flight, and one for each other queue
 			ForceAttemptHTTP2:     true,
 		},
 		// redirects are not followed: the key does not go to another address, nor again later

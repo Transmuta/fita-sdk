@@ -55,7 +55,7 @@ func TestTheZapLogGoesToFitaAndTheAppCoreKeepsWriting(t *testing.T) {
 	if l["shipping"].(map[string]any)["amount"] != 12.5 {
 		t.Fatalf("the object field: %v", l["shipping"])
 	}
-	if logs[1]["level"] != "error" || logs[1]["error"] != "database timeout" {
+	if problem, _ := logs[1]["error"].(map[string]any); logs[1]["level"] != "error" || problem["message"] != "database timeout" || problem["name"] != "errorString" {
 		t.Fatalf("the error: %v", logs[1])
 	}
 	out := app.String()
@@ -139,5 +139,21 @@ func (brokenField) MarshalLogObject(zapcore.ObjectEncoder) error { panic("it bro
 func TestAFieldThatBreaksDoesNotReachTheApp(t *testing.T) {
 	if err := fitazap.Core().Write(zapcore.Entry{Level: zapcore.InfoLevel}, []zapcore.Field{zap.Object("x", brokenField{})}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTheZapErrorGoesWithItsCauseInsideTheNamespaceAndTheContextGivesTheFields(t *testing.T) {
+	ingest.Reset()
+	ctx := fita.WithFields(context.Background(), fita.Fields{"tenant": "x", "order": 1})
+	zap.New(fitazap.Core()).Error("failed", fitazap.Context(ctx), zap.Int("order", 2), zap.Namespace("db"), zap.Error(fmt.Errorf("query: %w", errors.New("timeout"))))
+	fita.CaptureError(ctx, errors.New("x"), nil)
+	fita.Flush(2 * time.Second)
+	l := ingest.Logs()[0]
+	problem, _ := l["db"].(map[string]any)["error"].(map[string]any)
+	if cause, _ := problem["cause"].(map[string]any); cause["message"] != "timeout" || l["tenant"] != "x" || l["order"] != float64(2) {
+		t.Fatalf("the log: %v", l)
+	}
+	if ev := ingest.Errors()[0]; !strings.Contains(fmt.Sprint(ev["breadcrumbs"]), "message:failed") {
+		t.Fatalf("the step: %v", ev["breadcrumbs"])
 	}
 }

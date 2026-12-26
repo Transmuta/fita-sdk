@@ -4,6 +4,54 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Breaking
+
+- Redaction by field name (`contract/redact.json`, version 2) hides less, and `RedactOptions.Allow` releases more:
+  - `true`, `false` and a count of tokens (`hasPassword: true`, `prompt_tokens: 812`) now go out. To keep hiding one, name it in `RedactOptions{Fields: []string{"prompt_tokens"}}`.
+  - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` and `cardNumber` are still hidden, and `discard` and `cardinality` go out.
+  - `Allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your `Allow` list before updating**, because a `password` or `token` in it now goes out in the clear. `Bearer …` and a JWT never do.
+- `tracing.Start`: the `traceparent` no longer goes in every outgoing HTTP call of the app's instrumentation (`otelhttp`), only to the addresses in the new `TracePropagationTargets` (`FITA_TRACE_PROPAGATION_TARGETS`), and to none by default: the trace's id was going to every company the app calls. **To keep a trace whole across your services, name them** (`[]string{"api.example.com", "*.internal.example"}`), or `"*"` for what it did before. The app's queues keep it, and so does an app with a propagator of its own. `fitahttp.Client("api.example.com")` still names an address for that client alone.
+- Requests to a health probe or the metrics scrape (`contract/routine.json`) no longer become traces or request metrics. `TraceRoutine` (`FITA_TRACE_ROUTINE`) keeps them; `IgnorePaths` (`FITA_IGNORE_PATHS`) adds paths.
+- A GET to a static file (`contract/static-assets.json`) no longer becomes a trace or a point of the request duration. `TraceStaticAssets` (`FITA_IGNORE_STATIC_ASSETS=false`) keeps them.
+- Logs are capped in bursts, by default at 10,000 per 5 s, counting warnings and errors apart from the rest. What goes over is dropped, and one `fita.dropped` warn log says how many. `Burst{Max, Period}` changes it and `Burst{Disabled: true}` turns it off.
+- `FlagsInterval` goes from 1 s to 1 h: one outside is brought to the nearest end, with a warning.
+- `fita.CaptureError(ctx, nil, …)` sends an error that says `No error was given (nil)`, as every SDK of Fita does. Before, it sent nothing: keep the `if err != nil` around it.
+- `fita.Traits` has a map in it (`Properties`) and is no longer comparable with `==`, and `fita.WithUser` takes optional traits: a call stays the same, and an interface or a variable with the type of the function needs the new one (`func(context.Context, string, ...fita.Traits) context.Context`).
+
+### Added
+
+- `fita.WithFields`, and a trail of the request's last 50 steps (breadcrumbs) on its errors (`contract/breadcrumbs.json`), with the outgoing calls of `fitahttp.Client` and `fitahttp.Transport`. `Breadcrumbs{Disabled: true}` turns it off, and `Breadcrumbs{FullPaths: true}` keeps the paths whole.
+- What the app knows of the user, for the flag rules by property, company, email and device: `fita.WithUser(ctx, id, fita.Traits{…})`, and `Properties` and `Device` in `fita.Traits`. Before, a rule by property never matched. The properties named in `KeepProperties` also go to Fita. The device comes from the request's `User-Agent` (`contract/devices.json`).
+- `fita.Heartbeat` and `fita.WithHeartbeat`, for a heartbeat in Monitors that accepts the Sentry check-in (`contract/heartbeats.json`).
+- `fita.Span`, a span of the app's own without importing OpenTelemetry.
+- `fita.WrapHandler`, for AWS Lambda and other platforms that freeze the process between calls.
+- `fita.AllFlags`, `fita.BrowserFlags` and `fita.HTMLJSON`, for a page that starts with the flags already decided.
+- `IgnoreErrors` and `IgnoreErrorPatterns`, as in Sentry (`contract/ignore_errors.json`).
+- The code and the names that the system or a database driver put on an error go as fields of it (`error.code`, `error.constraint`, `error.table`…), also from what caused it: pgx, lib/pq, go-sql-driver, the `net` and `os` packages and the AWS SDK. Never what holds a row's values (pgx's `Detail`).
+- `fita.Err(err)`, an error as the fields of a log.
+- Warnings for a call before `fita.Init`, for no release (outside development) and for each wrong option.
+- A line written alone as JSON through `log` or `slog` becomes the log's message, level and fields (`contract/log-lines.json`).
+
+### Changed
+
+- An error carries the method and the template of the route of its request (`/orders/{id}`), never the address, and so does an event tracked in it, as its page.
+- An error in a log's field goes with its causes, the errors a group gathers and the driver's code. In `fitazap`, `zap.Error(err)` becomes an object (`error.message`, `error.name`) instead of a text: a search by `error` becomes one by `error.message`.
+- `fitazerolog.Hook` writes the fields of `fita.WithFields` in the record, inside `fita`.
+- Errors go up to 20 at a time (`contract/sending.json`): one at a time, a burst was lost when the process ended.
+- The exposure of a flag goes once per flag, user **and variant**.
+- Flag rules in a shape this SDK does not know are not used: the last ones it understood stay, with one warning (`contract/flag_rules.json`).
+- The address of an outgoing call goes to its span with the path cleaned as in the breadcrumbs, also in the spans of `otelhttp`.
+
+### Fixed
+
+- `fita.WithUser(ctx, fmt.Sprint(nil))` and `fita.Identify` with `""`, `null` or `<nil>` are nobody. Before, every visitor without a sign-in became one user called `<nil>`.
+- A flag with a rule by cohort no longer counts the exposure before Fita says the user's cohorts, and the answer for a user is kept apart for each plan, company or device.
+- The errors inside an `errors.Join` go all with it, up to 10. Before, the limit of 5 causes cut them.
+- The values of a row that Postgres puts beside its message (`Key (email)=(ana@example.com)`) no longer reach Fita when the app writes them in the error's text (lib/pq's `ErrorWithDetail`, a `fmt.Errorf` with `err.Detail`), in the error, its causes, a log's field and the span. What Postgres writes in the message itself (`invalid input syntax for type integer: "abc"`) stays.
+- With Fita's processor added twice to a `TracerProvider` (a `tracing.Start` and a `tracing.SpanProcessor`), each span goes once.
+- A sample rate out of range, or a variable that takes true or false with something else in it, is said in a warning.
+- With a user or fields in `http.Server.BaseContext`, each request keeps its own user: the first request's user no longer reaches the others.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

@@ -8,12 +8,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
+
+	"fita.sh/go/internal/bridge"
 )
 
 // clean is the main package's redaction.
@@ -103,6 +108,49 @@ func statusCode(c codes.Code) int {
 	return 0
 }
 
+// safeAddress is the address of a request the app makes without what can be a secret in its path (a Slack webhook,
+// a signed link), as in the breadcrumbs. The query stays, and goes through the redaction by name. The request the app
+// receives keeps its own path.
+func safeAddress(s sdktrace.ReadOnlySpan) map[string]any {
+	attrs := attributesMap(s.Attributes())
+	requests, ok := bridge.CurrentSink().(bridge.Requests)
+	if !ok || s.SpanKind() != trace.SpanKindClient {
+		return attrs
+	}
+	host := textOf(s.Attributes(), "server.address", "net.peer.name")
+	for _, name := range []string{"url.full", "http.url"} {
+		raw, _ := attrs[name].(string)
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			attrs[name], host = requests.CleanAddress(raw), u.Host
+		}
+	}
+	for _, name := range []string{"url.path", "http.target"} {
+		if raw, _ := attrs[name].(string); raw != "" {
+			full := requests.CleanAddress("https://" + first(host, "x") + raw)
+			if u, err := url.Parse(full); err == nil {
+				attrs[name] = strings.TrimPrefix(full, "https://"+u.Host)
+			}
+		}
+	}
+	return attrs
+}
+
+// eventAttributes are those of an event. An error's message goes without the values of a database row.
+func eventAttributes(e sdktrace.Event) map[string]any {
+	attrs := attributesMap(e.Attributes)
+	if text, ok := attrs["exception.message"].(string); ok {
+		attrs["exception.message"] = withoutRows(text)
+	}
+	return attrs
+}
+
+func withoutRows(text string) string {
+	if errors, ok := bridge.CurrentSink().(bridge.Errors); ok {
+		return errors.WithoutRows(text)
+	}
+	return text
+}
+
 // span is a span in OTLP, with each of the app's texts already redacted.
 func span(s sdktrace.ReadOnlySpan, c clean) map[string]any {
 	sc := s.SpanContext()
@@ -111,7 +159,7 @@ func span(s sdktrace.ReadOnlySpan, c clean) map[string]any {
 		events = append(events, map[string]any{
 			"timeUnixNano": strconv.FormatInt(e.Time.UnixNano(), 10),
 			"name":         cleanText(e.Name, c),
-			"attributes":   attributes(attributesMap(e.Attributes), c),
+			"attributes":   attributes(eventAttributes(e), c),
 		})
 	}
 	end := s.EndTime()
@@ -120,7 +168,7 @@ func span(s sdktrace.ReadOnlySpan, c clean) map[string]any {
 	}
 	status := map[string]any{"code": statusCode(s.Status().Code)}
 	if d := s.Status().Description; d != "" {
-		status["message"] = cleanText(d, c)
+		status["message"] = cleanText(withoutRows(d), c)
 	}
 	out := map[string]any{
 		"traceId":           sc.TraceID().String(),
@@ -129,7 +177,7 @@ func span(s sdktrace.ReadOnlySpan, c clean) map[string]any {
 		"kind":              int(s.SpanKind()),
 		"startTimeUnixNano": strconv.FormatInt(s.StartTime().UnixNano(), 10),
 		"endTimeUnixNano":   strconv.FormatInt(end.UnixNano(), 10),
-		"attributes":        attributes(attributesMap(s.Attributes()), c),
+		"attributes":        attributes(safeAddress(s), c),
 		"events":            events,
 		"status":            status,
 	}

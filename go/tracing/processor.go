@@ -33,6 +33,7 @@ type processor struct {
 	mu       sync.Mutex
 	roots    map[trace.TraceID]sdktrace.ReadWriteSpan // the open request spans
 	waiting  []sdktrace.ReadOnlySpan                  // what can already go out, waiting for fita.Init
+	skipped  skipped                                  // the spans of the requests that do not become a trace
 	disabled bool                                     // after Shutdown
 	previous bridge.Tracing                           // the link that was there before this one
 	tail     tail
@@ -67,15 +68,12 @@ func (p *processor) setOption(rate float64) {
 // OnStart keeps the request's span: the root in this process, or the first server span.
 func (p *processor) OnStart(_ context.Context, s sdktrace.ReadWriteSpan) {
 	defer func() { _ = recover() }()
-	if !localRoot(s) && s.SpanKind() != trace.SpanKindServer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.disabled || p.leaves(s) || (!localRoot(s) && s.SpanKind() != trace.SpanKindServer) {
 		return
 	}
 	id := s.SpanContext().TraceID()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.disabled {
-		return
-	}
 	if _, has := p.roots[id]; has {
 		return
 	}
@@ -111,11 +109,14 @@ func (p *processor) receive(s sdktrace.ReadOnlySpan) (ready []sdktrace.ReadOnlyS
 	rate := p.rate()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.disabled {
+	if p.disabled || p.skipped.has(sc.SpanID()) {
 		return nil, ""
 	}
 	if root, ok := p.roots[sc.TraceID()]; ok && root.SpanContext().SpanID() == sc.SpanID() {
 		delete(p.roots, sc.TraceID())
+	}
+	if !alreadyEnded.first(sc) {
+		return nil, ""
 	}
 	return p.tail.add(s, rate, time.Now())
 }

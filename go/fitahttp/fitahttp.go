@@ -11,6 +11,8 @@
 //     the server's log as net/http would, and answers 500, with the server still up. If the response already
 //     started, it is too late to answer 500: the panic goes on to net/http, which closes the connection, as
 //     without the SDK. http.ErrAbortHandler, which is the way to abort on purpose, is not an error;
+//   - keeps the last steps of the request (its logs and its outgoing calls), which go along with the error,
+//     and the method and the route of where it happened;
 //   - measures the duration, for the http.server.request.duration metric (without needing the traces), with
 //     the method, the status and the route: the http.ServeMux pattern ("/orders/{id}"), and never the
 //     address. If one of the app's middlewares swaps the *http.Request on the way (r.WithContext), the
@@ -19,9 +21,12 @@
 //   - with the traces on, makes the request a span (the caller's traceparent becomes the parent), unless the
 //     app already has a span around it (otelhttp, for example).
 //
-// Transport (and Client, which uses it) makes each outgoing call a span, when the traces are on, and only
-// sends the traceparent to the hosts the app names: the rest of the internet does not get to know about the
-// trace.
+// A request nobody is behind (a health probe, the metrics scrape, a static file) becomes neither a trace nor a
+// point of the metric (IgnorePaths, TraceRoutine and TraceStaticAssets, in fita.Init).
+//
+// Transport (and Client, which uses it) makes each outgoing call a step of the request and, when the traces are
+// on, a span. It only sends the traceparent to the addresses the app names (TracePropagationTargets, in
+// fita.Init): the rest of the internet does not get to know about the trace.
 package fitahttp
 
 import (
@@ -47,8 +52,9 @@ const Version = fita.Version
 // and the trace.
 func Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, measure := serve.Time(hook.Request(r.Context()))
 		rw := &responseWriter{ResponseWriter: w, ctx: r.Context()}
+		// the mux writes the pattern in the r below, the one with the ctx
+		ctx, measure := serve.Request(r, func() string { return routeOf(r.Pattern) })
 		ctx, span := serve.Start(ctx, r)
 		r = r.WithContext(ctx)
 		defer func() {

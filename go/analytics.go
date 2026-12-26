@@ -16,23 +16,26 @@ const (
 	maxEventName = 200
 )
 
-// Identify says who the user is. Inside the WithUser of the same user, the email and the company also
-// apply to the flags.
+// Identify says who the user is, for Analytics: the email, the company and the properties in KeepProperties. Inside the
+// WithUser of the same user, all of them also apply to the flags.
 func (c *Client) Identify(ctx context.Context, id string, traits Traits) {
-	if c == nil || id == "" {
+	if c == nil {
 		return
 	}
 	defer c.guard("Identify")
-	scopeFrom(ctx).identify(id, traits)
-	sent := map[string]any{}
-	if traits.Email != "" {
-		sent["email"] = traits.Email
+	c.early("fita.Identify")
+	if id = personID(id); id == "" {
+		c.warn("identify", "Identify needs the user's id: nothing was sent.")
+		return
 	}
-	if traits.Company != "" {
-		sent["company"] = traits.Company
+	traits = readTraits(traits)
+	scopeFrom(ctx).identify(id, traits)
+	var keep []string
+	if cfg := c.cfg.Load(); cfg != nil {
+		keep = cfg.keep
 	}
 	ev := eventOf(id)
-	ev["type"], ev["traits"] = "identify", sent
+	ev["type"], ev["traits"] = "identify", keptTraits(traits, keep)
 	c.sendEvent(ev, 2)
 }
 
@@ -42,6 +45,7 @@ func (c *Client) Track(ctx context.Context, event string, properties Fields) {
 		return
 	}
 	defer c.guard("Track")
+	c.early("fita.Track")
 	props := map[string]any{}
 	maps.Copy(props, properties)
 	ev := map[string]any{"visitor_id": "server", "session_id": "server"}
@@ -49,6 +53,10 @@ func (c *Client) Track(ctx context.Context, event string, properties Fields) {
 		ev = eventOf(id)
 	}
 	ev["type"], ev["name"], ev["properties"] = "event", truncate(event, maxEventName), props
+	// the page is the route's template (/orders/{id}), never the address
+	if route := contextFrom(ctx).route(); route != "" {
+		ev["path"] = route
+	}
 	c.sendEvent(ev, 2)
 }
 

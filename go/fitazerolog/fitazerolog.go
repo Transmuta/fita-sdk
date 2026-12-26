@@ -6,8 +6,8 @@
 // The level that counts for Fita is the SDK's LogLevel (info in production, debug outside it), on top of the
 // logger's level. Writer only sees the JSON zerolog writes, without the context.Context: for the log to
 // carry the request's user, flags and trace, add the Hook and pass the ctx in the event. The Hook writes
-// user_id, flag.<name>, trace_id and span_id in the record, and so they also show up in the app's
-// destination (the trace_id in the console log is, in fact, what links the log to the trace in any tool):
+// user_id, flag.<name>, trace_id and span_id in the record, and the fields of fita.WithFields inside "fita", and so
+// they also show up in the app's destination (the trace_id in the console log is, in fact, what links the log to the trace in any tool):
 //
 //	logger = logger.Hook(fitazerolog.Hook())
 //	logger.Info().Ctx(ctx).Int("order", 88231).Msg("charging")
@@ -83,6 +83,15 @@ func (w writer) WriteLevel(l zerolog.Level, p []byte) (int, error) {
 	level := levelName(l, fields)
 	message, _ := fields[zerolog.MessageFieldName].(string)
 	when := timeOf(fields[zerolog.TimestampFieldName])
+	// those of WithFields, which the Hook writes apart: the record's own win
+	if around, ok := fields[contextField].(map[string]any); ok {
+		delete(fields, contextField)
+		for name, value := range around {
+			if _, has := fields[name]; !has {
+				fields[name] = value
+			}
+		}
+	}
 	delete(fields, zerolog.MessageFieldName)
 	delete(fields, zerolog.LevelFieldName)
 	if !when.IsZero() {
@@ -126,16 +135,24 @@ func timeOf(v any) time.Time {
 	return time.Time{}
 }
 
-// Hook writes in the record the user, the flags and the trace of the event's ctx (the .Ctx(ctx)).
+// contextField is where the Hook writes the fields of WithFields.
+const contextField = "fita"
+
+// Hook writes in the record the user, the flags, the trace and the fields of WithFields of the event's ctx (the
+// .Ctx(ctx)), and keeps the record as one of the steps that go along with an error of that request.
 func Hook() zerolog.Hook { return ctxHook{} }
 
 type ctxHook struct{}
 
-func (ctxHook) Run(e *zerolog.Event, _ zerolog.Level, _ string) {
+func (ctxHook) Run(e *zerolog.Event, level zerolog.Level, message string) {
 	defer func() { _ = recover() }()
 	ctx := e.GetCtx()
 	if ctx == nil || ctx == context.Background() {
 		return
+	}
+	hook.Logged(ctx, levelName(level, nil), message)
+	if around := hook.ContextFields(ctx); len(around) > 0 {
+		e.Interface(contextField, around)
 	}
 	fields := hook.Fields(ctx)
 	keys := make([]string, 0, len(fields))

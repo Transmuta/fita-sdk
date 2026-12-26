@@ -283,3 +283,50 @@ func TestWhatIsDroppedDuringTheSendIsNotCountedTwice(t *testing.T) {
 		t.Fatalf("%d bytes left over, and these went: %v", l.bytes, s.batches)
 	}
 }
+
+// With several requests at once, a failure is one failure: the wait grows once, and a single request asks whether Fita
+// is back.
+func TestInParallelAFailureCountsOnceAndASingleRequestProbes(t *testing.T) {
+	var mu sync.Mutex
+	flying, most, calls := 0, 0, 0
+	down := true
+	l, _, _ := newLane(&sender{}, laneOpts{maxItems: 1})
+	l.parallel = 5
+	l.send = func([][]byte) sendResult {
+		mu.Lock()
+		flying++
+		calls++
+		most = max(most, flying)
+		failing := down
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		flying--
+		if failing {
+			return tryAgain
+		}
+		return sent
+	}
+	for range 12 {
+		_ = l.push([]byte("a"), 3)
+	}
+	time.Sleep(300 * time.Millisecond)
+	l.mu.Lock()
+	if calls != 5 || most != 5 || l.backoff != time.Second || l.flying != 0 || len(l.items) != 12 {
+		t.Fatalf("%d calls, %d at once, waiting %s, %d in the queue", calls, most, l.backoff, len(l.items))
+	}
+	l.mu.Unlock()
+	most = 0
+	l.requestFlush() // still down: the probe goes alone
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	if calls != 6 || most != 1 {
+		t.Fatalf("%d calls, %d at once", calls, most)
+	}
+	down = false
+	mu.Unlock()
+	if !l.flush(3*time.Second) || calls != 18 || most != 5 {
+		t.Fatalf("after coming back: %d calls, %d at once", calls, most)
+	}
+}

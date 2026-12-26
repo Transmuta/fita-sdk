@@ -18,7 +18,7 @@ type scopeKey struct{}
 // scope is the user of a WithUser and the variant of each flag they read. The pieces of a request may run
 // in different goroutines with the same ctx: everything here goes through the lock.
 //
-// fitahttp (and fitagin, fitaecho) puts a request scope, still without a user, in the ctx of each request.
+// fitahttp (and fitagin, fitaecho) puts a request scope, still without a user, in the ctx of each request (request.go).
 // A WithUser inside it creates a user scope linked to it (parent): the variant that was read and the user
 // go up to the request's, and the error the middleware sends at the end carries both. The request's scope
 // is also the one that remembers what was already sent, so that the same error does not go twice (the
@@ -26,12 +26,11 @@ type scopeKey struct{}
 //
 // A nil *scope is the one of a ctx with no user and no request: every method of it works, and does nothing.
 type scope struct {
-	mu      sync.Mutex
-	id      string
-	email   string
-	company string
-	flags   map[string]string
-	parent  *scope
+	mu     sync.Mutex
+	id     string
+	traits Traits
+	flags  map[string]string
+	parent *scope
 
 	// only in the top scope (the request's, or that of a WithUser outside one)
 	sent     map[any]string
@@ -59,43 +58,59 @@ func scopeFrom(ctx context.Context) *scope {
 	return s
 }
 
-// withRequestScope returns ctx with a request scope, or the same ctx if it already has one (an inner
-// middleware uses the outer middleware's).
-func withRequestScope(ctx context.Context) context.Context {
-	if scopeFrom(ctx) != nil {
-		return ctx
+// separate is the scope of a request inside a server whose own ctx may already have a user: it starts with that user,
+// and what the request adds stays in it.
+func (s *scope) separate() *scope {
+	out := newScope("")
+	if s != nil {
+		out.id, out.traits = s.person()
+		if out.id != "" {
+			out.flags = s.variants()
+		}
 	}
-	return context.WithValue(ctx, scopeKey{}, newScope(""))
+	return out
 }
 
 // WithUser returns a ctx that belongs to the user id: the flags, logs, errors and events made with it carry
-// the user, and the variant of each flag that was read.
-func (c *Client) WithUser(ctx context.Context, id string) (out context.Context) {
+// the user, and the variant of each flag that was read. traits says what the flag rules compare (the email, the
+// company, the properties, the device). An id that is nobody ("", "null") returns the same ctx.
+func (c *Client) WithUser(ctx context.Context, id string, traits ...Traits) (out context.Context) {
 	ctx = orBackground(ctx)
+	id = personID(id)
 	if id == "" {
 		return ctx
 	}
-	out = context.WithValue(ctx, scopeKey{}, childScope(scopeFrom(ctx), id))
+	out = ctx
 	if c != nil {
 		defer c.guard("WithUser")
 	}
+	var t Traits
+	for _, more := range traits {
+		t = t.merge(readTraits(more))
+	}
+	// a user outside a request (a job) gets a context too, for the steps
+	out = context.WithValue(withContext(ctx), scopeKey{}, childScope(scopeFrom(ctx), id, t))
 	traced(func(t bridge.Tracing) { t.OnUser(out, id) })
 	return out
 }
 
 // childScope is the scope of the user id, inside the current one (if any): it starts with the variants
 // already read, and the user becomes the request's, if it did not have one yet.
-func childScope(current *scope, id string) *scope {
+func childScope(current *scope, id string, t Traits) *scope {
 	s := newScope(id)
+	s.traits = t
 	if current == nil {
 		return s
 	}
 	s.parent = current
 	s.flags = current.variants()
+	if known, before := current.person(); known == id {
+		s.traits = before.merge(t)
+	}
 	root := current.root()
 	root.mu.Lock()
-	if root.id == "" {
-		root.id = id
+	if root.id == "" || root.id == id {
+		root.id, root.traits = id, root.traits.merge(s.traits)
 	}
 	root.mu.Unlock()
 	return s
@@ -109,14 +124,14 @@ func (s *scope) root() *scope {
 	return s
 }
 
-// person is the user and their email, or "".
-func (s *scope) person() (id, email string) {
+// person is the user and what the app said of them; "" for nobody.
+func (s *scope) person() (id string, traits Traits) {
 	if s == nil {
-		return "", ""
+		return "", Traits{}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.id, s.email
+	return s.id, s.traits
 }
 
 // variants is a copy of the variants that were read.
@@ -141,42 +156,16 @@ func (s *scope) setVariant(name, variant string) {
 	}
 }
 
-// identify keeps the email and the company of the same user, which also apply to the flags.
+// identify keeps what the app said of the same user, here and in the outer scopes, up to the request's.
 func (s *scope) identify(id string, t Traits) {
-	if s == nil {
-		return
+	for i := 0; s != nil && i < maxNested; i++ {
+		s.mu.Lock()
+		if s.id == id {
+			s.traits = s.traits.merge(t)
+		}
+		s.mu.Unlock()
+		s = s.parent
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.id != id {
-		return
-	}
-	if t.Email != "" {
-		s.email = t.Email
-	}
-	if t.Company != "" {
-		s.company = t.Company
-	}
-}
-
-// flagContext is the user as the flag evaluation reads it.
-func (s *scope) flagContext() map[string]any {
-	if s == nil {
-		return map[string]any{}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.id == "" {
-		return map[string]any{}
-	}
-	context := map[string]any{"id": s.id}
-	if s.email != "" {
-		context["email"] = s.email
-	}
-	if s.company != "" {
-		context["company"] = s.company
-	}
-	return context
 }
 
 // ----- the error sent only once -----
