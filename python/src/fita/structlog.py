@@ -29,7 +29,8 @@ from collections.abc import MutableMapping
 from typing import Any
 
 from ._current import current_client
-from ._fields import error_field, structured_fields
+from ._details import plain_error
+from ._fields import structured_fields
 
 __all__ = ["processor"]
 
@@ -72,7 +73,7 @@ def processor(logger: Any, method_name: str, event_dict: Any) -> Any:
         fields = structured_fields(event_dict)
         error = _error(event_dict)
         if error is not None:
-            fields["error"] = error_field(error)
+            fields["error"] = plain_error(error)
         origin = event_dict.get("logger") or getattr(logger, "name", None)
         message = event_dict.get("event")
         client._guard.run(

@@ -5,7 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../python"
 export UV_PROJECT_ENVIRONMENT="$PWD/.venv-e2e"
-run() { exec uv run --quiet --frozen --no-dev --no-editable --extra tracing "$@"; }
+# reinstalled every time: uv keeps the wheel of a version it has already built, even when the code changed
+run() { exec uv run --quiet --frozen --no-dev --no-editable --extra tracing --reinstall-package fita-sh "$@"; }
 case "${1:-}" in
 	scenario) run python e2e/scenario.py ;;
 	# crash turns the SDK on through fita-run, without a line of Fita in the code

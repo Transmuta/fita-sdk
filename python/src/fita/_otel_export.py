@@ -7,9 +7,13 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from opentelemetry.sdk.trace import ReadableSpan
-from opentelemetry.trace import format_span_id, format_trace_id
+from opentelemetry.trace import SpanKind, format_span_id, format_trace_id
+
+from ._text import without_row
+from ._trail import clean_url
 
 Clean = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -43,7 +47,41 @@ def _text(value: str, clean: Clean) -> str:
     return str(clean({"m": value}).get("m", ""))
 
 
-def _span(s: ReadableSpan, clean: Clean) -> dict[str, Any]:
+def safe_address(attributes: Any) -> dict[str, Any]:
+    """The attributes of an outgoing call without what can be a secret in the path of its address (a webhook, a
+    token, an e-mail), as in a breadcrumb (``contract/breadcrumbs.json``). The query stays, for the redaction."""
+    out = dict(attributes or {})
+    path = None
+    for name in ("url.full", "http.url"):
+        raw = out.get(name)
+        address = clean_url(raw) if isinstance(raw, str) else ""
+        if address:
+            path = unquote(urlsplit(address).path)
+            out[name] = address + _query(raw)
+    for name in ("url.path", "http.target"):
+        raw = out.get(name)
+        if isinstance(raw, str):
+            if path is None:
+                host = out.get("server.address") or out.get("net.peer.name") or "x"
+                path = unquote(urlsplit(clean_url(f"https://{host}{raw}")).path) or "/[redacted]"
+            out[name] = path + _query(raw)
+    return out
+
+
+def _event(event: Any) -> dict[str, Any]:
+    """The attributes of an event. An error recorded by a library's instrumentation comes with all its driver
+    wrote."""
+    given = dict(event.attributes or {})
+    if event.name != "exception":
+        return given
+    return {name: without_row(value) if isinstance(value, str) else value for name, value in given.items()}
+
+
+def _query(raw: Any) -> str:
+    return "".join(raw.partition("#")[0].partition("?")[1:])
+
+
+def _span(s: ReadableSpan, clean: Clean, full_paths: bool) -> dict[str, Any]:
     ctx = s.context
     status = s.status
     out: dict[str, Any] = {
@@ -53,25 +91,29 @@ def _span(s: ReadableSpan, clean: Clean) -> dict[str, Any]:
         "kind": s.kind.value + 1,
         "startTimeUnixNano": str(int(s.start_time or 0)),
         "endTimeUnixNano": str(int(s.end_time or s.start_time or 0)),
-        "attributes": _attributes(s.attributes, clean),
+        "attributes": _attributes(
+            safe_address(s.attributes) if s.kind is SpanKind.CLIENT and not full_paths else s.attributes, clean
+        ),
         "events": [
             {
                 "timeUnixNano": str(int(e.timestamp or 0)),
                 "name": _text(e.name, clean),
-                "attributes": _attributes(e.attributes, clean),
+                "attributes": _attributes(_event(e), clean),
             }
             for e in s.events
         ],
         "status": {"code": status.status_code.value},
     }
     if status.description:
-        out["status"]["message"] = _text(status.description, clean)
+        out["status"]["message"] = _text(without_row(status.description), clean)
     if s.parent is not None and s.parent.span_id:
         out["parentSpanId"] = format_span_id(s.parent.span_id)
     return out
 
 
-def resource_spans(spans: Iterable[ReadableSpan], resource: dict[str, Any], clean: Clean) -> dict[str, Any]:
+def resource_spans(
+    spans: Iterable[ReadableSpan], resource: dict[str, Any], clean: Clean, full_paths: bool = False
+) -> dict[str, Any]:
     """One ``resourceSpans`` with the spans, grouped by instrumentation scope."""
     scopes: dict[str, dict[str, Any]] = {}
     for s in spans:
@@ -83,5 +125,5 @@ def resource_spans(spans: Iterable[ReadableSpan], resource: dict[str, Any], clea
         if entry is None:
             entry = {"scope": {"name": name, "version": version} if version else {"name": name}, "spans": []}
             scopes[key] = entry
-        entry["spans"].append(_span(s, clean))
+        entry["spans"].append(_span(s, clean, full_paths))
     return {"resource": {"attributes": _attributes(resource, clean)}, "scopeSpans": list(scopes.values())}

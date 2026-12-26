@@ -10,10 +10,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+from ._burst import BurstLimits, burst_limits
+from ._ignore import Matcher, ignore_matchers
 from ._keys import Key, parse_key, region_host, safe_host
 from ._metrics import metrics_mode
+from ._person import keep_names
 from ._redact import Policy, make_policy
+from ._routine import ignored_paths, read_path_list, read_switch
 from ._service import discover_service
+from ._targets import Target, read_targets
 
 # (topic, message)
 Warn = Callable[[str, str], None]
@@ -22,6 +27,7 @@ LEVELS = {"debug": 0, "info": 1, "warn": 2, "error": 3}
 REGIONS = ("br", "us", "de")
 MAX_BUFFER = 10 * 1024 * 1024
 FLAGS_INTERVAL = 30.0
+MIN_FLAGS_INTERVAL, MAX_FLAGS_INTERVAL = 1.0, 3600.0
 
 # Where each hosting provider and each CI tells which commit is live.
 _RELEASE_VARS = (
@@ -69,6 +75,14 @@ class Config:
     batch: Batch
     max_buffer: int
     metrics: str
+    burst: BurstLimits
+    ignore_errors: list[Matcher]
+    breadcrumbs: bool
+    full_paths: bool
+    keep_properties: list[str]
+    ignored_paths: list[str]
+    ignore_static: bool
+    targets: list[Target]
 
 
 def load(options: Mapping[str, Any], warn: Warn) -> Config | None:
@@ -83,10 +97,19 @@ def load(options: Mapping[str, Any], warn: Warn) -> Config | None:
     if host is None:
         return None
     env = _env("FITA_ENV") or options["env"] or "production"
-    level = _env("FITA_LOG_LEVEL") or options["log_level"] or ("info" if env == "production" else "debug")
+    release = _env("FITA_RELEASE") or options["release"] or next((v for v in map(_env, _RELEASE_VARS) if v), None)
+    if not release and env != "development":
+        warn(
+            "init:release",
+            "no release: set FITA_RELEASE to this deploy's commit (or `release` in fita.init), so Fita can tell which "
+            "deploy an error started in. In Kubernetes, which reports no commit, put it in the image at build time or "
+            "in the pod's env from a label: https://fita.sh/docs/sdk#release",
+        )
     before_send = options["before_send"]
-    interval = options["flags_interval"]
-    buffer = options["buffer_bytes"]
+    if before_send is not None and not callable(before_send):
+        warn("init:before_send", "before_send must be a function: everything is sent as it is.")
+    crumbs = options["breadcrumbs"]
+    static = read_switch(_env("FITA_IGNORE_STATIC_ASSETS"))
     return Config(
         key=key,
         host=host,
@@ -96,29 +119,96 @@ def load(options: Mapping[str, Any], warn: Warn) -> Config | None:
         or discover_service()
         or "python",
         env=env,
-        release=_env("FITA_RELEASE") or options["release"] or next((v for v in map(_env, _RELEASE_VARS) if v), None),
-        min_level=LEVELS.get(str(level).lower(), LEVELS["info"]),
+        release=release,
+        min_level=_level(options["log_level"], "info" if env == "production" else "debug", warn),
         dry_run=env == "development",
         sample_rate=_sample_rate(options["sample_rate"], warn),
         capture_user=options["capture_user"] is not False,
         capture_uncaught=options["capture_uncaught"] is not False,
         before_send=before_send if callable(before_send) else None,
         policy=_policy(options["redact"], warn),
-        flags_interval=float(interval) if isinstance(interval, (int, float)) and interval > 0 else FLAGS_INTERVAL,
+        flags_interval=_within(
+            "flags_interval",
+            options["flags_interval"],
+            (MIN_FLAGS_INTERVAL, MAX_FLAGS_INTERVAL),
+            FLAGS_INTERVAL,
+            warn,
+        ),
         server_name=_server_name(),
         batch=_batch(options["batch"], warn),
-        max_buffer=int(buffer) if isinstance(buffer, int) and buffer > 0 else MAX_BUFFER,
+        max_buffer=_buffer(options["buffer_bytes"], warn),
         metrics=metrics_mode(
             options["metrics"],
             _env("FITA_METRICS"),
             key.kind == "public",
             lambda message: warn("init:metrics", message),
         ),
+        burst=burst_limits(options["burst"], lambda message: warn("init:burst", message)),
+        ignore_errors=ignore_matchers(options["ignore_errors"], lambda message: warn("init:ignore_errors", message)),
+        breadcrumbs=crumbs is not False,
+        full_paths=isinstance(crumbs, Mapping) and crumbs.get("full_paths") is True,
+        keep_properties=keep_names(options["keep_properties"], lambda message: warn("init:keep_properties", message)),
+        ignored_paths=_ignored_paths(options["ignore_paths"], options["trace_routine"], warn),
+        ignore_static=static if static is not None else options["ignore_static_assets"] is not False,
+        targets=read_targets(
+            _env("FITA_TRACE_PROPAGATION_TARGETS") or options["trace_propagation_targets"],
+            lambda message: warn("init:targets", message),
+        ),
     )
 
 
 def _env(name: str) -> str | None:
     return os.environ.get(name, "").strip() or None
+
+
+def _level(option: object, standard: str, warn: Warn) -> int:
+    given = _env("FITA_LOG_LEVEL") or option
+    if given is None or given == "":
+        return LEVELS[standard]
+    found = LEVELS.get(str(given).strip().lower())
+    if found is None:
+        warn(
+            "init:log_level",
+            f"the log_level {given!r} does not exist ({', '.join(LEVELS)}): using {standard}.",
+        )
+        return LEVELS[standard]
+    return found
+
+
+def _within(name: str, value: object, limits: tuple[float, float], default: float, warn: Warn) -> float:
+    """A number between the limits: outside, it becomes the limit, and what is not a number, the default. Each wrong
+    value has a warning of its own."""
+    if value is None:
+        return default
+    low, high = limits
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        warn(f"init:{name}", f"{name} must be a number: using {default:g}.")
+        return default
+    inside = min(high, max(low, value))
+    if inside != value:
+        warn(f"init:{name}", f"{name} goes from {low:g} to {high:g}, and {value:g} is outside: using {inside:g}.")
+    return float(inside)
+
+
+def _buffer(option: object, warn: Warn) -> int:
+    if option is None or (isinstance(option, int) and not isinstance(option, bool) and option > 0):
+        return option or MAX_BUFFER
+    warn("init:buffer_bytes", f"buffer_bytes must be a whole number above 0: using {MAX_BUFFER}.")
+    return MAX_BUFFER
+
+
+def _ignored_paths(option: object, trace_routine: object, warn: Warn) -> list[str]:
+    """The paths that become neither a trace nor a metric: the health checks and the scrape of the metrics, plus the
+    app's (``FITA_IGNORE_PATHS`` and ``ignore_paths``)."""
+    own: list[object] = []
+    if isinstance(option, (list, tuple, set, frozenset)) and all(isinstance(item, str) for item in option):
+        own = list(option)
+    elif option is not None:
+        warn("init:ignore_paths", "ignore_paths must be a list of paths: only the default ones are left out.")
+    keep = read_switch(_env("FITA_TRACE_ROUTINE"))
+    return ignored_paths(
+        [*own, *read_path_list(_env("FITA_IGNORE_PATHS"))], keep if keep is not None else trace_routine is True
+    )
 
 
 def _key(option: object, warn: Warn) -> Key | None:
@@ -163,14 +253,30 @@ def _host(option: Any, key: Key, warn: Warn) -> str | None:
 
 
 def _policy(option: object, warn: Warn) -> Policy:
+    if not _is_redact(option):
+        warn(
+            "init:redact",
+            'redact must be a list of field names or {"fields": [...], "allow": [...], "patterns": bool}: what is not '
+            "one of these was left out.",
+        )
     policy = make_policy(option)
-    if policy.refused:
+    if policy.released:
         warn(
             "init:allow",
-            f"redact.allow cannot release {', '.join(policy.refused)}: passwords, tokens, keys, "
-            "authorization and cookies never leave the app.",
+            f"redact.allow lets {', '.join(policy.released)} through: the value goes to Fita in the clear.",
         )
     return policy
+
+
+def _is_redact(option: object) -> bool:
+    if option is None or isinstance(option, (list, tuple)):
+        return True
+    return (
+        isinstance(option, Mapping)
+        and all(isinstance(option.get(name, []), (list, tuple)) for name in ("fields", "allow"))
+        and isinstance(option.get("patterns", True), bool)
+        and set(option) <= {"fields", "allow", "patterns"}
+    )
 
 
 def _server_name() -> str:
@@ -211,29 +317,15 @@ def _batch(option: object, warn: Warn) -> Batch:
     if not isinstance(option, Mapping):
         warn("init:batch", "batch must be a dictionary (interval, max_items, max_bytes); using the default.")
         return BATCH
-    notes: list[str] = []
     unknown = [str(k) for k in option if k not in Batch._fields]
     if unknown:
-        notes.append(f"ignored: {', '.join(sorted(unknown))}")
+        warn("init:batch", f"unknown name in batch, ignored: {', '.join(sorted(unknown))}.")
 
     def number(name: str, low: float, high: float, default: float) -> float:
-        value = option.get(name)
-        if value is None:
-            return default
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
-            notes.append(f"{name} is not a number, using {default:g}")
-            return default
-        if value < low or value > high:
-            bound = low if value < low else high
-            notes.append(f"{name} {value:g} is outside {low:g} to {high:g}, using {bound:g}")
-            return bound
-        return float(value)
+        return _within(f"batch.{name}", option.get(name), (low, high), default, warn)
 
-    batch = Batch(
+    return Batch(
         interval=number("interval", 0.1, 60.0, BATCH.interval),
         max_items=int(number("max_items", 1, BATCH.max_items, BATCH.max_items)),
         max_bytes=int(number("max_bytes", 1024, BATCH.max_bytes, BATCH.max_bytes)),
     )
-    if notes:
-        warn("init:batch", f"batch: {'; '.join(notes)}.")
-    return batch

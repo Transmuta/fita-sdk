@@ -15,6 +15,7 @@ go. Each queue sends from a daemon thread, which does not keep the process alive
 from __future__ import annotations
 
 import email.utils
+import encodings.idna  # noqa: F401
 import gzip
 import json
 import threading
@@ -26,6 +27,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+# `encodings.idna` is imported above because the first request would import it in the SDK's thread: a `fork` in the
+# middle of it leaves the module locked in the child, and the child's first request stops there forever.
 from ._keys import Secret
 from ._threads import finalizing, start_daemon
 from ._version import VERSION
@@ -165,7 +168,9 @@ class _Item:
 
 
 class Lane:
-    """A send queue: logs, errors, events or spans, each with its own."""
+    """A send queue: logs, errors, events or spans, each with its own. ``parallel`` is how many requests may be on
+    their way at once (the errors go one per request, and a burst has to arrive before the process ends). After a
+    failure it is one, until Fita answers again."""
 
     def __init__(
         self,
@@ -178,8 +183,10 @@ class Lane:
         send: Callable[[list[bytes]], SendResult],
         on_refused: Callable[[int, str], None],
         on_dropped: Callable[[int], None] | None = None,
+        parallel: int = 1,
     ) -> None:
         self.name = name
+        self._parallel = parallel
         self._max_items = max_items
         self._max_bytes = max_bytes
         self._max_buffer = max_buffer
@@ -195,18 +202,24 @@ class Lane:
         self._cond = threading.Condition(threading.RLock())
         self._items: list[_Item] = []
         self._bytes = 0
-        self._sending = False
+        # the items on their way, which stay in the queue until Fita answers
+        self._flying: set[int] = set()
         self._closed = False
         self._backoff = 0.0
         self._wake_at = 0.0
         self._due: float | None = None
-        self._thread: threading.Thread | None = None
+        self._threads: set[threading.Thread] = set()
+        # how many of them have nothing to do
+        self._idle = 0
 
-    def after_fork(self) -> None:
-        """In the child of a ``fork``: the thread did not come along, and what was queued belongs to the parent."""
-        closed = self._closed
+    def after_fork(self, keep: bool = False) -> None:
+        """In the child of a ``fork``: the thread did not come along, and what was queued belongs to the parent.
+        ``keep`` is for the child that sends it in the parent's place."""
+        closed, items = self._closed, self._items
         self._reset()
         self._closed = closed
+        for item in items if keep else ():
+            self.push(item.data, item.priority)
 
     @property
     def closed(self) -> bool:
@@ -239,7 +252,7 @@ class Lane:
         """Asks for the send now, without waiting. ``False`` if there is no thread to send it (one cannot be
         created while the interpreter is shutting down), and whoever waits has to send it themselves."""
         with self._cond:
-            if not self._items and not self._sending:
+            if not self._items:
                 return True
             self._wake_at = 0.0
             self._due = time.monotonic()
@@ -252,7 +265,7 @@ class Lane:
         if not threaded:
             return self._drain_here(deadline)
         with self._cond:
-            while self._items or self._sending:
+            while self._items:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return False
@@ -274,7 +287,7 @@ class Lane:
                 break
             keep = []
             for item in self._items:
-                if self._bytes > target and item.priority == priority:
+                if self._bytes > target and item.priority == priority and id(item) not in self._flying:
                     self._bytes -= len(item.data)
                     dropped += 1
                 else:
@@ -283,21 +296,27 @@ class Lane:
         return dropped
 
     def _ensure_thread(self) -> bool:
-        if self._thread is not None and self._thread.is_alive():
-            return True
+        """The threads that send: one, or as many as the requests that can go at once. ``False`` without any."""
+        self._threads = {thread for thread in self._threads if thread.is_alive()}
+        waiting = len(self._items) - len(self._flying)
+        batches = (waiting + self._max_items - 1) // self._max_items
+        busy = len(self._threads) - self._idle
+        wanted = 1 if self._backoff or self._parallel == 1 else min(self._parallel, busy + batches)
         try:
-            thread = start_daemon(self._run, f"fita-{self.name}")
+            while len(self._threads) < max(1, wanted):
+                self._threads.add(start_daemon(self._run, f"fita-{self.name}"))
         except RuntimeError:
-            # the interpreter is shutting down: whoever asked for the flush sends it themselves
-            self._thread = None
-            return False
-        self._thread = thread
-        return True
+            # the interpreter is shutting down (whoever asked for the flush sends it themselves), or the system has
+            # no more threads to give
+            pass
+        return bool(self._threads)
 
     def _take(self) -> list[_Item]:
         batch: list[_Item] = []
         size = 0
         for item in self._items:
+            if id(item) in self._flying:
+                continue
             if len(batch) >= self._max_items:
                 break
             if batch and size + len(item.data) > self._max_bytes:
@@ -306,28 +325,34 @@ class Lane:
             size += len(item.data)
         return batch
 
-    def _run(self) -> None:
-        while True:
-            with self._cond:
-                while True:
+    def _next(self) -> tuple[list[_Item], float] | None:
+        """The next batch to send, and the wait there was when it left; ``None`` when this thread is over."""
+        with self._cond:
+            while True:
+                batch = [] if self._backoff and self._flying else self._take()
+                if not batch:
                     if not self._items:
                         self._due = None
                         self._cond.notify_all()
-                        if self._closed:
-                            self._thread = None
-                            return
-                        self._cond.wait(30.0)
-                        continue
-                    at = max(self._due if self._due is not None else time.monotonic(), self._wake_at)
-                    delay = at - time.monotonic()
-                    if delay <= 0:
-                        break
-                    self._cond.wait(delay)
-                batch = self._take()
-                self._sending = True
-            self._deliver(batch)
+                    if (self._closed and not self._items) or len(self._threads) > 1:
+                        self._threads.discard(threading.current_thread())
+                        return None
+                    self._idle += 1
+                    self._cond.wait(30.0)
+                    self._idle -= 1
+                    continue
+                at = max(self._due if self._due is not None else time.monotonic(), self._wake_at)
+                delay = at - time.monotonic()
+                if delay <= 0:
+                    self._flying.update(id(item) for item in batch)
+                    return batch, self._backoff
+                self._cond.wait(delay)
 
-    def _deliver(self, batch: list[_Item]) -> bool:
+    def _run(self) -> None:
+        while (found := self._next()) is not None:
+            self._deliver(*found)
+
+    def _deliver(self, batch: list[_Item], backoff: float) -> bool:
         """Sends a batch and brings the queue up to date. ``False`` when it should be tried again later."""
         try:
             result = self._send([item.data for item in batch])
@@ -335,17 +360,22 @@ class Lane:
             result = RETRY
         refused = None
         with self._cond:
-            self._sending = False
+            sent = {id(item) for item in batch}
+            self._flying -= sent
             now = time.monotonic()
+            # another request that left with this one may have failed already: the wait grows once for all of them
+            first = self._backoff == backoff
             if not result.ok and result.retry:
-                self._backoff = min(MAX_BACKOFF, self._backoff * 2 if self._backoff else 1.0)
-                self._wake_at = now + (result.retry_after if result.retry_after is not None else self._backoff)
+                if first:
+                    self._backoff = min(MAX_BACKOFF, self._backoff * 2 if self._backoff else 1.0)
+                if first or result.retry_after is not None:
+                    self._wake_at = now + (result.retry_after if result.retry_after is not None else self._backoff)
                 self._due = now
                 self._cond.notify_all()
                 return False
-            self._backoff = 0.0
-            self._wake_at = 0.0
-            sent = {id(item) for item in batch}
+            if first:
+                self._backoff = 0.0
+                self._wake_at = 0.0
             keep = []
             for item in self._items:
                 if id(item) in sent:
@@ -357,6 +387,8 @@ class Lane:
             self._due = now if self._items else None
             if not result.ok:
                 refused = (result.status, result.code)
+            if self._parallel > 1 and self._items:
+                self._ensure_thread()
             self._cond.notify_all()
         if refused is not None:
             try:
@@ -371,15 +403,15 @@ class Lane:
             with self._cond:
                 if not self._items:
                     return True
-                if self._sending:
+                if self._flying:
                     self._cond.wait(max(0.0, deadline - time.monotonic()))
                     continue
-                batch = self._take()
-                self._sending = True
-            if not self._deliver(batch):
+                batch, backoff = self._take(), self._backoff
+                self._flying.update(id(item) for item in batch)
+            if not self._deliver(batch, backoff):
                 return False
         with self._cond:
-            return not self._items and not self._sending
+            return not self._items
 
 
 def http_get(url: str, headers: Mapping[str, str | Secret], timeout: float = 10.0) -> tuple[int, str | None, bytes]:

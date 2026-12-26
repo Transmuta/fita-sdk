@@ -51,7 +51,13 @@ class RealTracing(unittest.TestCase):
         self.ingest.rules = [toggle("new-checkout", [EVERYONE])]
         self.client = Client(stderr=io.StringIO())
         self.client.init(
-            key=KEY, host=self.ingest.url, logging=False, flush_on_exit=False, capture_uncaught=False, service="shop"
+            key=KEY,
+            host=self.ingest.url,
+            logging=False,
+            flush_on_exit=False,
+            capture_uncaught=False,
+            service="shop",
+            trace_propagation_targets=["127.0.0.1"],
         )
         self.tracing = fita.tracing.start()
         self.assertTrue(self.client.ready(3))

@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from typing import Any
 
-from .support import KEY, Integration
+from .support import KEY, Integration, attrs
 
 try:
     import celery
@@ -29,6 +29,13 @@ try:
     HAS_RQ = True
 except ImportError:
     HAS_RQ = False
+
+try:
+    import opentelemetry.sdk  # noqa: F401
+
+    HAS_OTEL = True
+except ImportError:
+    HAS_OTEL = False
 
 
 def charge(order: int) -> None:
@@ -77,6 +84,49 @@ class Celery(Integration):
         self.assertEqual(self.add.delay(1, 2).get(), 3)
         self.assertEqual(self.attempt.delay().get(), "done")
         self.assertEqual(self.errors(), [])
+
+    def test_each_task_has_its_own_fields_and_breadcrumbs_and_the_user_of_the_request_stays_in_a_direct_one(
+        self,
+    ) -> None:
+        self.charge.delay(1)
+        self.charge.delay(2)
+        with self.client.with_user("u_1"):
+            self.charge.delay(3)
+        first, second, direct = sorted(self.errors(3), key=lambda e: str(e["exception"]["values"][-1]["value"]))
+        for event in (first, second):
+            self.assertEqual([s["message"] for s in event["breadcrumbs"]["values"]], ["charging"])
+            self.assertNotIn("user", event)
+        self.assertEqual(direct["user"], {"id": "u_1"})
+        self.assertIsNone(self.client._scopes.context)
+
+    @unittest.skipUnless(HAS_OTEL, "without the tracing extra")
+    def test_a_task_continues_the_trace_of_the_request_that_queued_it(self) -> None:
+        from celery.contrib.testing.worker import start_worker
+
+        self.start_tracing()
+        app = celery.Celery("shop", broker="memory://", backend="cache+memory://", set_as_current=False)
+        app.conf.update(worker_hijack_root_logger=False)
+        charge_later = app.task(name="shop.charge")(charge)
+        add_later = app.task(name="shop.add")(add)
+        with self.assertLogs("celery", "ERROR"), start_worker(app, perform_ping_check=False, loglevel="CRITICAL"):
+            with self.client.span("request"):
+                failed, done = charge_later.delay(1), add_later.delay(1, 2)
+            self.assertEqual(done.get(timeout=10), 3)
+            with self.assertRaises(ConnectionError):
+                failed.get(timeout=10)
+            # outside a trace, the task has its own
+            add_later.delay(1, 2).get(timeout=10)
+            [event] = self.errors(1)
+        spans = self.spans()
+        [request] = [s for s in spans if s["name"] == "request"]
+        [charged] = [s for s in spans if s["name"] == "shop.charge"]
+        inside, alone = sorted((s for s in spans if s["name"] == "shop.add"), key=lambda s: "parentSpanId" not in s)
+        for span in (charged, inside):
+            self.assertEqual((span["traceId"], span["parentSpanId"]), (request["traceId"], request["spanId"]))
+            self.assertEqual((span["kind"], attrs(span)["messaging.system"]), (5, "celery"))
+        self.assertNotEqual(alone["traceId"], request["traceId"])
+        self.assertEqual((charged["status"]["code"], inside["status"]["code"]), (2, 0))
+        self.assertEqual(event["contexts"]["trace"]["trace_id"], request["traceId"])
 
     def test_the_worker_logging_setup_gets_fita_s_handler_back(self) -> None:
         self.client.close(0.5)
@@ -177,6 +227,29 @@ class RQ(Integration):
         [event] = self.errors(1)
         self.assertEqual(event["exception"]["values"][-1]["value"], "gateway down 5")
         self.assertEqual([log["message"] for log in self.ingest.items("/v1/logs")], ["charging"])
+
+    @unittest.skipUnless(HAS_OTEL, "without the tracing extra")
+    def test_a_job_continues_the_trace_of_the_request_that_queued_it(self) -> None:
+        import fita.rq
+
+        self.start_tracing()
+        with self.client.span("request"), self.client.with_user("u_1"):
+            queued = self.queue.enqueue(charge, 1, meta={"own": 1})
+        alone = self.queue.enqueue(add, 1, 2)
+        self.assertEqual((queued.meta["own"], alone.meta), (1, {}))
+        fita.rq.SimpleWorker([self.queue], connection=self.redis).work(burst=True)
+        [event] = self.errors(1)
+        self.assertNotIn("user", event)
+        spans = {s["name"]: s for s in self.spans() if s["scope"] == "fita.tracing"}
+        request, job = spans["request"], spans["tests.test_workers.charge"]
+        self.assertEqual((job["traceId"], job["parentSpanId"]), (request["traceId"], request["spanId"]))
+        self.assertEqual((job["kind"], job["status"]["code"]), (5, 2))
+        self.assertEqual(attrs(job)["messaging.destination.name"], "orders")
+        self.assertEqual(event["contexts"]["trace"]["span_id"], job["spanId"])
+        self.assertNotEqual(spans["tests.test_workers.add"]["traceId"], request["traceId"])
+        ours = rq.job.Job.__dict__["create"]
+        self.client.close(0.5)
+        self.assertIsNot(rq.job.Job.__dict__["create"], ours)
 
     def test_the_exception_handler_alone_in_a_worker_of_the_app(self) -> None:
         import fita.rq

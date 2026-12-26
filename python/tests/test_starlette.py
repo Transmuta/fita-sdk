@@ -63,6 +63,14 @@ def make_app() -> Any:
             raise fastapi.HTTPException(status_code=404)
         return fastapi.responses.JSONResponse({"id": id}, status_code=201, headers={"x-app": "1"})
 
+    @app.get("/orders/{id}/seen")
+    async def seen(id: int, crash: int = 0) -> Any:
+        fita.track("order seen", order=id)
+        fita.info(f"step {id}", phone=fita.flag("phones", False))
+        if crash:
+            raise ValueError("crashed")
+        return {}
+
     @app.get("/sync/{id}")
     def sync(id: int) -> Any:
         fita.info("in the thread", id=id)
@@ -85,7 +93,10 @@ def make_app() -> Any:
 
 @unittest.skipUnless(HAS_FASTAPI, "without FastAPI")
 class FastAPI(Integration):
-    rules = [toggle("new-checkout", [EVERYONE])]
+    rules = [
+        toggle("new-checkout", [EVERYONE]),
+        toggle("phones", [{**EVERYONE, "who": {"kind": "device", "value": "mobile"}}]),
+    ]
 
     def setUp(self) -> None:
         super().setUp()
@@ -102,6 +113,29 @@ class FastAPI(Integration):
         self.assertEqual(event["tags"]["flag.new-checkout"], "on")
         [log] = self.logs()
         self.assertEqual((log["user_id"], log["flag.new-checkout"]), ("u_7", "on"))
+
+    def test_the_event_and_the_error_say_which_route_and_never_the_address(self) -> None:
+        self.assertEqual(self.web.get("/orders/7/seen?token=must-not-leak&crash=1").status_code, 500)
+        self.client.flush(3)
+        [event] = self.ingest.items("/v1/events")
+        self.assertEqual((event["name"], event["path"]), ("order seen", "/orders/{id}/seen"))
+        [error] = self.errors(1)
+        self.assertEqual(error["request"], {"method": "GET", "url": "/orders/{id}/seen"})
+        self.assertNotIn("must-not-leak", str(error))
+
+    def test_the_browser_decides_the_flag_by_device(self) -> None:
+        phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+        for agent in (phone, "curl/8"):
+            self.web.get("/orders/1/seen", headers={"user-agent": agent})
+        self.assertEqual([log["phone"] for log in self.logs()], [True, False])
+
+    def test_the_breadcrumbs_are_the_request_s(self) -> None:
+        for n in (1, 2):
+            self.web.get(f"/orders/{n}/seen?crash=1")
+        first, second = sorted(self.errors(2), key=lambda e: str(e["breadcrumbs"]))
+        for error, step in ((first, "step 1"), (second, "step 2")):
+            self.assertEqual([s["message"] for s in error["breadcrumbs"]["values"]], [step])
+        self.assertIsNone(self.client._scopes.context)
 
     def test_a_sync_route_in_the_thread_pool_keeps_the_request_scope(self) -> None:
         self.assertEqual(self.web.get("/sync/3", headers={"x-user": "u_3"}).status_code, 500)

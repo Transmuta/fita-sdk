@@ -4,6 +4,7 @@ code of this run)."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -34,7 +35,8 @@ log = logging.getLogger("scenario")
 
 # traces turn on before the SDK, like Node's --import: whatever starts before init waits for it
 fita.tracing.start()
-fita.init()
+# a name that looks like a credential's and isn't one: the app lets it through (contract/redact.json, version 2)
+fita.init(redact={"allow": ["token_count"]})
 
 expect("flag before the rules", fita.flag("new-checkout", False), False)
 expect("ready", fita.ready(5), True)
@@ -53,6 +55,11 @@ def charge() -> None:
 
 # the user's work happens inside a request that the app itself receives
 def app(environ: dict[str, Any], start_response: Any) -> list[bytes]:
+    # the health probe, failing: even with an error, the routine does not become a trace (contract/routine.json)
+    if environ["PATH_INFO"] == "/healthz":
+        fita.info("health probed")
+        start_response("503 Service Unavailable", [("content-type", "text/plain")])
+        return [b""]
     # the request without an error: with a fraction of 0, it does not become a trace
     if environ["PATH_INFO"] == "/v1/stock":
         fita.info("stock checked")
@@ -63,8 +70,21 @@ def app(environ: dict[str, Any], start_response: Any) -> list[bytes]:
         expect("internal-limit", fita.flag("internal-limit", False), True)
         fita.identify("u_4932", email="ana@example.com", company="Shop X")
         fita.track("purchased", {"revenue": 129.9, "order": 88231})
-        fita.info("charging order", {"order": 88231, "password": "must-not-leak", "cpf": "529.982.247-25"})
+        fita.info(
+            "charging order",
+            {
+                "order": 88231,
+                "password": "must-not-leak",
+                "cpf": "529.982.247-25",
+                "prompt_tokens": 812,
+                "hasPassword": True,
+                "token_count": 3,
+                "reset_token": 482913,
+            },
+        )
         log.info("order %d confirmed", 88231)
+        # a structured logger's line: its own message, level and fields (contract/log-lines.json)
+        log.info(json.dumps({"message": "payment queued", "severity": "warning", "gateway": "pix"}))
         # a span without an error inside the request with an error: it has to arrive with it, at a fraction of 0
         with trace.get_tracer("scenario").start_as_current_span("check stock"):
             pass
@@ -104,6 +124,7 @@ def call(path: str) -> int:
 
 
 expect("the request answered", call("/v1/checkout?token=must-not-leak"), 502)
+expect("the health probe answered", call("/healthz"), 503)
 expect("the request without an error answered", call("/v1/stock"), 200)
 server.shutdown()
 server.server_close()

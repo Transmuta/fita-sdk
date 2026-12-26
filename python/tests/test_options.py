@@ -67,15 +67,16 @@ class Batch(Base):
             self.start(batch={"interval": 600, "max_items": 5000, "max_bytes": 50 * 1024 * 1024, "x": 1})
         )
         self.assertEqual(lanes["logs"], (60.0, 500, 1024 * 1024))
-        self.assertIn("interval 600 is outside 0.1 to 60, using 60", self.warnings)
-        self.assertIn("max_items 5000 is outside 1 to 500, using 500", self.warnings)
+        self.assertIn("batch.interval goes from 0.1 to 60, and 600 is outside: using 60", self.warnings)
+        self.assertIn("batch.max_items goes from 1 to 500, and 5000 is outside: using 500", self.warnings)
         self.assertIn("ignored: x", self.warnings)
-        self.assertEqual(self.warnings.count("[fita]"), 1)
+        # one per wrong value
+        self.assertEqual(self.warnings.count("[fita]"), 4)
 
     def test_too_small_and_strange_values(self) -> None:
         lanes = self.lanes(self.start(batch={"interval": 0.001, "max_items": "ten", "max_bytes": True}))
         self.assertEqual(lanes["logs"], (0.1, 500, 1024 * 1024))
-        self.assertIn("max_items is not a number", self.warnings)
+        self.assertIn("batch.max_items must be a number", self.warnings)
 
     def test_the_batch_goes_out_at_max_items(self) -> None:
         c = self.start(batch={"interval": 60, "max_items": 3})
@@ -263,9 +264,42 @@ class Edges(Base):
         resource = self.ingest.at("/v1/metrics")[0].json()["resourceMetrics"][0]["resource"]
         self.assertNotIn("host.name", [a["key"] for a in resource["attributes"]])
 
+    def test_the_lists_and_the_burst_that_are_not_ones(self) -> None:
+        config = self.config(
+            ignore_paths="/x", ignore_errors=3, keep_properties="plan", trace_propagation_targets=9, burst={"max": -1}
+        )
+        for name in ("ignore_paths", "ignore_errors", "keep_properties", "trace_propagation_targets", "burst"):
+            self.assertIn(f"{name} must be", self.warnings)
+        self.assertEqual((config.burst.max_logs, config.keep_properties, config.targets), (10_000, [], []))
+        self.assertEqual(self.config(burst={"max": 5, "period": 1}).burst, (5, 1.0))
+
+    def test_the_environment_wins_in_the_lists_too(self) -> None:
+        env = {
+            "FITA_IGNORE_PATHS": "/ping, saude/",
+            "FITA_IGNORE_STATIC_ASSETS": "false",
+            "FITA_TRACE_PROPAGATION_TARGETS": "a.example, *.b.example",
+        }
+        with mock.patch.dict(os.environ, env):
+            config = self.config(ignore_static_assets=True, trace_propagation_targets=["c.example"])
+        self.assertLessEqual({"/ping", "/saude", "/health"}, set(config.ignored_paths))
+        self.assertFalse(config.ignore_static)
+        self.assertEqual(len(config.targets), 2)
+        with mock.patch.dict(os.environ, {"FITA_TRACE_ROUTINE": "1"}):
+            self.assertEqual(self.config(trace_routine=False).ignored_paths, [])
+
+    def test_a_redact_that_is_not_one_is_said(self) -> None:
+        for wrong in ("cpf", {"allow": "cpf"}, {"patterns": 1}, {"allowed": ["cpf"]}):
+            self.stderr.truncate(0)
+            self.config(redact=wrong)
+            self.assertIn("redact must be", self.warnings, wrong)
+        self.stderr.truncate(0)
+        for right in (None, ["cpf"], {}, {"fields": ("x",), "patterns": False}):
+            self.config(redact=right)
+        self.assertNotIn("redact must be", self.warnings)
+
     def test_the_release_of_the_host_comes_after_ours(self) -> None:
         with mock.patch.dict(os.environ, {"GITHUB_SHA": "abc", "RENDER_GIT_COMMIT": " def "}):
-            self.assertEqual(self.config().release, "def")
+            self.assertEqual(self.config(release=None).release, "def")
             self.assertEqual(self.config(release="v1").release, "v1")
 
     def test_in_development_the_trace_is_only_announced_and_after_close_not_even_that(self) -> None:

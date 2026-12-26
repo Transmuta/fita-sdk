@@ -9,6 +9,8 @@ from ._config import Config
 from ._errors import dumps
 from ._guard import Guard
 from ._redact import redact
+from ._requests import is_routine
+from ._targets import is_target
 from ._transport import Lane
 
 
@@ -37,6 +39,15 @@ class Sink:
 
     def sample_rate(self) -> float | None:
         return self._config.sample_rate
+
+    def ignores(self, method: object, path: object) -> bool:
+        return is_routine(self._config, method, path)
+
+    def is_target(self, url: object) -> bool:
+        return is_target(url, self._config.targets)
+
+    def full_paths(self) -> bool:
+        return self._config.full_paths
 
     def warn(self, topic: str, message: str) -> None:
         self._guard.warn(f"tracing:{topic}", message)

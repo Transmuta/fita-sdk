@@ -36,7 +36,14 @@ track = _client.track
 metric = _client.metric
 flag = _client.flag
 variant = _client.variant
+get_all_flags = _client.get_all_flags
+get_browser_flags = _client.get_browser_flags
+to_html_json = _client.to_html_json
 with_user = _client.with_user
+with_fields = _client.with_fields
+span = _client.span
+heartbeat = _client.heartbeat
+with_heartbeat = _client.with_heartbeat
 ready = _client.ready
 flush = _client.flush
 close = _client.close
@@ -49,13 +56,20 @@ __all__ = [
     "error",
     "flag",
     "flush",
+    "get_all_flags",
+    "get_browser_flags",
+    "heartbeat",
     "identify",
     "info",
     "init",
     "metric",
     "ready",
+    "span",
+    "to_html_json",
     "track",
     "variant",
     "warn",
+    "with_fields",
+    "with_heartbeat",
     "with_user",
 ]

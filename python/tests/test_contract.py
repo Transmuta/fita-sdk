@@ -80,7 +80,13 @@ def _policy(options: dict[str, Any]) -> Any:
 def _check_fields(self: unittest.TestCase, c: dict[str, Any]) -> None:
     policy = _policy(c["options"])
     self.assertEqual(redact(c["input"], policy), c["expected"])
-    self.assertEqual(policy.refused, c["refused"])
+    self.assertEqual(policy.released, c.get("released", []))
+
+
+def _of_v2(group: str) -> list[Any]:
+    """The cases of a group in version 2: the ones of version 1 it does not replace, and its own."""
+    v2 = REDACT["v2"]
+    return [c for c in REDACT[group] if c["name"] not in v2["replaces"]] + v2[group]
 
 
 class RedactContract(unittest.TestCase):
@@ -95,9 +101,11 @@ class RedactContract(unittest.TestCase):
 cases(
     RedactContract,
     "text",
-    REDACT["text"],
+    _of_v2("text"),
     lambda c: c["name"],
-    lambda self, c: self.assertEqual(redact_text(c["input"], make_policy({"patterns": c["patterns"]})), c["expected"]),
+    lambda self, c: self.assertEqual(
+        redact_text(c["input"], _policy({"patterns": c.get("patterns", True), **c.get("options", {})})), c["expected"]
+    ),
 )
 
 
@@ -109,7 +117,7 @@ def _check_object(self: unittest.TestCase, c: dict[str, Any]) -> None:
     self.assertEqual(redact_text(got, policy), got)
 
 
-cases(RedactContract, "objects", REDACT["objects"], lambda c: c["name"], _check_object)
+cases(RedactContract, "objects", _of_v2("objects"), lambda c: c["name"], _check_object)
 
 
 def _check_cost(self: unittest.TestCase, c: dict[str, Any]) -> None:
@@ -124,7 +132,7 @@ def _check_cost(self: unittest.TestCase, c: dict[str, Any]) -> None:
 cases(RedactContract, "cost", REDACT["cost"], lambda c: c["name"], _check_cost)
 
 cases(RedactContract, "objects_cost", REDACT["objects_cost"], lambda c: c["name"], _check_cost)
-cases(RedactContract, "fields", REDACT["fields"], lambda c: c["name"], _check_fields)
+cases(RedactContract, "fields", _of_v2("fields"), lambda c: c["name"], _check_fields)
 cases(
     RedactContract,
     "ids",

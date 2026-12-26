@@ -163,7 +163,7 @@ class TheQueue(unittest.TestCase):
         r = Recorder()
         lane = r.lane(interval=60)
         lane.push(b"1", 1)
-        lane._thread = None
+        lane._threads = set()
         original = lane._ensure_thread
         lane._ensure_thread = lambda: False  # type: ignore[method-assign]
         try:
@@ -176,8 +176,8 @@ class TheQueue(unittest.TestCase):
         r = Recorder()
         lane = r.lane()
         lane.push(b"1", 1)
-        assert lane._thread is not None
-        self.assertTrue(lane._thread.daemon)
+        [thread] = lane._threads
+        self.assertTrue(thread.daemon)
 
 
 class TheSendByUrllib(unittest.TestCase):
@@ -324,7 +324,7 @@ class WhenSomethingBreaks(unittest.TestCase):
         lane = Recorder().lane(interval=60)
         with mock.patch.object(lane, "_ensure_thread", return_value=False):
             lane.push(b"1", 1)
-            lane._sending = True
+            lane._flying = {id(lane._items[0])}
             started = time.monotonic()
             self.assertFalse(lane.wait(lane.request_flush(), time.monotonic() + 0.2))
         self.assertGreaterEqual(time.monotonic() - started, 0.19)

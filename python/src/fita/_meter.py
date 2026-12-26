@@ -13,6 +13,7 @@ from ._metrics import Aggregator, payload
 from ._runtime import Runtime, serverless
 from ._threads import start_daemon
 from ._transport import SDK, Lane
+from ._uwsgi import in_master
 
 # how many points go in one item of the metrics queue
 POINTS_PER_ITEM = 500
@@ -39,7 +40,8 @@ class Meter:
 
     def start(self) -> None:
         """Starts the timer, which closes one period per minute."""
-        start_daemon(self._tick, "fita-metrics-timer")
+        if not in_master():
+            start_daemon(self._tick, "fita-metrics-timer")
 
     def _tick(self) -> None:
         stop = self._stop

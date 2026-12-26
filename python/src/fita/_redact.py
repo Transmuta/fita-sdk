@@ -2,18 +2,21 @@
 
 Every log, error, event and span goes through here before entering the queue. Two layers:
 
-- **always hidden**, with no option to turn it off: password, secret, token, API key, private key,
-  credential, ``authorization``, cookie and CSRF, by field name; and, in any text, ``Bearer …``, a JWT,
-  the value of a URL parameter with a secret's name (``?token=…``) and the hidden-name field of an object
-  the app turned into text (``str(body)``, a JSON, a ``repr``);
-- **hidden by default, your choice**: CPF, CNPJ, card and CVV, by field name and by format in any text (a
-  card number that passes Luhn, a CPF or CNPJ with the right check digits). ``allow`` lets an exact name
-  through, and ``patterns: False`` turns off the search by format.
+- **credentials**: password, secret, token, API key, private key, credential, ``authorization``, cookie and
+  CSRF, anywhere in the field name; and, in any text, ``Bearer …``, a JWT, the value of a URL parameter with
+  a secret's name (``?token=…``) and the hidden-name field of an object the app turned into text
+  (``str(body)``, a JSON, a ``repr``). ``Bearer …`` and a JWT have no option that releases them;
+- **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field name and by format in any text (a
+  card number that passes Luhn, a CPF or CNPJ with the right check digits). ``patterns: False`` turns off the
+  search by format.
+
+What cannot be a secret stays: ``True``, ``False`` and a count of tokens (``prompt_tokens: 812``). And ``allow``
+lets any exact name through, credentials included, with a warning.
 
 Field names go through the same text search, and are compared ignoring case, ``-`` and ``_``
 (``accessToken``, ``X-Api-Key``, ``user_password``). Size has limits too: text up to 32,768 characters,
 10 levels, 200 fields per object and 100 items per list. In a log, the 200 are the app's fields: the SDK's
-own are never cut. The rules are the ones in ``contract/redact.json``.
+own are never cut. The rules are the ones in ``contract/redact.json``, version 2.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as _dt
 import enum
+import functools
 import itertools
 import math
 import re
@@ -28,13 +32,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._errors import stack_text
-from ._text import safe_str
+from ._details import plain_error
+from ._text import error_text, safe_str
 
 REDACTED = "[redacted]"
 
-# The names that never leave: no option removes one of them.
-_ALWAYS = (
+# The names of credentials, which count anywhere in the field name (``accesstoken``).
+_CREDENTIALS = (
     "senha",
     "password",
     "passwd",
@@ -49,13 +53,21 @@ _ALWAYS = (
     "xsrf",
 )
 
-# The names hidden by default, which you can release with `allow`.
-_BY_DEFAULT = ("cartao", "card", "cvv", "cpf", "cnpj")
+# The names of personal data, which count as a whole word of the field name: `card_number` and `cardNumber`, and
+# not `discard`. The last three are the ones people write together.
+_PERSONAL = re.compile(r"cart(?:ao|oes)|cards?|cvvs?|cpfs?|cnpjs?|creditcards?|debitcards?|cardnumbers?")
+_LOWER_UPPER = re.compile(r"([a-z])([A-Z])")
+_UPPER_WORD = re.compile(r"([A-Z])([A-Z][a-z])")
+_NOT_LETTER = re.compile(r"[^a-z]+")
 
 MAX_STRING = 32 * 1024
 MAX_DEPTH = 10
 MAX_KEYS = 200
 MAX_ITEMS = 100
+
+# the field names whose decision is kept, and up to what length: together, less than 1 MB
+_KNOWN_NAMES = 2048
+_SHORT_NAME = 64
 
 _NOT_NAME = re.compile(r"[^a-z0-9]")
 
@@ -64,6 +76,7 @@ _NOT_NAME = re.compile(r"[^a-z0-9]")
 # CPF glued to letters ("CPF52998224725") is not found in text (a field with a sensitive name is still
 # hidden by its name). ASCII digits and letters only: Python's `\d` and `\w` would also match those of other
 # scripts.
+_DIGIT = re.compile(r"[0-9]")
 _DIGIT_RUN = re.compile(r"(^|[^0-9A-Za-z])([0-9](?:[ ./-]?[0-9]){10,18})(?![0-9A-Za-z])")
 # A URL parameter: after ?, &, ; or a space, or at the start of the text. The start matters: OpenTelemetry
 # records the query without the ? (url.query = "token=…&id=7"), and a log writes "token=abc".
@@ -105,18 +118,45 @@ def _normalize(name: str) -> str:
     return _NOT_NAME.sub("", name.lower())
 
 
-def _always(normalized: str) -> bool:
-    return any(item in normalized for item in _ALWAYS)
+def _is_credential(normalized: str) -> bool:
+    return any(item in normalized for item in _CREDENTIALS)
+
+
+def _words(name: str) -> list[str]:
+    """The words of a name: ``cardNumber``, ``CPFCliente`` and ``user.card_2`` have ``card``, ``cpf`` and
+    ``card``."""
+    spaced = _UPPER_WORD.sub(r"\1 \2", _LOWER_UPPER.sub(r"\1 \2", name))
+    return _NOT_LETTER.split(spaced.lower())
+
+
+def _is_secret_param(name: str) -> bool:
+    return _SECRET_WORD.search(name) is not None
+
+
+def _harmless(name: str, value: object, is_secret: Callable[[str], bool]) -> bool:
+    """Whether the value cannot be a secret: ``has_password: True``, and a count, which is a number under
+    ``tokens``, in the plural, with nothing else of a credential in the name. Any other number may be one
+    (``reset_token: 482913``)."""
+    if isinstance(value, bool):
+        return True
+    if not isinstance(value, (int, float)):
+        return False
+    words = _words(name)
+    rest = [word for word in words if word != "tokens"]
+    return len(rest) < len(words) and not is_secret("".join(rest))
 
 
 @dataclass
 class Policy:
-    """The redaction policy: which names are secrets, whether to look for documents in text, and what
-    ``allow`` tried to release and could not."""
+    """The redaction policy: which names are secrets, whether to look for documents in text, and the
+    credentials ``allow`` released, for the warning."""
 
-    is_secret_name: Callable[[str], bool]
+    #: is the value hidden by the field name? Without the value, or with a text, the name alone decides
+    is_secret_name: Callable[..., bool]
+    #: the same for a parameter in a text (``?code=…``), whose list of names is longer
+    is_secret_param: Callable[[str, str], bool]
     patterns: bool = True
-    refused: list[str] = field(default_factory=list)
+    released: list[str] = field(default_factory=list)
 
 
 def make_policy(option: object = None) -> Policy:
@@ -134,33 +174,45 @@ def make_policy(option: object = None) -> Policy:
     added = [n for n in (_normalize(r) for r in extra if isinstance(r, str)) if n != ""]
     expressions = [r for r in extra if isinstance(r, re.Pattern)]
 
-    allowed: set[str] = set()
-    refused: list[str] = []
     allow = o.get("allow")
-    for name in allow if isinstance(allow, (list, tuple)) else []:
-        if not isinstance(name, str):
-            continue
-        n = _normalize(name)
-        if n == "":
-            continue
-        if _always(n):
-            refused.append(name)
-        else:
-            allowed.add(n)
+    names = [n for n in allow if isinstance(n, str) and _normalize(n)] if isinstance(allow, (list, tuple)) else []
+    allowed = {_normalize(name) for name in names}
 
-    def is_secret_name(name: str) -> bool:
-        n = _normalize(name)
-        if _always(n):
-            return True
+    def chosen(name: str, n: str) -> bool | None:
+        """What the app chose comes first: the name it lets through, and the one it hides whatever the value."""
         if n in allowed:
             return False
-        return (
-            any(item in n for item in _BY_DEFAULT)
-            or any(item in n for item in added)
-            or any(_safe_search(p, name) for p in expressions)
-        )
+        if any(item in n for item in added) or any(_safe_search(p, name) for p in expressions):
+            return True
+        return None
 
-    return Policy(is_secret_name=is_secret_name, patterns=o.get("patterns") is not False, refused=refused)
+    def verdict(name: str) -> tuple[bool, bool]:
+        """Whether the name hides the value, and whether a harmless value still goes out."""
+        n = _normalize(name)
+        choice = chosen(name, n)
+        if choice is not None:
+            return choice, False
+        return _is_credential(n) or any(_PERSONAL.fullmatch(word) for word in _words(name)), True
+
+    # an app's field names repeat in every log
+    remembered = functools.lru_cache(maxsize=_KNOWN_NAMES)(verdict)
+
+    def is_secret_name(name: str, value: object = None) -> bool:
+        hidden, unless_harmless = (remembered if len(name) <= _SHORT_NAME else verdict)(name)
+        return hidden and not (unless_harmless and _harmless(name, value, _is_credential))
+
+    def is_secret_param(name: str, value: str) -> bool:
+        if not _is_secret_param(name):
+            return False
+        choice = chosen(name, _normalize(name))
+        return choice if choice is not None else not _harmless(name, _bare_value(value), _is_secret_param)
+
+    return Policy(
+        is_secret_name=is_secret_name,
+        is_secret_param=is_secret_param,
+        patterns=o.get("patterns") is not False,
+        released=[name for name in names if _is_credential(_normalize(name))],
+    )
 
 
 def _safe_search(pattern: re.Pattern[str], value: str) -> bool:
@@ -224,7 +276,19 @@ def _bearer(match: re.Match[str]) -> str:
     return match.group(0) if _WORD.fullmatch(match.group(3)) else match.group(1) + match.group(2) + REDACTED
 
 
-def _hide_params(text: str) -> str:
+_BARE_NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+
+
+def _bare_value(text: str) -> object:
+    """What a value written without quotes is: a boolean, a number, or the text itself. What comes after it in a
+    sentence or closes the object (``500,``, ``500}``) is not part of it."""
+    value = text.rstrip(",;)}]")
+    if value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    return float(value) if _BARE_NUMBER.fullmatch(value) else text
+
+
+def _hide_params(text: str, policy: Policy) -> str:
     """The text with the value of every parameter that has a secret's name hidden."""
     out: list[str] = []
     start = position = 0
@@ -233,12 +297,16 @@ def _hide_params(text: str) -> str:
         if found is None:
             break
         position = found.end()
-        if _SECRET_WORD.search(found.group(1)) is None or _PARAM_DONE.match(text, position):
+        name = found.group(1)
+        if not _is_secret_param(name) or _PARAM_DONE.match(text, position):
+            continue
+        value = _PARAM_VALUE.match(text, position)
+        end = value.end() if value else position
+        if not policy.is_secret_param(name, text[position:end]):
             continue
         out += (text[start:position], REDACTED)
         # the separator of the next one is not part of the value
-        value = _PARAM_VALUE.match(text, position)
-        start = position = value.end() if value else position
+        start = position = end
     return "".join((*out, text[start:])) if out else text
 
 
@@ -273,7 +341,7 @@ def _end_of_nested(text: str, start: int) -> int:
     return -1
 
 
-def hide_objects(text: str, is_secret_name: Callable[[str], bool]) -> str:
+def hide_objects(text: str, is_secret_name: Callable[..., bool]) -> str:
     """The text without the values of the hidden-name fields of an object that became text: a JSON, a ``repr``,
     another language's dump. In a single pass, which skips what it has already hidden."""
     out: list[str] = []
@@ -313,7 +381,7 @@ def hide_objects(text: str, is_secret_name: Callable[[str], bool]) -> str:
             # trailing spaces are not part of the value: `Login { Senha = s3 }`
             end = position + len(value.group().rstrip(" ")) if value else position
             hidden = REDACTED
-            if end == position:
+            if end == position or not is_secret_name(name, _bare_value(text[position:end])):
                 continue
         out += (text[last:position], hidden)
         # what does not close (text that was cut) is hidden to the end
@@ -323,7 +391,7 @@ def hide_objects(text: str, is_secret_name: Callable[[str], bool]) -> str:
 
 def redact_text(value: str, policy: Policy) -> str:
     """The text without credentials (``Bearer``, the JWT, an object's field and a parameter with a secret's
-    name), always, and without cards, CPF and CNPJ when ``patterns`` is on. Order matters: a document replaced
+    name) and without cards, CPF and CNPJ when ``patterns`` is on. Order matters: a document replaced
     in the middle of a JWT would break it apart, and in ``authorization=Bearer abc`` the field and the
     parameter only go up to the space."""
     out = value[:MAX_STRING] + "…" if len(value) > MAX_STRING else value
@@ -333,9 +401,9 @@ def redact_text(value: str, policy: Policy) -> str:
         out = _JWT.sub(lambda m: m.group(1) + REDACTED, out)
     if ":" in out or "=" in out:
         out = hide_objects(out, policy.is_secret_name)
-    if policy.patterns and any("0" <= ch <= "9" for ch in out):
+    if policy.patterns and _DIGIT.search(out):
         out = _DIGIT_RUN.sub(_document, out)
-    return _hide_params(out) if "=" in out else out
+    return _hide_params(out, policy) if "=" in out else out
 
 
 # what disappears instead of becoming text: a function, for example, says nothing in a log
@@ -382,6 +450,10 @@ class _Cleaner:
         """The fields of a log, which already comes within the limit."""
         return self._pairs(log.items(), 0)
 
+    def _name(self, name: str) -> str:
+        """The name is the app's text as much as the value is. A plain word has nothing to look for."""
+        return name if name.isidentifier() and name.isalpha() and len(name) <= _SHORT_NAME else self._text(name)
+
     def _text(self, value: str) -> str:
         return redact_text(value, self._policy)
 
@@ -397,14 +469,14 @@ class _Cleaner:
         if isinstance(v, enum.Enum):
             return self.clean(v.value, depth)
         if isinstance(v, BaseException):
-            return self._pairs([("name", type(v).__name__), ("message", safe_str(v)), ("stack", stack_text(v))], depth)
+            return self._pairs(plain_error(v).items(), depth)
         if isinstance(v, (list, tuple, set, frozenset)):
             # copied before redacting: redaction takes time, and another thread of the app may change the collection
             items = list(itertools.islice(v, MAX_ITEMS))
             # a namedtuple also goes as a list, and the name of each position decides just like a field's
             names = getattr(v, "_fields", ()) if isinstance(v, tuple) else ()
             for i, name in enumerate(names[: len(items)]):
-                if self._policy.is_secret_name(name):
+                if self._policy.is_secret_name(name, items[i]):
                     items[i] = REDACTED
             cleaned = [self.clean(item, depth + 1) for item in items]
             return [None if item is _MISSING else item for item in cleaned]
@@ -418,10 +490,9 @@ class _Cleaner:
         out: dict[str, Any] = {}
         for name, value in pairs:
             key = name if isinstance(name, str) else safe_str(name)
-            clean = REDACTED if self._policy.is_secret_name(key) else self.clean(value, depth + 1)
+            clean = REDACTED if self._policy.is_secret_name(key, value) else self.clean(value, depth + 1)
             if clean is not _MISSING:
-                # the name is the app's text as much as the value is
-                out[self._text(key)] = clean
+                out[self._name(key)] = clean
         return out
 
 
@@ -441,7 +512,7 @@ def message_text(value: object, policy: Policy) -> str:
     named = isinstance(value, tuple) and hasattr(value, "_fields")
     if isinstance(value, (Mapping, list, tuple, set, frozenset)) and not named:
         value = redact(value, policy)
-    return safe_str(value)
+    return error_text(value)
 
 
 # What the SDK itself puts in a log. Not an app field, so the field limit neither counts nor cuts it.

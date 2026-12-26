@@ -78,11 +78,19 @@ class FitaMiddleware:
 
     async def _inner(self, scope: Any, receive: Any, send: Any) -> None:
         client = self._current()
-        token = client._enter_request(lambda: _user_id(scope))
+        token = client._enter_request(
+            lambda: _user_id(scope),
+            agent=_requests.user_agent(scope),
+            method=scope.get("method"),
+            route=lambda: _requests.asgi_route(scope),
+        )
+        left: BaseException | None = None
         try:
             await self.app(scope, receive, send)
-        except Exception as error:
-            client._capture_unhandled(error, "starlette", transaction=_requests.asgi_route(scope))
+        except BaseException as error:
+            left = error
+            if isinstance(error, Exception):
+                client._capture_unhandled(error, "starlette", transaction=_requests.asgi_route(scope))
             raise
         finally:
-            client._exit_request(token)
+            client._exit_request(token, left)

@@ -63,6 +63,25 @@ def hook_exit(flush: Callable[[], object]) -> Undo:
     return lambda: atexit.unregister(flush)
 
 
+def hook_child_exit(flush: Callable[[], object], util: Any) -> Undo:
+    """The end of a ``multiprocessing`` child (``Process``, ``Pool``, ``ProcessPoolExecutor``), which leaves without
+    going through ``atexit``. The child forgets the finalizers of the parent, so each one registers its own."""
+
+    class Child:
+        pass
+
+    child = Child()
+
+    def register(_: object) -> None:
+        # negative: after the child's own finalizers, which may still log
+        util.Finalize(None, flush, exitpriority=-100)
+
+    # `multiprocessing` holds only a weak reference to it: letting go is what undoes
+    kept = [child]
+    util.register_after_fork(child, register)
+    return kept.clear
+
+
 def hook_sigterm(flush: Callable[[], object]) -> Undo:
     """``SIGTERM``, only when the app has no handler: then the signal is ours, we wait for the send and raise
     it again, so the process ends as it would without the SDK. With an app handler, the app decides."""

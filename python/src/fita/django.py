@@ -154,13 +154,18 @@ def _holder(request: Any) -> Any:
 def _begin(client: Any, request: Any) -> tuple[Any, Any, Any]:
     measure = _requests.begin(client, _holder(request), getattr(request, "method", None))
     traced = _bridge.traced(lambda t: t.begin_wsgi(getattr(request, "META", None)))
-    token = client._enter_request(lambda: _user_id(request))
+    token = client._enter_request(
+        lambda: _user_id(request),
+        agent=_requests.user_agent(_holder(request)),
+        method=getattr(request, "method", None),
+        route=lambda: _route(request),
+    )
     return token, traced, measure
 
 
 def _end(client: Any, request: Any, state: tuple[Any, Any, Any], response: Any, error: BaseException | None) -> None:
     token, traced, measure = state
-    client._exit_request(token)
+    client._exit_request(token, error)
     route = _route(request)
     status = getattr(response, "status_code", None)
     status = status if isinstance(status, int) else None

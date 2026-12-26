@@ -416,7 +416,14 @@ class Fork(Base):
         return subprocess.Popen(
             # Python warns that forking with threads is risky; here, that is what is being tested
             [sys.executable, "-W", "ignore::DeprecationWarning", str(FIXTURES / "prefork.py"), *args],
-            env={**base, "FITA_KEY": KEY, "FITA_HOST": self.ingest.url, "FITA_SERVICE": "shop", **env},
+            env={
+                **base,
+                "FITA_KEY": KEY,
+                "FITA_HOST": self.ingest.url,
+                "FITA_SERVICE": "shop",
+                "FITA_RELEASE": "r1",
+                **env,
+            },
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

@@ -70,10 +70,21 @@ class Rules(Base):
             rules._fetch()
         self.assertIsNone(rules.decide("crooked", None))
         self.assertIsNotNone(rules.decide("new", None))
-        for body in (b"[]", b'{"flags": 3}'):
-            with self.answer(200, body):
-                rules._fetch()
-            self.assertIsNone(rules.decide("new", None))
+        with self.answer(200, b'{"flags": 3}'):
+            rules._fetch()
+        self.assertIsNone(rules.decide("new", None))
+
+    def test_a_schema_it_does_not_know_keeps_the_last_rules_and_asks_again(self) -> None:
+        rules = self.rules()
+        with self.answer(200, json.dumps({"schema": 1, "flags": [toggle("new", [EVERYONE])]}).encode(), "one"):
+            rules._fetch()
+        for body in (b'{"schema": 2, "flags": []}', b"[]"):
+            with self.answer(200, body, "two") as get:
+                # at the normal interval, and without the etag of what was refused
+                self.assertTrue(27.0 <= rules._fetch() <= 33.0)
+                self.assertEqual(get.call_args.args[1]["if-none-match"], "one")
+        self.assertIsNotNone(rules.decide("new", None))
+        self.assertEqual(self.warnings.count("newer shape than this SDK knows"), 1)
 
     def test_the_exposure_goes_again_after_a_day_and_the_memory_has_a_ceiling(self) -> None:
         rules = self.rules()
@@ -176,7 +187,7 @@ class Cohort(Base):
         c._flags._cohort_answers = {str(i): (0.0, {}) for i in range(3)}
         with mock.patch.object(_flag_rules, "MAX_COHORT_ANSWERS", 2):
             self.ask(c, {"flags": {"cohort": {"variant": "on"}}})
-        self.assertEqual(list(c._flags._cohort_answers), ["u_1"])
+        self.assertEqual(list(c._flags._cohort_answers), ['{"id":"u_1"}'])
 
     def test_after_close_the_last_rules_decide_without_asking_nor_exposing(self) -> None:
         self.ingest.rules = [toggle("cohort", [COHORT]), toggle("new", [EVERYONE])]
@@ -203,6 +214,7 @@ class AfterFork(Base):
         c.metric("from.parent", 1)
         assert c._meter is not None
         parent = c._meter.aggregator
+        c._pid = 0  # as in another process
         c._after_fork()
         self.ingest.wait_for(RULES, 2)
         self.assertIsNot(c._meter.aggregator, parent)
@@ -210,6 +222,7 @@ class AfterFork(Base):
         self.assertEqual(self.ingest.at("/v1/metrics"), [])
         c.close(0.5)
         before = len(self.ingest.at(RULES))
+        c._pid = 0  # as in another process
         c._after_fork()
         time.sleep(0.1)
         self.assertEqual(len(self.ingest.at(RULES)), before)
@@ -220,6 +233,7 @@ class AfterFork(Base):
             mock.patch("fita._flag_rules.start_daemon", side_effect=RuntimeError("no thread")),
             mock.patch("fita._meter.start_daemon", side_effect=RuntimeError("no thread")),
         ):
+            c._pid = 0  # as in another process
             c._after_fork()
         c.info("from the child")
         self.assertTrue(c.flush(3))

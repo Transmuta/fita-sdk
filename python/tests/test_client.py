@@ -58,8 +58,11 @@ class Base(unittest.TestCase):
         os.environ.update(self._env)
 
     def start(self, **options: Any) -> Client:
-        self.client = Client(stderr=self.stderr)
+        # below the 1 s `fita.init` accepts, for the tests that wait for the next fetch
+        interval = options.pop("flags_interval") if options.get("flags_interval") == 0.1 else None
+        self.client = Client(stderr=self.stderr, flags_interval=interval)
         settings: dict[str, Any] = {
+            "release": "r1",
             "key": KEY,
             "host": self.ingest.url,
             "logging": False,
@@ -120,15 +123,15 @@ class Logs(Base):
         c.flush(2)
         self.assertEqual([log["message"] for log in self.ingest.items("/v1/logs")], ["stays"])
 
-    def test_the_redact_option_allows_an_exact_name_and_warns_when_it_tries_a_password(self) -> None:
+    def test_the_redact_option_allows_an_exact_name_and_warns_about_a_password(self) -> None:
         c = self.start(redact={"allow": ["card_brand", "password"], "fields": ["enrollment"]})
         c.info("x", card_brand="visa", password="p", enrollment="123")
         c.flush(2)
         [log] = self.ingest.items("/v1/logs")
         self.assertEqual(log["card_brand"], "visa")
-        self.assertEqual(log["password"], "[redacted]")
+        self.assertEqual(log["password"], "p")
         self.assertEqual(log["enrollment"], "[redacted]")
-        self.assertIn("cannot release password", self.warnings)
+        self.assertIn("redact.allow lets password through", self.warnings)
 
     def test_below_the_minimum_level_does_not_leave(self) -> None:
         c = self.start(log_level="warn")
@@ -301,7 +304,6 @@ class Errors(Base):
         except KeyError:
             ident = c.capture_error()
         self.assertIsNotNone(ident)
-        self.assertIsNone(c.capture_error())
         c.flush(2)
         event = json.loads(self.ingest.wait_for("/api/1/envelope/")[0].body.split("\n")[2])
         self.assertEqual(event["exception"]["values"][-1]["type"], "KeyError")

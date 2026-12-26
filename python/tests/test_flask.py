@@ -70,6 +70,14 @@ def make_app() -> Any:
             raise Treated("the app handles it")
         return {"id": id}, 201, {"x-app": "1"}
 
+    @app.get("/orders/<int:id>/seen")
+    def seen(id: int) -> Any:
+        fita.track("order seen", order=id)
+        fita.info(f"step {id}", phone=fita.flag("phones", False))
+        if flask.request.args.get("crash"):
+            raise ValueError("crashed")
+        return {}
+
     @app.get("/streamed/<int:id>")
     def streamed(id: int) -> Any:
         def body() -> Any:
@@ -91,12 +99,38 @@ def make_app() -> Any:
 
 @unittest.skipUnless(HAS_FLASK, "without Flask")
 class Flask(Integration):
-    rules = [toggle("new-checkout", [EVERYONE])]
+    rules = [
+        toggle("new-checkout", [EVERYONE]),
+        toggle("phones", [{**EVERYONE, "who": {"kind": "device", "value": "mobile"}}]),
+    ]
 
     def setUp(self) -> None:
         super().setUp()
         self.app = make_app()
         self.web = self.app.test_client()
+
+    def test_the_event_and_the_error_say_which_route_and_never_the_address(self) -> None:
+        self.assertEqual(self.web.get("/orders/7/seen?token=must-not-leak&crash=1").status_code, 500)
+        self.client.flush(3)
+        [event] = self.ingest.items("/v1/events")
+        self.assertEqual((event["name"], event["path"]), ("order seen", "/orders/<int:id>/seen"))
+        [error] = self.errors(1)
+        self.assertEqual(error["request"], {"method": "GET", "url": "/orders/<int:id>/seen"})
+        self.assertNotIn("must-not-leak", str(error))
+
+    def test_the_browser_decides_the_flag_by_device(self) -> None:
+        phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+        for agent in (phone, "curl/8"):
+            self.web.get("/orders/1/seen", headers={"user-agent": agent})
+        self.assertEqual([log["phone"] for log in self.logs()], [True, False])
+
+    def test_the_breadcrumbs_are_the_request_s(self) -> None:
+        for n in (1, 2):
+            self.web.get(f"/orders/{n}/seen?crash=1")
+        first, second = sorted(self.errors(2), key=lambda e: str(e["breadcrumbs"]))
+        for error, step in ((first, "step 1"), (second, "step 2")):
+            self.assertEqual([s["message"] for s in error["breadcrumbs"]["values"]], [step])
+        self.assertIsNone(self.client._scopes.context)
 
     def test_the_500_goes_once_with_rule_person_and_flag(self) -> None:
         response = self.web.get("/orders/7?crash=1&read=1", headers={"x-user": "u_7"})

@@ -96,7 +96,10 @@ class _Signals:
                 traced = _bridge.traced(lambda t: t.begin_wsgi(environ))
                 if traced is not None and route:
                     _bridge.traced(lambda t: t.route(traced, route))
-            state = _Request(client, client._enter_request(_user_id), traced, measure)
+            token = client._enter_request(
+                _user_id, agent=_requests.user_agent(environ), method=request.method, route=lambda: route
+            )
+            state = _Request(client, token, traced, measure)
             state.own = _current.set(state)
         except Exception:
             pass

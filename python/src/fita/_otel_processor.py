@@ -38,6 +38,8 @@ HELD_SPANS = 1000
 HELD_TOTAL = 50_000
 HELD_SECONDS = 60.0
 DECIDED = 10_000
+# how many spans of the routine are remembered, to leave out what they start
+MAX_DROPPED = 50_000
 
 
 class _Held:
@@ -84,6 +86,38 @@ def _warn_once(topic: str, message: str, _done: set[str] = set()) -> None:  # no
         pass
 
 
+class _Routine:
+    """The traces nobody is behind: the request to the health probe, to the metrics scrape or to a static file, and
+    everything it starts (``fita._routine``). It is decided when the request's span starts, by its path, and follows
+    its descendants by span id. Never by the trace id: a later request that reuses the same one from outside (a
+    ``traceparent`` anyone can send) is traced as usual."""
+
+    def __init__(self) -> None:
+        self._dropped: OrderedDict[int, None] = OrderedDict()
+
+    def starts(self, span: Any) -> bool:
+        parent = span.parent
+        if not (parent is not None and parent.span_id in self._dropped):
+            if span.kind is not SpanKind.SERVER or not (parent is None or parent.is_remote):
+                return False
+            attributes = span.attributes or {}
+            method = attributes.get("http.request.method", attributes.get("http.method"))
+            path = attributes.get("url.path", attributes.get("http.target"))
+            sink = _bridge.sink
+            if sink is None or not sink.ignores(method, path):
+                return False
+        self._dropped[span.get_span_context().span_id] = None
+        if len(self._dropped) > MAX_DROPPED:
+            self._dropped.popitem(last=False)
+        return True
+
+    def has(self, span_id: int) -> bool:
+        return span_id in self._dropped
+
+    def clear(self) -> None:
+        self._dropped.clear()
+
+
 class FitaProcessor(SpanProcessor):
     """Delivers the spans to the main package, holds those of unsampled traces until it knows whether there was
     an error, and keeps the root span of each trace."""
@@ -93,6 +127,7 @@ class FitaProcessor(SpanProcessor):
         # reentrant: the GC may end one of the app's spans in the middle of a computation here
         self._lock = threading.RLock()
         self._roots: dict[int, Any] = {}
+        self._routine = _Routine()
         self._waiting: list[ReadableSpan] = []
         self._held: OrderedDict[int, _Held] = OrderedDict()
         self._held_spans = 0
@@ -107,6 +142,9 @@ class FitaProcessor(SpanProcessor):
         if not self.enabled or finalizing():
             return
         try:
+            with self._lock:
+                if self._routine.starts(span):
+                    return
             parent = span.parent
             local = parent is None or parent.is_remote
             if not local and span.kind is not SpanKind.SERVER:
@@ -130,6 +168,8 @@ class FitaProcessor(SpanProcessor):
             if ctx is None:
                 return
             with self._lock:
+                if self._routine.has(ctx.span_id):
+                    return
                 root = self._roots.get(ctx.trace_id)
                 if root is not None and root.get_span_context().span_id == ctx.span_id:
                     del self._roots[ctx.trace_id]
@@ -236,7 +276,7 @@ class FitaProcessor(SpanProcessor):
             }
             if r.get("release"):
                 resource["service.version"] = r["release"]
-            sink.send_spans(resource_spans(batch, resource, sink.clean))
+            sink.send_spans(resource_spans(batch, resource, sink.clean, sink.full_paths()))
         except Exception:
             # traces never take the app down: a span that could not be converted is left out
             pass
@@ -249,6 +289,7 @@ class FitaProcessor(SpanProcessor):
     def shutdown(self) -> None:
         with self._lock:
             self._roots.clear()
+            self._routine.clear()
             self._held.clear()
             self._held_spans = 0
             self._decided.clear()

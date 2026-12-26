@@ -3,10 +3,11 @@
 Using their protocol, rather than one of our own, is what lets the same server accept both the Sentry
 SDKs and Fita's without two entry points.
 
-The stack goes from the oldest frame to the newest, and the last one is where it broke. The chain of
-causes (``__cause__``, or ``__context__`` when nobody suppressed it) goes from the deepest cause to the
-error the app saw, which comes last. No local variables and no source code: only file, line, function
-and module. That is why the frames come from ``traceback.walk_tb``, which does not open the file.
+The stack goes from the oldest frame to the newest, and the last one is where it broke. The chain of causes
+(``__cause__``, or ``__context__`` when nobody suppressed it) goes from the deepest cause to the error the app
+saw, which comes last; the errors inside an ``ExceptionGroup`` come right before it. No local variables and no
+source code: only file, line, function and module. That is why the frames come from ``traceback.walk_tb``,
+which does not open the file.
 """
 
 from __future__ import annotations
@@ -19,10 +20,12 @@ import uuid
 from types import TracebackType
 from typing import Any
 
-from ._text import iso_utc, safe_str
+from ._text import error_text, iso_utc, safe_str
 
 MAX_FRAMES = 50
 MAX_CAUSES = 5
+# the chain and the errors inside a group, together
+MAX_VALUES = 10
 
 # Where the id of an error's first send is kept, on the error itself.
 _SENT_ID = "__fita_event_id__"
@@ -78,14 +81,16 @@ def stack_text(error: BaseException) -> str:
     lines = ["Traceback (most recent call last):"]
     for frame in frames(error.__traceback__):
         lines.append(f'  File "{frame["filename"]}", line {frame["lineno"]}, in {frame["function"]}')
-    message = safe_str(error)
+    message = error_text(error)
     lines.append(f"{type(error).__name__}: {message}" if message else type(error).__name__)
     return "\n".join(lines)
 
 
 def _one(error: object) -> dict[str, Any]:
     if isinstance(error, BaseException):
-        value: dict[str, Any] = {"type": type(error).__name__, "value": safe_str(error)}
+        # a group without a message of its own says the ones inside
+        message = error_text(error) or "; ".join(map(error_text, inner_errors(error)))
+        value: dict[str, Any] = {"type": type(error).__name__, "value": message}
         module = type(error).__module__
         if module and module != "builtins":
             value["module"] = module
@@ -104,7 +109,9 @@ def _one(error: object) -> dict[str, Any]:
     return {"type": "Error", "value": message}
 
 
-def _cause(error: BaseException) -> BaseException | None:
+def cause_of(error: BaseException) -> BaseException | None:
+    """What caused the error: ``raise … from``, or the one being handled when it was raised, unless the app
+    suppressed it."""
     if error.__cause__ is not None:
         return error.__cause__
     if error.__suppress_context__:
@@ -112,15 +119,40 @@ def _cause(error: BaseException) -> BaseException | None:
     return error.__context__
 
 
+def inner_errors(error: BaseException) -> list[BaseException]:
+    """The errors inside one that gathers several (``ExceptionGroup``, also the backport for Python 3.10)."""
+    try:
+        inside = getattr(error, "exceptions", None)
+        if not isinstance(inside, (tuple, list)):
+            return []
+        # another library's `exceptions` can be a list of anything: only real errors count
+        return [e for e in inside[:MAX_VALUES] if isinstance(e, BaseException)]
+    except Exception:
+        return []
+
+
 def exception_values(error: object) -> list[dict[str, Any]]:
-    """The error's chain, from the deepest cause up to the error, in Sentry's ``exception.values`` format."""
+    """The error's chain, from the deepest cause up to the error, in Sentry's ``exception.values`` format. The
+    errors inside a group come right before it, the last one first."""
+    if error is None:
+        # an event without an exception would be a blank error in Fita
+        return [{"type": "Error", "value": "No error was given (None)"}]
     chain: list[dict[str, Any]] = []
     seen: set[int] = set()
-    current: object = error
-    while current is not None and len(chain) < MAX_CAUSES and id(current) not in seen:
+
+    def add(current: object, depth: int) -> None:
+        if depth >= MAX_CAUSES or len(chain) >= MAX_VALUES or id(current) in seen:
+            return
         seen.add(id(current))
         chain.append(_one(current))
-        current = _cause(current) if isinstance(current, BaseException) else None
+        if isinstance(current, BaseException):
+            for inner in inner_errors(current):
+                add(inner, depth + 1)
+            cause = cause_of(current)
+            if cause is not None:
+                add(cause, depth + 1)
+
+    add(error, 0)
     chain.reverse()
     return chain
 
@@ -172,3 +204,9 @@ def envelope(event: dict[str, Any], sdk: dict[str, str]) -> bytes:
     header = dumps({"event_id": event["event_id"], "sent_at": iso_utc(), "sdk": sdk}).encode("utf-8")
     item = dumps({"type": "event", "length": len(body)}).encode("utf-8")
     return header + b"\n" + item + b"\n" + body + b"\n"
+
+
+def check_in(body: dict[str, Any], sdk: dict[str, str]) -> bytes:
+    """The Sentry envelope with one check-in, which says a job ran (``contract/heartbeats.json``)."""
+    lines = ({"sent_at": iso_utc(), "sdk": sdk}, {"type": "check_in"}, body)
+    return "".join(f"{dumps(line)}\n" for line in lines).encode("utf-8")

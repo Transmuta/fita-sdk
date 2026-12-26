@@ -14,6 +14,8 @@ import sys
 import threading
 from collections.abc import Callable
 
+from ._uwsgi import in_master
+
 # The signals a thread raises itself when it crashes: blocking one of them would kill the process.
 _SYNCHRONOUS = {
     getattr(signal, name)
@@ -41,10 +43,12 @@ def finalizing() -> bool:
 
 def start_daemon(target: Callable[[], object], name: str) -> threading.Thread:
     """Creates and starts a daemon thread without the process's signals. Raises the ``RuntimeError`` of
-    interpreter shutdown, so the caller can decide."""
+    interpreter shutdown, so the caller can decide, and one in the master of uWSGI (``_uwsgi``)."""
     if finalizing():
         # on 3.10 and 3.11, start() would wait forever for the thread to report that it started
         raise RuntimeError("the interpreter is shutting down")
+    if in_master():
+        raise RuntimeError("the workers of uWSGI start their own threads")
     thread = threading.Thread(target=target, name=name, daemon=True)
     previous = None
     if _BLOCKED:

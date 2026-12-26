@@ -18,9 +18,11 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from ._metrics import Aggregator, request_labels
+from ._routine import is_ignored_path, is_static_asset
 
 if TYPE_CHECKING:
     from ._client import Client
+    from ._config import Config
 
 # where the measurement is kept in ``environ`` or ``scope``
 _KEY = "fita.request"
@@ -56,14 +58,38 @@ class Measure:
             pass
 
 
+def is_routine(c: Config, method: object, path: object) -> bool:
+    """A request nobody is behind: the health check, the scrape of the metrics or, by default, a static file."""
+    return is_ignored_path(path, c.ignored_paths) or (c.ignore_static and is_static_asset(method, path))
+
+
+def _path(holder: dict[str, Any]) -> str:
+    """The path of the request, in WSGI's ``environ`` or in ASGI's ``scope``."""
+    if "PATH_INFO" in holder:
+        return f"{holder.get('SCRIPT_NAME') or ''}{holder['PATH_INFO']}"
+    return str(holder.get("path") or "/")
+
+
+def user_agent(holder: Any) -> object:
+    """The request's ``User-Agent``, as it came."""
+    if not isinstance(holder, dict):
+        return None
+    if "headers" in holder:
+        return next((value for name, value in holder["headers"] or () if name.lower() == b"user-agent"), None)
+    return holder.get("HTTP_USER_AGENT")
+
+
 def begin(client: Client, holder: Any, method: object) -> Measure | None:
     """Starts measuring the request of ``holder``, or ``None`` if there is nothing to measure (turned off, or
-    an outer layer is already measuring)."""
+    an outer layer is already measuring, or nobody is behind the request)."""
     metrics = client._request_metrics
-    if metrics is None or not isinstance(holder, dict):
+    c = client._config
+    if metrics is None or c is None or not isinstance(holder, dict):
         return None
     current = holder.get(_KEY)
     if isinstance(current, Measure) and current._metrics is not None:
+        return None
+    if is_routine(c, method, _path(holder)):
         return None
     measure = holder[_KEY] = Measure(client, metrics, method)
     return measure

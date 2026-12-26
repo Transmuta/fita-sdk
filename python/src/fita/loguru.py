@@ -22,7 +22,8 @@ from logging import INFO
 from typing import Any
 
 from ._current import current_client
-from ._fields import error_field
+from ._details import plain_error
+from ._log_lines import read_log_line
 from ._logging import level_of
 
 __all__ = ["sink"]
@@ -39,16 +40,21 @@ def sink(message: Any) -> None:
         exc = record.get("exception")
         value = getattr(exc, "value", None)
         if isinstance(value, BaseException):
-            fields["error"] = error_field(value)
+            fields["error"] = plain_error(value)
         level = getattr(record.get("level"), "no", None)
         when = record.get("time")
+        # loguru's numbers are the same as logging's
+        name = level_of(level if isinstance(level, int) else INFO)
+        text = record.get("message", "")
+        line = read_log_line(text, name) if isinstance(text, str) and text.lstrip()[:1] == "{" else None
+        if line is not None:
+            text, name, fields = line.message, line.level, {**line.fields, **fields}
         client._guard.run(
             "loguru",
             None,
             client._log,
-            # loguru's numbers are the same as logging's
-            level_of(level if isinstance(level, int) else INFO),
-            record.get("message", ""),
+            name,
+            text,
             fields,
             record.get("name") if isinstance(record.get("name"), str) else None,
             when.timestamp() if hasattr(when, "timestamp") else None,

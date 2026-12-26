@@ -18,6 +18,7 @@ from unittest import mock
 from fita import Client, _process, _threads
 
 from .fake_ingest import FakeIngest
+from .support import EVERYONE, toggle
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 KEY = "fita_br_sec_test1234567890"
@@ -27,20 +28,41 @@ class TheProcess(unittest.TestCase):
     def setUp(self) -> None:
         self.ingest = FakeIngest().start()
         env = {k: v for k, v in os.environ.items() if not k.startswith("FITA_")}
-        env.update({"FITA_KEY": KEY, "FITA_HOST": self.ingest.url, "FITA_SERVICE": "process"})
+        env.update({"FITA_KEY": KEY, "FITA_HOST": self.ingest.url, "FITA_SERVICE": "process", "FITA_RELEASE": "r1"})
         self.env = env
 
     def tearDown(self) -> None:
         self.ingest.close()
 
-    def run_fixture(self, name: str) -> subprocess.CompletedProcess[str]:
+    def run_fixture(self, name: str, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(FIXTURES / name)],
+            [sys.executable, str(FIXTURES / name), *args],
             env=self.env,
             capture_output=True,
             text=True,
             timeout=20,
         )
+
+    @unittest.skipUnless(hasattr(os, "fork"), "no fork")
+    def test_the_children_of_multiprocessing_send_before_they_leave(self) -> None:
+        result = self.run_fixture("children.py")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        logs = [log for req in self.ingest.at("/v1/logs") for log in req.json()]
+        self.assertEqual(sorted(log["message"] for log in logs), ["child 0", "child 1", "parent"])
+
+    @unittest.skipUnless(hasattr(os, "fork"), "no fork")
+    def test_in_uwsgi_the_master_starts_no_thread_and_each_worker_its_own(self) -> None:
+        self.ingest.rules = [toggle("new", [EVERYONE])]
+        result = self.run_fixture("uwsgi_app.py", "threads")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(result.stdout.split("\n")[:-1], ["ready True threads 1", *["flag True"] * 3])
+        logs = [log for req in self.ingest.at("/v1/logs") for log in req.json()]
+        self.assertEqual([log["message"] for log in logs].count("boot"), 1)
+        self.assertEqual([log["worker"] for log in logs if log["message"] == "hit"], [1, 2, 1])
+
+    @unittest.skipUnless(hasattr(os, "fork"), "no fork")
+    def test_uwsgi_without_threads_is_said(self) -> None:
+        self.assertEqual(self.run_fixture("uwsgi_app.py").stderr.count("Turn on `enable-threads`"), 1)
 
     def event(self) -> dict:
         [req] = self.ingest.wait_for("/api/1/envelope/")

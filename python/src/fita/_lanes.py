@@ -53,6 +53,10 @@ def _first(items: list[bytes]) -> bytes:
     return items[0] if items else b""
 
 
+# how many errors may be on their way to Fita at the same time
+ERRORS_AT_ONCE = 20
+
+
 def build(c: Config, warn: Warn) -> dict[str, Lane]:
     """The queues, by name. The logs queue has the whole limit, and each of the others a quarter of it."""
     json_headers = {**bearer(c), "content-type": "application/json"}
@@ -85,7 +89,8 @@ def build(c: Config, warn: Warn) -> dict[str, Lane]:
     items, quarter = batch.max_items, c.max_buffer // 4
     return {
         "logs": lane("logs", "logs", "/v1/logs", _inside(b"[", b"]"), items, c.max_buffer),
-        # one per envelope, and without waiting for the batch to fill
+        # one per envelope, and without waiting for the batch to fill: several at once, so a burst arrives before
+        # the process ends (contract/sending.json)
         "errors": Lane(
             name="errors",
             max_items=1,
@@ -95,6 +100,7 @@ def build(c: Config, warn: Warn) -> dict[str, Lane]:
             send=post("/api/1/envelope/", sentry_headers, _first),
             on_refused=on_refused("errors", warn),
             on_dropped=_on_dropped("errors", warn),
+            parallel=ERRORS_AT_ONCE,
         ),
         "events": lane("events", "events", "/v1/events", _inside(b"[", b"]"), items, quarter),
         # one item in the traces or metrics queue already carries many spans or points

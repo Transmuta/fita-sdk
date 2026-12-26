@@ -13,7 +13,7 @@ from opentelemetry.trace import SpanKind, Status, StatusCode
 
 from ._errors import stack_text
 from ._otel_processor import FitaProcessor
-from ._text import safe_str
+from ._text import error_text
 
 
 class State:
@@ -72,12 +72,21 @@ def activate(span: trace.Span) -> Any:
     return otel_context.attach(trace.set_span_in_context(span))
 
 
+def deactivate(token: Any) -> None:
+    """Undoes ``activate``. When the block ended in another context (a generator closed by another task), there is
+    nothing to undo, and OpenTelemetry's ``detach`` would write an error to the app's log."""
+    try:
+        token.var.reset(token)
+    except ValueError:
+        pass
+
+
 def _exception_attributes(error: BaseException) -> dict[str, Any]:
     kind = type(error)
     name = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
     return {
         "exception.type": name,
-        "exception.message": safe_str(error),
+        "exception.message": error_text(error),
         "exception.stacktrace": stack_text(error),
     }
 
@@ -88,7 +97,7 @@ def fail(span: Any, error: object) -> None:
     try:
         if isinstance(error, BaseException):
             span.add_event("exception", _exception_attributes(error))
-        span.set_status(Status(StatusCode.ERROR, safe_str(error)))
+        span.set_status(Status(StatusCode.ERROR, error_text(error)))
     except Exception:
         pass
 

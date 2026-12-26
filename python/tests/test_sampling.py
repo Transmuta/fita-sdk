@@ -35,7 +35,7 @@ class Quiet(WSGIRequestHandler):
 
 @unittest.skipUnless(HAS_OTEL, "without the tracing extra")
 class TailSampling(Integration):
-    options = {"sample_rate": 0}
+    options = {"sample_rate": 0, "trace_propagation_targets": ["127.0.0.1"]}
 
     def serve(self) -> str:
         from opentelemetry import trace

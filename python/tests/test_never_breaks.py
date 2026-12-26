@@ -128,7 +128,7 @@ class Redact(unittest.TestCase):
         policy = make_policy({"fields": [3, "", "enrollment"], "allow": [3, "--", "cpf"], "patterns": True})
         self.assertTrue(policy.is_secret_name("enrollment"))
         self.assertFalse(policy.is_secret_name("cpf"))
-        self.assertEqual(policy.refused, [])
+        self.assertEqual(policy.released, [])
 
 
 class TheGuard(unittest.TestCase):

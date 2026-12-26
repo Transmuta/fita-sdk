@@ -13,7 +13,9 @@ import logging.config
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from ._fields import error_field, hide_in_message, structured_fields
+from ._details import plain_error
+from ._fields import hide_in_message, structured_fields
+from ._log_lines import read_log_line
 from ._redact import REDACTED, Policy
 
 # (record): sends the log. Never raises
@@ -41,32 +43,42 @@ def level_of(number: int) -> str:
     return "info" if number >= logging.INFO else "debug"
 
 
-def read_record(record: logging.LogRecord, policy: Policy) -> tuple[object, dict[str, Any]]:
-    """The message and the fields of a record."""
+def is_line(record: logging.LogRecord) -> bool:
+    """Whether the record is only a line the app wrote as JSON (``fita._log_lines``)."""
+    return isinstance(record.msg, str) and not record.args and record.msg.lstrip()[:1] == "{"
+
+
+def read_record(record: logging.LogRecord, policy: Policy) -> tuple[object, dict[str, Any], str]:
+    """The message, the fields and the level of a record."""
+    level = level_of(record.levelno)
     fields: dict[str, Any] = {
         k: v for k, v in record.__dict__.items() if k not in _RECORD_ATTRS and not k.startswith("_")
     }
     error = record.exc_info[1] if isinstance(record.exc_info, tuple) else None
     if isinstance(error, BaseException):
-        fields["error"] = error_field(error)
+        fields["error"] = plain_error(error)
     msg: object = record.msg
     args = record.args
     if isinstance(msg, dict) and isinstance(msg.get("event"), str):
         # structlog through ``ProcessorFormatter``: the message is the event dictionary
         fields.update(structured_fields(msg))
-        return msg["event"], fields
+        return msg["event"], fields, level
     if isinstance(args, Mapping) and args:
         # "login %(senha)s": the template is filled in with the secret's value already redacted
-        hidden = {k: REDACTED if isinstance(k, str) and policy.is_secret_name(k) else v for k, v in args.items()}
+        hidden = {k: REDACTED if isinstance(k, str) and policy.is_secret_name(k, v) else v for k, v in args.items()}
         try:
             text = str(msg) % hidden
         except Exception:
             text = record.getMessage()
-        return hide_in_message(text, args, policy), fields
+        return hide_in_message(text, args, policy), fields, level
     if not args and not isinstance(msg, str):
         # an object in place of the message: whoever sends it redacts it before it becomes text
-        return msg, fields
-    return record.getMessage(), fields
+        return msg, fields, level
+    line = read_log_line(str(msg), level) if is_line(record) else None
+    if line is not None:
+        # what the app gave with `extra=` wins over what it wrote in the line
+        return line.message, {**line.fields, **fields}, line.level
+    return record.getMessage(), fields, level
 
 
 class _LogHandler(logging.Handler):
