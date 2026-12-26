@@ -4,6 +4,10 @@ The versions follow the promise in [docs/versioning.md](../../docs/versioning.md
 
 ## Unreleased
 
+### Added
+
+- The stack given with the error (`log.severe('failed', e, stack)`) goes with it.
+
 ## 0.1.0
 
 - The first version: the `logging` package's `Logger.root` going to Fita.

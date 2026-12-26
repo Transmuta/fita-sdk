@@ -6,6 +6,7 @@ import 'client.dart' show userAgent;
 import 'device.dart';
 import 'guard.dart';
 import 'keys.dart';
+import 'limits.dart';
 import 'options.dart';
 import 'redact.dart';
 import 'text.dart';
@@ -23,6 +24,10 @@ class Config {
     required this.release,
     required this.minLevel,
     required this.policy,
+    required this.batch,
+    required this.burst,
+    required this.bufferBytes,
+    required this.keepProperties,
     required this.options,
     required this.device,
   });
@@ -48,7 +53,19 @@ class Config {
   /// What does not leave the app.
   final Policy policy;
 
-  /// The options as the app passed them, for what `--dart-define` does not change.
+  /// How logs and events are gathered.
+  final FitaBatch batch;
+
+  /// The burst cap on logs.
+  final FitaBurst burst;
+
+  /// The cap on what waits on the device.
+  final int bufferBytes;
+
+  /// The user's properties that Fita keeps.
+  final List<String> keepProperties;
+
+  /// The options as the app passed them, for what needs no checking.
   final FitaOptions options;
 
   /// What the device said about itself.
@@ -71,6 +88,12 @@ class Config {
     'user-agent': userAgent,
   };
 
+  /// Whether the app left the SDK on.
+  static bool isEnabled(FitaOptions options, Map<String, String> environment) {
+    final enabled = firstText([environment['FITA_ENABLED']])?.toLowerCase();
+    return enabled == null ? options.enabled : !const ['0', 'false', 'no', 'off'].contains(enabled);
+  }
+
   /// Reads the key, the options and the [environment] (`--dart-define`), and asks the device for what is missing.
   /// `null` if the SDK must not turn on; when that is because of a mistake, the warning says which one.
   static Future<Config?> read(
@@ -82,8 +105,7 @@ class Config {
   ) async {
     String? define(String name) => firstText([environment[name]]);
 
-    final enabled = define('FITA_ENABLED')?.toLowerCase();
-    if (enabled != null ? const ['0', 'false', 'no', 'off'].contains(enabled) : !options.enabled) return null;
+    if (!isEnabled(options, environment)) return null;
     final key = _publicKey(define('FITA_KEY') ?? rawKey, guard);
     if (key == null) return null;
     final custom = define('FITA_HOST') ?? options.host;
@@ -97,17 +119,36 @@ class Config {
       return null;
     }
     final env = define('FITA_ENV') ?? firstText([options.env]) ?? 'production';
-    final level = firstText([define('FITA_LOG_LEVEL'), options.logLevel]) ?? (env == 'production' ? 'info' : 'debug');
+    final asked = firstText([define('FITA_LOG_LEVEL'), options.logLevel]);
+    final level = readLevel(asked, env, levels.keys, guard.warn);
     final policy = _policy(options.redact, guard);
+    final batch = readBatch(options.batch, guard.warn);
+    final burst = readBurst(options.burst, guard.warn);
+    final buffer = readBuffer(options.bufferBytes, guard.warn);
     final info = await device.info();
+    final release = firstText([define('FITA_RELEASE'), options.release, _appRelease(info)]);
+    if (release == null && env != 'development') {
+      guard.warn(
+        'init:release',
+        'no release: without the app\'s version, Fita cannot tell which one an error started in. Pass it in '
+            'FitaOptions(release: …).',
+      );
+    }
     return Config._(
       key: key.value!,
       host: host,
       service: firstText([define('FITA_SERVICE'), options.service, info.appId]) ?? 'flutter',
       env: env,
-      release: firstText([define('FITA_RELEASE'), options.release, _appRelease(info)]),
-      minLevel: levels[level.toLowerCase()] ?? 1,
+      release: release,
+      minLevel: levels[level]!,
       policy: policy,
+      batch: batch,
+      burst: burst,
+      bufferBytes: buffer,
+      keepProperties: [
+        for (final name in options.keepProperties)
+          if (name.trim().isNotEmpty) name.trim(),
+      ],
       options: options,
       device: info,
     );
@@ -131,11 +172,10 @@ class Config {
 
   static Policy _policy(FitaRedact o, Guard guard) {
     final policy = Policy(fields: o.fields, expressions: o.expressions, allow: o.allow, patterns: o.patterns);
-    if (policy.refused.isNotEmpty) {
+    if (policy.released.isNotEmpty) {
       guard.warn(
         'init:allow',
-        'redact.allow cannot release ${policy.refused.join(', ')}: passwords, tokens, keys, authorization and '
-            'cookies never leave the app.',
+        'redact.allow lets ${policy.released.join(', ')} through: the value goes to Fita in the clear.',
       );
     }
     return policy;

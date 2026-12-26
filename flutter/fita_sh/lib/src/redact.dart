@@ -2,24 +2,31 @@
 //
 // Every log, error and event goes through here before entering the queue, after `beforeSend`. Two layers:
 //
-// - **always hidden**, with no option that releases it: password, secret, token, API key, private key, credential,
-//   `authorization`, cookie and CSRF, by the field name; and, in any text, `Bearer …`, a JWT, the value of a URL
-//   parameter with a secret's name (`?token=…`) and the one of a field of an object the app wrote there
-//   (`object_text.dart`);
-// - **hidden by default, your choice**: CPF, CNPJ, card and CVV, by the field name and by the format in any text
-//   (a card that passes Luhn, a CPF and a CNPJ with the right check digits). `allow` releases an exact name, and
-//   `patterns: false` turns off the search by format.
+// - **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF,
+//   anywhere in the field name; and, in any text, `Bearer …`, a JWT, the value of a URL parameter with a secret's
+//   name (`?token=…`), the one of a field of an object the app wrote there (`object_text.dart`) and what a database
+//   writes of the row (`driver_text.dart`). `Bearer …` and a JWT have no option that releases them;
+// - **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field name and by the format in any text (a
+//   card that passes Luhn, a CPF and a CNPJ with the right check digits). `patterns: false` turns off the search by
+//   format.
 //
-// The field name goes through the same search as the text. It is compared ignoring case, `-` and `_`. Size is
-// capped: text up to 32,768 characters, 10 levels, 200 fields per object (in a log, not counting the ones the SDK
-// itself puts in) and 100 items per list. The rules are the ones in `contract/redact.json`, which the tests read.
+// What cannot be a secret stays: `true`, `false` and a count of tokens (`prompt_tokens: 812`). And `allow` releases
+// any exact name, credentials included, with a warning. Which names count is in `policy.dart`.
+//
+// The field name goes through the same search as the text. Size is capped: text up to 32,768 characters, 10 levels,
+// 200 fields per object (in a log, not counting the ones the SDK itself puts in), 100 items per list and 50 thousand
+// objects in all. The rules are the ones in `contract/redact.json`, version 2, which the tests read.
 
 import 'dart:typed_data';
 
-import 'errors.dart' show describe;
+import 'driver_text.dart';
+import 'error_details.dart';
 import 'object_text.dart';
+import 'policy.dart';
 import 'safe.dart';
 import 'text.dart';
+
+export 'policy.dart' show Policy;
 
 /// What takes the place of what cannot go out.
 const redacted = '[redacted]';
@@ -36,16 +43,9 @@ const maxKeys = 200;
 /// The cap on the items of a list.
 const maxItems = 100;
 
-// The names that never go out: no option removes one of them.
-const _always = [
-  'senha', 'password', 'passwd', 'secret', 'token', 'apikey', 'privatekey', 'credential', //
-  'authorization', 'cookie', 'csrf', 'xsrf',
-];
-
-// The names hidden by default, which the app can release with `allow`.
-const _byDefault = ['cartao', 'card', 'cvv', 'cpf', 'cnpj'];
-
-final _notName = RegExp('[^a-z0-9]');
+// Only for a graph where everything points to everything (the nodes of a diagram, the entities of a database): within
+// the other caps, 12 such objects would already take hundreds of millions of steps, with the app stopped.
+const _maxObjects = 50000;
 
 // Runs of 11 to 19 digits, with a dot, hyphen, slash or space between them, that touch neither an ASCII letter nor
 // a digit on either side: a hexadecimal id, the release's SHA or a UUID do not become a document. The cost: a CPF
@@ -58,7 +58,6 @@ final _digitRun = RegExp(r'(^|[^0-9A-Za-z])([0-9](?:[ ./-]?[0-9]){10,18})(?![0-9
 // `_hideParams`. With the word inside it, an address with "key" repeated and without the equals sign made the
 // search backtrack at every letter: 33 KB stopped the app for seconds.
 final _param = RegExp(r'(?:^|[?&;\s])([A-Za-z0-9_-]*)=');
-final _secretWord = RegExp('token|key|senha|secret|password|passwd|code|signature|sig|auth', caseSensitive: false);
 final _paramValue = RegExp('[^&#\\s"\']*');
 
 // `Bearer <token>`: 8 characters of token or more. What is only letters, and short, is a word ("Bearer
@@ -70,63 +69,6 @@ final _word = RegExp(r'^[A-Za-z]{1,19}\.?$');
 // A bare JWT. What comes before it cannot be from its alphabet: without that, "eyJ" repeated would restart the
 // search every three letters.
 final _jwt = RegExp(r'(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*');
-
-/// A field's name without case, hyphens or underscores.
-String normalize(String name) => name.toLowerCase().replaceAll(_notName, '');
-
-/// Whether the name (already normalized) is a credential's, which never goes out.
-bool always(String normalized) => _always.any(normalized.contains);
-
-/// The redaction policy: which names are secret, whether to look for documents in the text, and what `allow` tried
-/// to release and could not.
-class Policy {
-  /// Builds the policy with the extra fields, the expressions, `allow` and the document search.
-  Policy({
-    List<String> fields = const [],
-    List<RegExp> expressions = const [],
-    List<String> allow = const [],
-    this.patterns = true,
-  }) : _added = [
-         for (final f in fields)
-           if (normalize(f).isNotEmpty) normalize(f),
-       ],
-       _expressions = List.of(expressions),
-       _allowed = {
-         for (final a in allow)
-           if (normalize(a).isNotEmpty && !always(normalize(a))) normalize(a),
-       },
-       refused = List.unmodifiable([
-         for (final a in allow)
-           if (normalize(a).isNotEmpty && always(normalize(a))) a,
-       ]);
-
-  /// Whether to look for cards, CPF and CNPJ in the text.
-  final bool patterns;
-
-  /// The names in `allow` that are credentials, and for that reason were not released.
-  final List<String> refused;
-
-  final List<String> _added;
-  final List<RegExp> _expressions;
-  final Set<String> _allowed;
-
-  /// Whether this field's value goes out as [redacted].
-  bool isSecretName(String name) {
-    final n = normalize(name);
-    if (always(n)) return true;
-    if (_allowed.contains(n)) return false;
-    if (_byDefault.any(n.contains)) return true;
-    if (_added.any(n.contains)) return true;
-    for (final e in _expressions) {
-      try {
-        if (e.hasMatch(name)) return true;
-      } catch (_) {
-        // an expression of the app's that breaks hides nothing, and does not lose the item
-      }
-    }
-    return false;
-  }
-}
 
 bool _luhn(String digits) {
   var total = 0;
@@ -197,6 +139,7 @@ final _anyDigit = RegExp('[0-9]');
 String redactText(String value, Policy policy) {
   var out = value;
   if (out.length > maxString) out = '${cut(out, maxString)}…';
+  out = hideRow(out);
   if (out.contains(_bearerWord)) {
     out = out.replaceAllMapped(_bearer, (m) => _word.hasMatch(m[3]!) ? m[0]! : '${m[1]}${m[2]}$redacted');
   }
@@ -218,27 +161,31 @@ String redactText(String value, Policy policy) {
     }
     if (changed) out = (sb..write(out.substring(last))).toString();
   }
-  return out.contains('=') ? _hideParams(out) : out;
+  return out.contains('=') ? _hideParams(out, policy) : out;
 }
 
 /// The text with the value of each parameter with a secret's name hidden.
-String _hideParams(String text) {
+String _hideParams(String text, Policy policy) {
   final out = StringBuffer();
   var from = 0;
   var at = 0;
   while (true) {
-    final matches = _param.allMatches(text, at).iterator;
-    Match? secret;
-    while (secret == null && matches.moveNext()) {
-      final found = matches.current;
-      if (_secretWord.hasMatch(found.group(1)!) && !_alreadyHidden(text, found.end)) secret = found;
+    int? secret;
+    for (final found in _param.allMatches(text, at)) {
+      final name = found.group(1)!;
+      if (!policy.isSecretParam(name, null) || _alreadyHidden(text, found.end)) continue;
+      final end = _paramValue.matchAsPrefix(text, found.end)!.end;
+      if (!policy.isSecretParam(name, bareValue(text.substring(found.end, end)))) continue;
+      secret = found.end;
+      // the search starts again at the end of the value: the next one's separator is not part of it
+      at = end;
+      break;
     }
     if (secret == null) break;
     out
-      ..write(text.substring(from, secret.end))
+      ..write(text.substring(from, secret))
       ..write(redacted);
-    // the search starts again at the end of the value: the next one's separator is not part of it
-    from = at = _paramValue.matchAsPrefix(text, secret.end)!.end;
+    from = at;
   }
   return from == 0 ? text : (out..write(text.substring(from))).toString();
 }
@@ -337,6 +284,7 @@ class _Walker {
   /// Whether the value is a log's data, in which the SDK's fields do not count towards the cap.
   final bool log;
   final Set<Object> _seen = Set.identity();
+  int _objects = 0;
 
   Object? walk(Object? v, int depth) {
     if (v == null || v is bool || v is int) return v;
@@ -344,7 +292,7 @@ class _Walker {
     if (v is String) return redactText(v, policy);
     if (v is Enum) return v.name;
     if (v is BigInt) return v.toString();
-    if (depth >= maxDepth) return '[…]';
+    if (depth >= maxDepth || ++_objects > _maxObjects) return '[…]';
     if (!_seen.add(v)) return '[circular]';
     try {
       return _container(v, depth);
@@ -361,11 +309,13 @@ class _Walker {
     if (v is Uri) return redactText(v.toString(), policy);
     if (v is TypedData) return '[${v.lengthInBytes} bytes]';
     if (v is Error || v is Exception) {
-      final d = describe(
-        v,
-        (message) => message is Map || message is Iterable ? '${walk(message, depth + 1)}' : textOf(message),
+      return walk(
+        plainError(
+          v,
+          (message) => message is Map || message is Iterable ? '${walk(message, depth + 1)}' : textOf(message),
+        ),
+        depth,
       );
-      return walk(<String, Object?>{'name': d.type, 'message': d.value}, depth);
     }
     if (v is Map) {
       final item = log && depth == 0;
@@ -377,7 +327,7 @@ class _Walker {
         final ours = item && (_logFields.contains(name) || name.startsWith('flag.'));
         if (!ours && ++count > maxKeys) continue;
         // the name is the app's text as much as the value
-        out[redactText(name, policy)] = policy.isSecretName(name) ? redacted : walk(value, depth + 1);
+        out[redactText(name, policy)] = policy.isSecretName(name, value) ? redacted : walk(value, depth + 1);
       }
       return out;
     }

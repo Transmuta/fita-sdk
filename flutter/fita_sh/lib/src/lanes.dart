@@ -11,20 +11,23 @@ import 'transport.dart';
 
 const _mega = 1024 * 1024;
 
+// what a device sends together (contract/sending.json)
+const _errorsAtOnce = 4;
+
 /// A client's queues.
 class Lanes {
   /// Inside the folder [root] (without it, in memory), with the client's clock.
   Lanes(this._config, Directory? root, this._transport, this._guard, int Function() now) {
     // the cap in fifths, divided before multiplying: a huge cap does not overflow
-    final buffer = _config.options.bufferBytes;
-    final fifth = (buffer > 0 ? buffer : 5 * _mega) ~/ 5;
+    final fifth = _config.bufferBytes ~/ 5;
+    final batch = _config.batch;
     Lane list(String name, String label, {required int maxMemory, required int maxDisk}) => Lane(
       dir: _folder(root, name),
-      maxItems: 500,
-      maxBytes: _mega,
+      maxItems: batch.maxItems,
+      maxBytes: batch.maxBytes,
       maxMemory: maxMemory,
       maxDisk: maxDisk,
-      interval: const Duration(seconds: 1),
+      interval: batch.interval,
       joiner: _array,
       sender: _post('/v1/$name', _config.headers),
       onRefused: _refused(label),
@@ -41,6 +44,7 @@ class Lanes {
       maxMemory: _mega,
       maxDisk: fifth,
       interval: Duration.zero,
+      parallel: _errorsAtOnce,
       joiner: (items) => items.single,
       sender: _post('/api/1/envelope/', _config.envelopeHeaders),
       onRefused: _refused('errors'),

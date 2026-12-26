@@ -16,8 +16,8 @@ import 'package:logging/logging.dart';
 ///
 /// Each `LogRecord` becomes a Fita log at the equivalent level (`FINEST` to `FINE` and `CONFIG` are `debug`,
 /// `INFO` is `info`, `WARNING` is `warn`, `SEVERE` and `SHOUT` are `error`), with the logger's name in `logger`
-/// and the error, when there is one, in `error` (the type and the message, without any variable's value). The SDK's
-/// minimum level applies: in `production`, from `info` up. Redaction runs as in every log, also on the fields of a
+/// and the error, when there is one, in `error` (the type, the message, the stack, the code and what caused it,
+/// without any variable's value). The SDK's minimum level applies: in `production`, from `info` up. Redaction runs as in every log, also on the fields of a
 /// map used as the message.
 abstract final class FitaLogging {
   static StreamSubscription<LogRecord>? _subscription;
@@ -60,7 +60,10 @@ abstract final class FitaLogging {
     try {
       final fields = <String, Object?>{};
       final error = record.error;
-      if (error != null) fields['error'] = error;
+      final stack = record.stackTrace;
+      // the pair that Dart itself uses to carry an error with its stack
+      final isError = error is Error || error is Exception;
+      if (error != null) fields['error'] = isError && stack != null ? AsyncError(error, stack) : error;
       final name = record.loggerName.isEmpty ? 'logging' : record.loggerName;
       FitaBridge.log(level(record.level), _message(record), fields.isEmpty ? null : fields, name);
     } catch (_) {

@@ -16,4 +16,4 @@ Future<void> main() async {
 Logger('shop').info('order 88231 confirmed');
 ```
 
-Each record becomes a Fita log at the equivalent level (`FINE` and below are `debug`, `INFO` is `info`, `WARNING` is `warn`, `SEVERE` and `SHOUT` are `error`), with the logger's name in `logger` and the error in `error`. The redaction in `fita_sh` runs on every log: passwords, tokens and cookies never leave the app.
+Each record becomes a Fita log at the equivalent level (`FINE` and below are `debug`, `INFO` is `info`, `WARNING` is `warn`, `SEVERE` and `SHOUT` are `error`), with the logger's name in `logger` and the error in `error`, with its stack. The redaction in `fita_sh` runs on every log: passwords, tokens and cookies become `[redacted]`.

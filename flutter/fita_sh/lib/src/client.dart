@@ -31,10 +31,11 @@ import 'lanes.dart';
 import 'logs.dart';
 import 'options.dart';
 import 'outbox.dart';
+import 'person.dart';
 import 'safe.dart';
 import 'scope.dart';
 import 'store.dart';
-import 'text.dart';
+import 'targets.dart';
 import 'transport.dart';
 import 'visit.dart';
 
@@ -73,12 +74,16 @@ class Client {
   final Guard _guard;
   final List<void Function()> _cleanups = [];
   bool _initialized = false;
+  bool _starting = false;
   bool _closed = false;
 
   // the parts, or null with the SDK off: every call starts here
   _Parts? _parts;
   // these still work after close, with the last answer that arrived
   Flags? _flags;
+
+  /// Whether [init] has not finished yet: what is called in the meantime is lost.
+  bool get isStarting => _starting;
 
   /// Whether the SDK is on.
   bool get isActive => _parts != null;
@@ -101,7 +106,10 @@ class Client {
       return false;
     }
     _initialized = true;
-    return _guard.later('init', false, () => _start(key, options));
+    _starting = Config.isEnabled(options, _environment);
+    final on = await _guard.later('init', false, () => _start(key, options));
+    _starting = false;
+    return on;
   }
 
   /// The warning for the second `init`.
@@ -136,8 +144,10 @@ class Client {
   void onClose(void Function() cleanup) => _cleanups.add(cleanup);
 
   /// Sends what is in the queue and waits for up to [timeout]. `true` if everything was sent.
-  Future<bool> flush(Duration timeout) =>
-      _guard.later('flush', false, () async => await _parts?.lanes.flush(timeout) ?? false);
+  Future<bool> flush(Duration timeout) => _guard.later('flush', false, () async {
+    _parts?.logs.sayDropped();
+    return await _parts?.lanes.flush(timeout) ?? false;
+  });
 
   /// `flush` for up to [timeout] and turns off. What was not sent stays on the device.
   Future<bool> close(Duration timeout) => _guard.later('close', false, () => _stop(timeout));
@@ -149,12 +159,15 @@ class Client {
       _closed = true;
       return true;
     }
+    final watch = Stopwatch()..start();
+    parts.logs.sayDropped();
     final done = await Future.wait([parts.lanes.flush(timeout), _device.closeNative(timeout)]);
     _closed = true;
     await parts.lanes.close();
     parts.flags.close();
     // the flags that have just arrived may still be on their way to disk, and the next launch starts from them
-    await parts.store.settled.timeout(timeout, onTimeout: () {});
+    final left = timeout - watch.elapsed;
+    await parts.store.settled.timeout(left.isNegative ? Duration.zero : left, onTimeout: () {});
     for (final cleanup in _cleanups.reversed) {
       attempt(cleanup, null);
     }
@@ -188,6 +201,7 @@ class Client {
     final parts = _parts;
     if (parts == null) return;
     parts.visit.touch();
+    parts.logs.sayDropped();
     await Future.wait([parts.visit.save(), parts.lanes.persist()]);
     parts.lanes.wake();
   });
@@ -204,13 +218,16 @@ class Client {
     if (parts != null) _guard.call(name, null, () => body(parts));
   }
 
-  /// A log at [level] (`debug`, `info`, `warn`, `error`). [origin] is the other logging system it came from, if it
-  /// came from one (`print`, the `logging` package).
-  void log(String level, Object? message, Map<String, Object?>? fields, [String? origin]) =>
+  /// A log at [level] (`debug`, `info`, `warn`, `error`). The [fields] can be an error, which goes as `error`.
+  /// [origin] is the other logging system it came from, if it came from one (the `logging` package).
+  void log(String level, Object? message, Object? fields, [String? origin]) =>
       _run(level, (parts) => parts.logs.write(level, message, fields, origin));
 
+  /// A line the app printed.
+  void printed(String line) => _run('print', (parts) => parts.logs.line(line, 'print'));
+
   /// Sends a handled error. Returns the event's id.
-  String? captureError(Object error, StackTrace? stack, Map<String, Object?>? fields) {
+  String? captureError(Object? error, StackTrace? stack, Map<String, Object?>? fields) {
     final parts = _parts;
     if (parts == null) return null;
     return _guard.call(
@@ -221,13 +238,19 @@ class Client {
   }
 
   /// Says who the user is.
-  void identify(String id, {String? email, String? company}) => _run('identify', (parts) {
-    if (id.isEmpty) return;
-    final person = (id: cut(id, 128), email: email, company: company);
-    final another = parts.scope.identify(person);
-    parts.analytics.identify(person);
-    if (another) unawaited(parts.flags.load(another: true));
-  });
+  void identify(Object? id, {String? email, String? company, Map<String, Object?>? properties}) =>
+      _run('identify', (parts) {
+        final known = personId(id);
+        if (known == null) return;
+        final before = parts.scope.person;
+        final person = (id: known, email: email, company: company, properties: readProperties(properties));
+        parts.scope.identify(person);
+        parts.analytics.identify(person);
+        // the same user with another plan may get other flags
+        if (!sameFlags(before, person)) {
+          unawaited(parts.flags.load(changed: true, saved: before?.id != known));
+        }
+      });
 
   /// An event of the app's own.
   void track(String event, Map<String, Object?>? properties) => _run('track', (parts) {
@@ -282,13 +305,7 @@ class Client {
     final config = _parts?.config;
     if (config == null) return null;
     return _guard.call('traceparent', null, () {
-      final text = url.toString();
-      if (text.startsWith(config.host)) return null;
-      final host = url.host.toLowerCase();
-      final allowed = config.options.tracePropagationTargets.any((target) {
-        final name = target.toLowerCase();
-        return target.contains('://') ? text.startsWith(target) : host == name || host.endsWith('.$name');
-      });
+      final allowed = !isTarget(url, [config.host]) && isTarget(url, config.options.tracePropagationTargets);
       return allowed ? '00-${hex(16)}-$_deviceMark${hex(4)}-01' : null;
     });
   }
@@ -304,7 +321,7 @@ class _Parts {
     visit = Visit(store, now, consented: config.options.consent != FitaConsent.pending);
     final outbox = Outbox(config, guard);
     lanes = Lanes(config, root, transport, guard, now);
-    logs = Logs(config, outbox, lanes.logs, scope, now);
+    logs = Logs(config, outbox, lanes.logs, scope, guard, now);
     capture = Capture(config, outbox, lanes.errors, scope, now);
     analytics = Analytics(config, outbox, lanes.events, scope, visit, now);
     flags = Flags(config, transport, guard, store, visit, scope, analytics, now);

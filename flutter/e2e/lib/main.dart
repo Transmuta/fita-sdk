@@ -89,6 +89,8 @@ Future<void> main(List<String> args) async {
     host: run.get('host'),
     release: run.get('release'),
     tracePropagationTargets: const ['api.shop.example'],
+    keepProperties: const ['plan'],
+    redact: const FitaRedact(allow: ['token_count']),
   );
   // 1. init with the public key, the host and the run, around runApp. The steps run inside the app, like a real
   // app's code (in runApp's zone, where the SDK catches print)
@@ -127,7 +129,7 @@ Future<void> _scenario(_Run run) async {
   run.expect("flag('new-checkout', false) before the flags: false", !Fita.flag('new-checkout', false));
   run.expect('ready(5000): true', await Fita.ready(const Duration(seconds: 5)));
   // 3. the user, and their flags
-  Fita.identify('u_4932', email: 'ana@example.com', company: 'Shop X');
+  Fita.identify('u_4932', email: 'ana@example.com', company: 'Shop X', properties: {'plan': 'pro'});
   run.expect('ready(5000) after identify: true', await Fita.ready(const Duration(seconds: 5)));
   // 4. the flag marked for mobile is on; the server's does not arrive
   run.expect("flag('new-checkout', false): true", Fita.flag('new-checkout', false));
@@ -139,7 +141,15 @@ Future<void> _scenario(_Run run) async {
   run.expect('the checkout screen opened', _navigator.currentState!.canPop());
   // 6. the event, the log with what cannot go out and the error with a cause
   Fita.track('purchased', {'revenue': 129.9, 'order': 88231});
-  Fita.info('charging order', {'order': 88231, 'password': 'must-not-leak', 'cpf': '529.982.247-25'});
+  Fita.info('charging order', {
+    'order': 88231,
+    'password': 'must-not-leak',
+    'cpf': '529.982.247-25',
+    'prompt_tokens': 812,
+    'hasPassword': true,
+    'token_count': 3,
+    'reset_token': 482913,
+  });
   // the credential in the middle of the text, and a text built to hang a regular expression
   final watch = Stopwatch()..start();
   Fita.info('Bearer must-not-leak1 in /x?${'key' * 10000} a=1');

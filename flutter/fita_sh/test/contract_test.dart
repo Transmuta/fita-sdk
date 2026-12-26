@@ -9,12 +9,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fita_sh/src/burst.dart';
 import 'package:fita_sh/src/client.dart' show Client, sdkInfo;
+import 'package:fita_sh/src/error_details.dart' as errors;
 import 'package:fita_sh/src/errors.dart' as errors;
+import 'package:fita_sh/src/ignore.dart';
 import 'package:fita_sh/src/keys.dart';
+import 'package:fita_sh/src/log_line.dart';
 import 'package:fita_sh/src/options.dart';
+import 'package:fita_sh/src/person.dart';
 import 'package:fita_sh/src/redact.dart';
 import 'package:fita_sh/src/text.dart';
+import 'package:fita_sh/src/transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
@@ -76,6 +82,45 @@ class _Chained implements Exception {
   String toString() => message;
 }
 
+/// An error with whatever fields the contract says, as a driver's.
+class _Fields implements Exception {
+  _Fields(this._fields, [this._message = 'x']);
+
+  final Map<String, Object?> _fields;
+  final String _message;
+
+  @override
+  String toString() => _message;
+
+  @override
+  Object? noSuchMethod(Invocation invocation) {
+    for (final MapEntry(key: name, :value) in _fields.entries) {
+      if (invocation.memberName == Symbol(name)) return value;
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
+/// A Fita that takes its time to answer, and counts how many requests it had at once.
+class _Slow extends FakeTransport {
+  _Slow(this._answer);
+
+  final Duration _answer;
+  int _now = 0;
+  int most = 0;
+  int arrived = 0;
+
+  @override
+  Future<SendResult> send(String url, Map<String, String> headers, List<int> body) async {
+    if (!url.endsWith('/envelope/')) return SendResult.sent;
+    most = max(most, ++_now);
+    await Future<void>.delayed(_answer);
+    _now--;
+    arrived++;
+    return SendResult.sent;
+  }
+}
+
 void main() {
   var cases = 0;
   void expectJson(Object? got, Object? want, String what) {
@@ -109,11 +154,24 @@ void main() {
     final c = _load('redact.json');
     if (c == null) return markTestSkipped('no contract/ folder');
     expect(c['redacted'], redacted);
+    // version 2: its cases take the place of the ones it replaces
+    final v2 = c['v2']! as Map<String, Object?>;
+    final replaced = v2['replaces']! as List<Object?>;
+    List<Map<String, Object?>> both(String key) => [
+      for (final k in _list(c, key))
+        if (!replaced.contains(k['name'])) k,
+      ..._list(v2, key),
+    ];
+    expect(_list(v2, 'fields').length, greaterThanOrEqualTo(9));
     for (final k in _list(c, 'text')) {
       final policy = Policy(patterns: k['patterns'] == true);
       expectJson(redactText(k['input']! as String, policy), k['expected'], 'text: ${k['name']}');
     }
-    final objects = _list(c, 'objects');
+    for (final k in _list(v2, 'text')) {
+      final policy = _policy(k['options'] as Map<String, Object?>? ?? const {});
+      expectJson(redactText(k['input']! as String, policy), k['expected'], 'text, version 2: ${k['name']}');
+    }
+    final objects = both('objects');
     expect(objects.length, greaterThanOrEqualTo(46));
     for (final k in objects) {
       final policy = _policy(k['options'] as Map<String, Object?>? ?? const {});
@@ -121,10 +179,10 @@ void main() {
       expectJson(clean, k['expected'], 'object: ${k['name']}');
       expectJson(redactText(clean, policy), clean, 'object, again on the redacted text: ${k['name']}');
     }
-    for (final k in _list(c, 'fields')) {
+    for (final k in both('fields')) {
       final policy = _policy(k['options']! as Map<String, Object?>);
       expectJson(redact(k['input'], policy), k['expected'], 'fields: ${k['name']}');
-      expectJson(policy.refused, k['refused'], 'refused: ${k['name']}');
+      expectJson(policy.released, k['released'] ?? const <String>[], 'released: ${k['name']}');
     }
     for (final k in _list(c, 'limits')) {
       expectJson(redact(k['input'], Policy()), k['expected'], 'limits: ${k['name']}');
@@ -158,6 +216,165 @@ void main() {
       if (best >= (c['cost_max_ms']! as int)) slow.add('${k['name']}: $best ms');
     }
     expect(slow, isEmpty);
+  });
+
+  test('person.json: who is nobody, what decides a flag and what is kept', () async {
+    final file = _load('person.json');
+    if (file == null) return markTestSkipped('no contract/ folder');
+    for (final k in _list(file, 'ids')) {
+      expect(personId(k['id']), k['expected'], reason: 'the id: ${k['name']}');
+    }
+    Person person(Map<String, Object?> traits) => (
+      id: 'u1',
+      email: traits['email'] as String?,
+      company: traits['company'] as String?,
+      properties: readProperties(traits['properties'] as Map<String, Object?>?),
+    );
+    for (final k in _list(file, 'contexts')) {
+      final traits = k['traits']! as Map<String, Object?>;
+      // on the server only: a request without a user, and a device the app says
+      if (k['id'] == null || traits.containsKey('device')) continue;
+      final device = k['request_device'] as String? ?? 'app';
+      final want = {'device': 'app', ...k['expected']! as Map<String, Object?>};
+      expectJson(contextOf('u1', person(traits), device), want, 'the context: ${k['name']}');
+    }
+    for (final k in _list(file, 'kept')) {
+      final traits = k['traits']! as Map<String, Object?>;
+      final keep = (k['keep_properties']! as List<Object?>).cast<String>();
+      expectJson(keptTraits(person(traits), keep), k['expected'], 'kept: ${k['name']}');
+    }
+  });
+
+  test('sending.json: a burst of errors arrives before the app closes', () async {
+    final file = _load('sending.json');
+    if (file == null) return markTestSkipped('no contract/ folder');
+    final given = file['case']! as Map<String, Object?>;
+    final errors = given['errors']! as int;
+    final answer = Duration(milliseconds: given['answer_ms']! as int);
+    final atOnce = file['errors_at_once_device']! as int;
+    final net = _Slow(answer);
+    final c = Client(device: FakeDevice(null), transport: net);
+    const options = FitaOptions(host: 'http://127.0.0.1:9');
+    expect(await c.init('fita_br_pub_test1234567890', options), isTrue);
+    for (var i = 0; i < errors; i++) {
+      c.captureError(StateError('error $i'), null, null);
+    }
+    // a device has fewer requests at once than a server, and keeps what is left for the next launch: in the time the
+    // case gives, one request at a time would send a quarter of this
+    final within = Duration(milliseconds: given['within_ms']! as int);
+    await c.flush(within);
+    expect(net.most, atOnce);
+    expect(net.arrived, greaterThanOrEqualTo(atOnce * (within.inMilliseconds ~/ answer.inMilliseconds - 1)));
+    await c.close(Duration.zero);
+  });
+
+  test('ignore_errors.json', () {
+    final file = _load('ignore_errors.json');
+    if (file == null) return markTestSkipped('no contract/ folder');
+    for (final k in _list(file, 'cases')) {
+      final patterns = <Pattern>[
+        for (final p in k['patterns']! as List<Object?>) p is Map ? RegExp(p['regex']! as String) : p! as String,
+      ];
+      final error = k['error']! as Map<String, Object?>;
+      expect(
+        isIgnored(patterns, error['type']! as String, error['message']! as String),
+        k['ignored'],
+        reason: '${k['name']}',
+      );
+    }
+  });
+
+  test('burst.json', () {
+    final file = _load('burst.json');
+    if (file == null) return markTestSkipped('no contract/ folder');
+    final standard = file['default']! as Map<String, Object?>;
+    expect(const FitaBurst().max, standard['max']);
+    expect(const FitaBurst().period.inMilliseconds, standard['period_ms']);
+    for (final k in _list(file, 'cases')) {
+      final limits = k['limits']! as Map<String, Object?>;
+      final burst = Burst(limits['max']! as int, limits['period_ms']! as int);
+      final moments = (k['logs']! as List<Object?>).cast<int>();
+      final levels = (k['levels'] as List<Object?>?)?.cast<String>();
+      final flushAt = k['flush_at'] as int?;
+      final kept = <int>[];
+      final summaries = <Map<String, Object?>>[];
+      var flushed = false;
+      void flush() {
+        flushed = true;
+        final n = burst.drain();
+        if (n > 0) summaries.add({'before': 'flush', 'dropped': n});
+      }
+
+      for (final (i, at) in moments.indexed) {
+        if (flushAt != null && !flushed && at > flushAt) flush();
+        final level = levels?[i] ?? 'info';
+        final (:keep, :dropped) = burst.admit(at, high: level == 'warn' || level == 'error');
+        if (dropped > 0) summaries.add({'before': i, 'dropped': dropped});
+        if (keep) kept.add(i);
+      }
+      // the last case says only what was dropped by then
+      if (flushAt != null && !flushed) flush();
+      expectJson(kept, k['kept'], 'kept: ${k['name']}');
+      expectJson(summaries, k['summaries'], 'said: ${k['name']}');
+    }
+  });
+
+  test('log-lines.json: the names and each line', () async {
+    final file = _load('log-lines.json');
+    if (file == null) return markTestSkipped('no contract/ folder');
+    expect(file['version'], 2);
+    expect(file['max_bytes'], maxLineBytes);
+    expectJson(
+      {'message': messageNames, 'level': levelNames, 'time': timeNames, 'levels': levelOfName},
+      file['names'],
+      'the names',
+    );
+    for (final k in _list(file, 'cases')) {
+      final line = k['line']! as String;
+      final level = k['level']! as String;
+      final want = k['expected']! as Map<String, Object?>;
+      final got = readLogLine(line, level);
+      expectJson(
+        {
+          'message': got?.message ?? line,
+          'level': got?.level ?? level,
+          'fields': got == null ? null : redact(got.fields, Policy()),
+        },
+        want,
+        'the line: ${k['name']}',
+      );
+    }
+    expect(readLogLine('{"a":"${'x' * maxLineBytes}"}', 'info'), isNull);
+    expect(readLogLine('{"a":"${'é' * (maxLineBytes ~/ 2)}"}', 'info'), isNull, reason: 'the cap is in bytes');
+  });
+
+  test('error_details.json', () {
+    final file = _load('error_details.json');
+    if (file == null) return markTestSkipped('no contract/ folder');
+    expect(errors.detailNames, file['names']);
+    for (final k in _list(file, 'cases')) {
+      Object? error;
+      for (final link in _list(k, 'chain').reversed) {
+        error = _Fields({...link, 'cause': ?error});
+      }
+      expectJson(errors.errorDetails(error), k['expected'], 'the details: ${k['name']}');
+    }
+    final long = errors.errorDetails(_Fields({'code': 'x' * 500}));
+    expect(long['error.code'], hasLength(file['max_text']! as int));
+    for (final k in _list(file, 'groups')) {
+      final group = _Fields({
+        'errors': [for (final m in k['errors']! as List<Object?>) _Chained(m! as String, null)],
+      }, k['message']! as String);
+      final got = [for (final v in errors.exceptionValues(group, null)) v['value']];
+      expectJson(got, k['expected'], 'the group: ${k['name']}');
+    }
+    final nothing = errors.exceptionValues(null, null).single;
+    expect(nothing['type'], 'Error');
+    expect(nothing['value'], startsWith(file['nothing']! as String));
+    final many = _Fields({
+      'errors': [for (var i = 0; i < 30; i++) _Chained('$i', null)],
+    }, 'many');
+    expect(errors.exceptionValues(many, null), hasLength(file['max_errors']! as int));
   });
 
   test('text.json: the cut does not split a character', () {
@@ -234,7 +451,7 @@ void main() {
       for (final link in links.reversed) {
         error = _Chained(link['value']! as String, error);
       }
-      final got = errors.exceptionValues(error!, null);
+      final got = errors.exceptionValues(error, null);
       final want = _list(k, 'expected');
       // the type, in Dart, is the class's; what the contract checks is the order, by the message
       expectJson([for (final v in got) v['value']], [for (final v in want) v['value']], 'the chain: ${k['name']}');
@@ -251,7 +468,7 @@ void main() {
 
   tearDownAll(() {
     if (File('../../contract/redact.json').existsSync()) {
-      expect(cases, greaterThan(90), reason: 'cases: $cases');
+      expect(cases, greaterThan(170), reason: 'cases: $cases');
     }
   });
 }

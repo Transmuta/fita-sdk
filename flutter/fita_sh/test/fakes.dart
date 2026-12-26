@@ -16,13 +16,14 @@ class FakeDevice implements Device {
   final native = <String, Object?>{};
   final scopes = <Map<String, Object?>>[];
   bool nativeClosed = false;
+  String? version = '2.14.1';
   int? processStart = DateTime.now().millisecondsSinceEpoch - 800;
 
   @override
   Future<DeviceInfo> info() async => DeviceInfo(
     dir: dir?.path,
     appId: 'com.shop.app',
-    appVersion: '2.14.1',
+    appVersion: version,
     appBuild: '42',
     processStart: processStart,
     contexts: const {

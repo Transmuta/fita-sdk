@@ -6,7 +6,8 @@
 // (`Policy.isSecretName`). The rule is the one in `contract/redact.json`, in `objects_about`. It is a single pass,
 // forward, without a regular expression: the cost is linear on a text that comes from outside.
 
-import 'redact.dart' show Policy, redacted;
+import 'policy.dart';
+import 'redact.dart' show redacted;
 
 const _space = 0x20;
 const _backslash = 0x5c;
@@ -26,6 +27,23 @@ String hideObjects(String text, Policy policy) => _ObjectText(text, policy)._hid
 int quoteAt(String text, int i) {
   final at = _skip(text, i, _backslash);
   return at < text.length && _isQuote(text.codeUnitAt(at)) ? at : -1;
+}
+
+final _number = RegExp(r'^-?[0-9]+(?:\.[0-9]+)?$');
+
+/// What a value written without quotes is: `true` and `false` (`True`, in Python), a number, or the text itself. What
+/// comes after it in a sentence or closes the object (`500,`, `500}`) is not part of it.
+Object bareValue(String text) {
+  var end = text.length;
+  while (end > 0 && ',;)}]'.contains(text[end - 1])) {
+    end--;
+  }
+  final value = text.substring(0, end);
+  if (value.length <= 5) {
+    final word = value.toLowerCase();
+    if (word == 'true' || word == 'false') return word == 'true';
+  }
+  return _number.hasMatch(value) ? num.parse(value) : text;
 }
 
 int _skip(String text, int i, int char) {
@@ -67,6 +85,7 @@ class _ObjectText {
       while (i < _text.length && _isName(_text.codeUnitAt(i))) {
         i++;
       }
+      final nameEnd = i;
       final value = _valueOf(start, i);
       // the name last: it is what costs the most, and almost no word in a text is a field
       if (value == null || !_policy.isSecretName(_text.substring(start, i))) continue;
@@ -74,6 +93,7 @@ class _ObjectText {
       final mark = quote < 0 ? '' : _text.substring(value.start, quote + 1);
       final end = _endOf(value, quote);
       if (end == value.start) continue;
+      if (quote < 0 && !_opens(value.start) && !_isSecretValue(start, nameEnd, value.start, end)) continue;
       out
         ..write(_text.substring(from, value.start))
         ..write(mark)
@@ -117,6 +137,13 @@ class _ObjectText {
     return isField ? (start: value, stop: quoted || glued ? ',}] \r\n' : ',}])\r\n') : null;
   }
 
+  // with the value at hand: `true`, `false` and a count of tokens stay
+  bool _isSecretValue(int start, int nameEnd, int value, int end) =>
+      _policy.isSecretName(_text.substring(start, nameEnd), bareValue(_text.substring(value, end)));
+
+  // does a list or an object start at `i`?
+  bool _opens(int i) => _is(i, _openBrace) || _is(i, _openBracket);
+
   // is the character at `i` this one?
   bool _is(int i, int char) => i < _text.length && _text.codeUnitAt(i) == char;
 
@@ -124,7 +151,7 @@ class _ObjectText {
   int _endOf(_Value value, int quote) {
     final start = value.start;
     if (quote >= 0) return _closingQuote(start, quote);
-    if (_is(start, _openBrace) || _is(start, _openBracket)) return _closingBracket(start);
+    if (_opens(start)) return _closingBracket(start);
     var end = start;
     while (end < _text.length && !value.stop.contains(_text[end])) {
       end++;

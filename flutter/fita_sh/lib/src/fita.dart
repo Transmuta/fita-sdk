@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import 'channel_device.dart';
 import 'client.dart';
+import 'config.dart';
 import 'hooks.dart';
 import 'options.dart';
 import 'stack.dart' show withoutCaller;
@@ -95,7 +96,7 @@ abstract final class Fita {
 
   static void _print(Zone self, ZoneDelegate parent, Zone zone, String line) {
     parent.print(zone, line);
-    _client?.log('info', line, null, 'print');
+    _client?.printed(line);
   }
 
   static Future<void> _start(String? key, FitaOptions options) async {
@@ -115,45 +116,71 @@ abstract final class Fita {
     }
   }
 
-  /// A `debug` log.
-  static void debug(String message, [Map<String, Object?>? fields]) => _client?.log('debug', message, fields);
+  /// For the tests: where the warning of a call before `init` goes. Past the app's zone, or it would become a log.
+  @visibleForTesting
+  static void Function(String line) debugWarn = Zone.root.print;
 
-  /// An `info` log.
-  static void info(String message, [Map<String, Object?>? fields]) => _client?.log('info', message, fields);
+  // whether a call before init has already been warned about
+  static bool _early = false;
 
-  /// A `warn` log.
-  static void warn(String message, [Map<String, Object?>? fields]) => _client?.log('warn', message, fields);
+  // The client, for the call of the app's named [what]. Before `init` finishes, what the call gives is lost: it warns,
+  // once.
+  static Client? _use(String what) {
+    final client = _client;
+    if (!_early && (client?.isStarting ?? Config.isEnabled(const FitaOptions(), _defines))) {
+      _early = true;
+      debugWarn(
+        '[fita] $what was called before Fita.init finished: until then, nothing is sent and flags answer the fallback. '
+        'Call it first in main, with the app in appRunner or after an await.',
+      );
+    }
+    return client;
+  }
 
-  /// An `error` log.
-  static void error(String message, [Map<String, Object?>? fields]) => _client?.log('error', message, fields);
+  /// A `debug` log. The [fields] are a map; an error in place of them goes as `error`.
+  static void debug(String message, [Object? fields]) => _use('Fita.debug')?.log('debug', message, fields);
 
-  /// Sends a handled error, with the chain of causes (the error's `cause` field, if it has one) and the stack.
-  /// Returns the event's id (the same one Fita shows), or `null`.
+  /// An `info` log. The [fields] are a map; an error in place of them goes as `error`.
+  static void info(String message, [Object? fields]) => _use('Fita.info')?.log('info', message, fields);
+
+  /// A `warn` log. The [fields] are a map; an error in place of them goes as `error`.
+  static void warn(String message, [Object? fields]) => _use('Fita.warn')?.log('warn', message, fields);
+
+  /// An `error` log. The [fields] are a map; an error in place of them goes as `error`, with its cause and its code:
+  /// `Fita.error('payment failed', e)`.
+  static void error(String message, [Object? fields]) => _use('Fita.error')?.log('error', message, fields);
+
+  /// Sends a handled error, with the chain of causes (the error's `cause` field, if it has one), the errors inside it
+  /// and the stack. Returns the event's id (the same one Fita shows), or `null`. The same error goes only once.
   // never inlined: the stack taken here starts in this function, a single line, which is removed from it
   @pragma('vm:never-inline')
-  static String? captureError(Object error, {StackTrace? stackTrace, Map<String, Object?>? fields}) =>
-      _client?.captureError(error, stackTrace ?? withoutCaller(StackTrace.current), fields);
+  static String? captureError(Object? error, {StackTrace? stackTrace, Map<String, Object?>? fields}) =>
+      _use('Fita.captureError')?.captureError(error, stackTrace ?? withoutCaller(StackTrace.current), fields);
 
   /// Says who the user is, with the [email] and the [company]: the device's anonymous history becomes theirs, and
-  /// the flags are fetched again for them. The email arrives masked in Fita.
-  static void identify(String id, {String? email, String? company}) =>
-      _client?.identify(id, email: email, company: company);
+  /// the flags are fetched again for them. The email arrives masked in Fita. The [id] is a text or a number; with
+  /// nobody signed in (`null`), nothing goes.
+  ///
+  /// The [properties] (`{'plan': 'pro'}`: texts, numbers and booleans) only decide flags; the ones named in
+  /// `keepProperties` are also kept in Fita, on the person's page.
+  static void identify(Object? id, {String? email, String? company, Map<String, Object?>? properties}) =>
+      _use('Fita.identify')?.identify(id, email: email, company: company, properties: properties);
 
   /// An event of the app's own. The `revenue` property, in reais, becomes revenue.
-  static void track(String event, [Map<String, Object?>? properties]) => _client?.track(event, properties);
+  static void track(String event, [Map<String, Object?>? properties]) => _use('Fita.track')?.track(event, properties);
 
   /// A screen view, for what does not go through the `Navigator` (a tab, a step of a form).
-  static void screen(String name) => _client?.screen(name);
+  static void screen(String name) => _use('Fita.screen')?.screen(name);
 
   /// On/off. Answers right away, with the user's flags; before them, the [fallback].
-  static bool flag(String name, bool fallback) => _client?.flag(name, fallback) ?? fallback;
+  static bool flag(String name, bool fallback) => _use('Fita.flag')?.flag(name, fallback) ?? fallback;
 
   /// The variant or the configuration value. Before the flags, the [fallback].
-  static String variant(String name, String fallback) => _client?.variant(name, fallback) ?? fallback;
+  static String variant(String name, String fallback) => _use('Fita.variant')?.variant(name, fallback) ?? fallback;
 
   /// `true` releases Analytics (for an app that started with `consent: FitaConsent.pending`); `false` holds it
   /// again and deletes the device's id, the visit and the saved flags from the device.
-  static void consent(bool granted) => _client?.consent(granted);
+  static void consent(bool granted) => _use('Fita.consent')?.consent(granted);
 
   /// Waits for the user's flags for up to [timeout] (1 s). `true` if they arrived.
   static Future<bool> ready([Duration timeout = const Duration(seconds: 1)]) async =>
@@ -178,7 +205,10 @@ abstract final class Fita {
 
   /// For the tests: forgets the client, so that the next `init` turns on another one.
   @visibleForTesting
-  static void debugReset() => _client = null;
+  static void debugReset() {
+    _client = null;
+    _early = false;
+  }
 
   /// The client that is on, for [FitaBridge] and the tests.
   @visibleForTesting
@@ -190,7 +220,7 @@ abstract final class FitaBridge {
   /// A log that came from another logging system, with its name in `logger`. The message can be the object the app
   /// passed: a map or a list becomes text here, without what cannot go out.
   static void log(String level, Object? message, Map<String, Object?>? fields, String logger) =>
-      Fita.current?.log(level, message, fields, logger);
+      Fita._use('a logger attached to Fita')?.log(level, message, fields, logger);
 
   /// An error that came from another logging system, not handled by the app.
   static String? captureError(Object error, StackTrace? stackTrace, Map<String, Object?>? fields) =>

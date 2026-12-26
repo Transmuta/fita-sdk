@@ -84,6 +84,16 @@ void main() {
     expect(all, contains('"logger":"logging"'));
   });
 
+  test('the stack given with the error goes with it', () async {
+    FitaLogging.attach();
+    final stack = StackTrace.fromString('#0      pay (package:shop/pay.dart:10:5)');
+    Logger('shop').severe('charge failed', StateError('gateway down'), stack);
+    Logger('shop').severe('and a text', 'gateway down', stack);
+    final all = await sent();
+    expect(all, contains('"stack":"#0      pay (package:shop/pay.dart:10:5)"'));
+    expect(all, contains('"error":"gateway down"'));
+  });
+
   test('the password in a map used as the message does not go out', () async {
     FitaLogging.attach();
     Logger('shop').info({'order': 7, 'senha': 'must-not-leak'});

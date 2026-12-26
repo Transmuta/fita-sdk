@@ -1,6 +1,7 @@
 // The queue alone: the wait between attempts, the device's clock changing, the folder that cannot be read, the caps
 // and what the device kept.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -43,6 +44,8 @@ void main() {
     int maxMemory = 1 << 20,
     int maxDisk = 1 << 20,
     Duration interval = Duration.zero,
+    int parallel = 1,
+    Future<SendResult> Function(String body)? answer,
   }) {
     final created = Lane(
       dir: dir,
@@ -51,9 +54,11 @@ void main() {
       maxMemory: maxMemory,
       maxDisk: maxDisk,
       interval: interval,
+      parallel: parallel,
       joiner: (items) => utf8.encode(items.map(utf8.decode).join(',')),
       sender: (body) async {
         sent.add(utf8.decode(body));
+        if (answer != null) return answer(sent.last);
         return answers.isEmpty ? SendResult.sent : answers.removeAt(0);
       },
       onRefused: (status, code) => refused.add('$status $code'),
@@ -184,5 +189,53 @@ void main() {
     l.push(utf8.encode('two'), 1);
     expect(sent, isEmpty);
     expect([for (final f in folder().listSync().cast<File>()) f.readAsStringSync()], ['one']);
+  });
+
+  test('up to four requests at once, and a single one after a failure', () async {
+    final open = <String, Completer<SendResult>>{};
+    final queue = lane(parallel: 4, answer: (body) => (open[body] = Completer()).future);
+    queue.start();
+    for (var i = 0; i < 6; i++) {
+      queue.push(utf8.encode('$i'), 1);
+    }
+    expect(await eventually(() => sent.length == 4), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(sent, ['0', '1', '2', '3']);
+    // the four that failed together count as one failure, and what comes next goes alone
+    final first = Map.of(open);
+    open.clear();
+    for (final request in first.values) {
+      request.complete(_retry);
+    }
+    expect(await eventually(() => open.isNotEmpty), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(open.keys, ['0'], reason: 'one asks whether Fita is back');
+    open.remove('0')!.complete(SendResult.sent);
+    expect(await eventually(() => open.length == 4), isTrue, reason: 'and the others go when it answers');
+    for (final request in open.values.toList()) {
+      request.complete(SendResult.sent);
+    }
+    expect(await eventually(() => sent.length == 10), isTrue);
+    open['5']!.complete(SendResult.sent);
+    expect(await eventually(() => queue.size == 0), isTrue);
+  });
+
+  test('the full device does not delete what is being sent', () async {
+    final open = <String, Completer<SendResult>>{};
+    final queue = lane(dir: tmp, parallel: 2, maxDisk: 6, answer: (body) => (open[body] = Completer()).future);
+    queue.start();
+    queue
+      ..push(utf8.encode('aaa'), 1)
+      ..push(utf8.encode('bbb'), 1);
+    expect(await eventually(() => sent.length == 2), isTrue);
+    queue
+      ..push(utf8.encode('ccc'), 1)
+      ..push(utf8.encode('ddd'), 1);
+    expect(await eventually(() => dropped == 2), isTrue);
+    for (final request in open.values.toList()) {
+      request.complete(SendResult.sent);
+    }
+    expect(await eventually(() => queue.size == 0), isTrue);
+    expect(sent, unorderedEquals(['aaa', 'bbb']));
   });
 }
