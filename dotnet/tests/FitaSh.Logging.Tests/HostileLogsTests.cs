@@ -88,4 +88,22 @@ public sealed class HostileLogs : GlobalClient
         Assert.StartsWith("value {", (string)log["message"]!);
         Assert.Equal("app", log["logger"]);
     }
+
+    [Fact]
+    public void a_line_of_json_becomes_a_log_with_its_own_level_and_fields_in_both()
+    {
+        const string Line = "{\"message\":\"payment queued\",\"severity\":\"warning\",\"gateway\":\"pix\",\"password\":\"abc123\"}";
+        using (var log = new LoggerConfiguration().WriteTo.Fita().CreateLogger()) log.Write(LogEventLevel.Information, "{Line:l}", Line);
+        using (var factory = new LogFactory())
+        {
+            var config = new LoggingConfiguration(factory);
+            config.AddRuleForAllLevels(new FitaTarget());
+            factory.Configuration = config;
+            factory.GetLogger("app").Info(Line);
+        }
+        var logs = Logs();
+        Assert.Equal(2, logs.Count);
+        Assert.All(logs, l => Assert.Equal(("payment queued", "warn", "pix", "[redacted]"), (l["message"], l["level"], l["gateway"], l["password"])));
+        Assert.DoesNotContain("abc123", string.Concat(Ingest.All().Select(r => r.Body)));
+    }
 }

@@ -72,6 +72,28 @@ public static class Bridge
     /// the event id, or <c>null</c>. Never throws.</summary>
     public static string? CaptureUnhandled(Exception error, string mechanism) => Sdk.CaptureUnhandled(error, mechanism);
 
+    /// <summary>The same as <see cref="CaptureUnhandled(Exception, string)"/>, for the error that broke a
+    /// request.</summary>
+    /// <param name="error">The error.</param>
+    /// <param name="mechanism">What caught it.</param>
+    /// <param name="method">The method of the request.</param>
+    /// <param name="route">The route template, <b>never the address</b>; without one, <c>null</c>.</param>
+    public static string? CaptureUnhandled(Exception error, string mechanism, string? method, string? route) =>
+        Sdk.CaptureUnhandled(error, mechanism, method, route);
+
+    /// <summary>A request the app received, until <c>Dispose</c>: its own steps for an error, the device its
+    /// flags are decided for and its route template, read when an event asks for it. Never throws.</summary>
+    /// <param name="userAgent">The request's <c>User-Agent</c>.</param>
+    /// <param name="route">Reads the route template.</param>
+    public static IDisposable OpenRequest(string? userAgent, Func<string?>? route) => Sdk.Request(userAgent, route);
+
+    /// <summary>The property that marks a span <see cref="Ignores"/> leaves out.</summary>
+    public const string IgnoredSpan = "fita.ignored";
+
+    /// <summary>Whether a request is one that becomes neither a trace nor a metric: the health probe, the scrape
+    /// of the metrics or a static file. Never throws.</summary>
+    public static bool Ignores(string? method, string? path) => Sink?.Ignores(method, path) ?? false;
+
     /// <summary>A warning on stderr, once a minute per topic, like the SDK's. Never throws.</summary>
     public static void Warn(string topic, string message) => Sdk.Warn(topic, message);
 
@@ -141,4 +163,14 @@ public interface ISpanSink
 
     /// <summary>A warning on stderr, once a minute per topic.</summary>
     void Warn(string topic, string message);
+
+    /// <summary>Whether a request becomes neither a trace nor a metric.</summary>
+    bool Ignores(string? method, string? path) => false;
+
+    /// <summary>Whether the <c>traceparent</c> goes in a call to this address.</summary>
+    bool Propagates(Uri? url) => false;
+
+    /// <summary>The attributes of a call the app makes, without what can be a secret in the path of its
+    /// address.</summary>
+    Dictionary<string, object?> CleanCall(Dictionary<string, object?> attributes) => attributes;
 }

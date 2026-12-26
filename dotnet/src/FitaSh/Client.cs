@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using FitaSh.Internal;
 
 namespace FitaSh;
@@ -38,6 +39,7 @@ internal sealed class Client
     private readonly Guard _guard;
     private readonly ConfigReader _reader;
     private readonly TimeSpan _metricsInterval;
+    private volatile bool _asked; // Init ran, even if it left the SDK off
     private readonly People _people = new();
     private readonly ExitBudget _exit = new();
     private readonly object _lifeLock = new(); // Init and Close, one at a time
@@ -49,6 +51,8 @@ internal sealed class Client
     private volatile MetricsSender? _metrics;
     private ProcessHooks? _hooks;
     private SpanSink? _sink;
+    private readonly List<IDisposable> _watching = []; // what listens to the app
+    private volatile Heartbeats? _heartbeats;
 
     // From Init on: after Close, a Flush still empties the queues, and flags decide with the last rules.
     private volatile Lanes? _lanes;
@@ -58,16 +62,31 @@ internal sealed class Client
     /// <param name="stderr">Where the warnings go; without it, the process's stderr.</param>
     /// <param name="environment">Reads an environment variable; without it, the process's.</param>
     /// <param name="metricsInterval">The metrics period; without it, one minute.</param>
-    public Client(TextWriter? stderr = null, Func<string, string?>? environment = null, TimeSpan? metricsInterval = null)
+    /// <param name="shortestFlagsInterval">Below this, the flags interval is raised; without it, one
+    /// second.</param>
+    public Client(TextWriter? stderr = null, Func<string, string?>? environment = null, TimeSpan? metricsInterval = null, TimeSpan? shortestFlagsInterval = null)
     {
         _guard = new Guard(stderr);
-        _reader = new ConfigReader(environment ?? Environment.GetEnvironmentVariable, _guard);
+        _reader = new ConfigReader(environment ?? Environment.GetEnvironmentVariable, _guard, shortestFlagsInterval ?? ConfigReader.ShortestFlagsInterval);
         _metricsInterval = metricsInterval ?? Aggregator.Interval;
     }
 
     // ----- turning on and off -----
 
-    public void Init(FitaOptions? options) => _guard.Run("init", () => Start(options ?? new FitaOptions()));
+    public void Init(FitaOptions? options)
+    {
+        _asked = true;
+        _guard.Run("init", () => Start(options ?? new FitaOptions()));
+    }
+
+    /// <summary>Warns once that a call came before <c>Init</c>, and what it gave Fita is lost.</summary>
+    internal void Early(string call)
+    {
+        if (_asked) return;
+        _asked = true;
+        if (_reader.TurnedOff) return;
+        _guard.Warn("early", "Fita." + call + " was used before Fita.Init: until it runs, nothing is sent and flags answer the fallback. Call Fita.Init first, when the app starts.");
+    }
 
     private void Start(FitaOptions o)
     {
@@ -90,6 +109,9 @@ internal sealed class Client
             _hooks = new ProcessHooks((error, mechanism) => CaptureUnhandled(error, mechanism), AtExit);
             if (o.CaptureUnhandled) _hooks.CaptureUnhandled();
             if (o.FlushOnExit) _hooks.FlushOnExit();
+            _heartbeats = new Heartbeats(c, _guard, lanes.Errors);
+            if (c.Breadcrumbs) _watching.Add(new HttpSteps(_people, c.Host, c.FullPaths));
+            AppDomain.CurrentDomain.FirstChanceException += OnThrow;
             _flags.Start();
             if (c.Metrics != MetricsMode.Off)
             {
@@ -98,6 +120,8 @@ internal sealed class Client
             }
         }
     }
+
+    private void OnThrow(object? sender, FirstChanceExceptionEventArgs e) => _people.Throwing(e.Exception);
 
     public bool Ready(TimeSpan? timeout)
     {
@@ -127,6 +151,10 @@ internal sealed class Client
                 _lanes?.Close();
                 _flags?.Close();
                 _hooks?.Remove();
+                AppDomain.CurrentDomain.FirstChanceException -= OnThrow;
+                foreach (var one in _watching) one.Dispose();
+                _watching.Clear();
+                _heartbeats = null;
                 if (_sink is not null) Bridge.DropSink(_sink);
                 _items = null;
                 _config = null;
@@ -146,6 +174,7 @@ internal sealed class Client
     {
         var started = Time.Now;
         var deadline = Time.In(timeout);
+        _items?.SayDropped();
         try
         {
             if (last) _metrics?.Last();
@@ -198,21 +227,26 @@ internal sealed class Client
         _guard.Run("logger", () => _items?.FromLogger(level, message, fields, logger, error, template, quoteStrings));
 
     public string? CaptureError(Exception? error, object? fields) =>
-        error is null ? null : _guard.Run("capture_error", (string?)null, () => _items?.Error(error, fields, true, "generic"));
+        _guard.Run("capture_error", (string?)null, () => _items?.Error(error, fields, true, "generic"));
 
-    internal string? CaptureUnhandled(Exception error, string mechanism) =>
-        _guard.Run("uncaught", (string?)null, () => _items?.Error(error, null, false, mechanism));
+    internal string? CaptureUnhandled(Exception error, string mechanism, string? method = null, string? route = null) =>
+        _guard.Run("uncaught", (string?)null, () => _items?.Error(error, null, false, mechanism, method, route));
 
     /// <summary>A warning on stderr, once a minute per topic.</summary>
     internal void Warn(string topic, string message) => _guard.Warn(topic, message);
 
     // ----- the user and Analytics -----
 
-    public void Identify(string? id, string? email, string? company) => _guard.Run("identify", () =>
+    public void Identify(string? id, Traits? traits) => _guard.Run("identify", () =>
     {
-        if (string.IsNullOrEmpty(id)) return;
-        if (_people.Current() is { } person && person.Id == id) person.Identify(email, company);
-        _items?.Identify(id, email, company);
+        if (Person.IdOf(id) is not { } someone)
+        {
+            _guard.Warn("identify", "Identify needs the user's id: nothing was sent.");
+            return;
+        }
+        var person = Person.Of(traits);
+        if (_people.Current() is { } current && current.Id == someone) current.Identify(person);
+        _items?.Identify(someone, person);
     });
 
     public void Track(string? name, object? properties) => _guard.Run("track", () =>
@@ -220,7 +254,13 @@ internal sealed class Client
         if (!string.IsNullOrEmpty(name)) _items?.Track(name, properties);
     });
 
-    public IDisposable WithUser(string? id) => _people.With(id);
+    public IDisposable WithUser(string? id, Traits? traits = null) => _people.With(id, _guard.Run("with_user", Person.Unknown, () => Person.Of(traits)));
+
+    public IDisposable WithFields(object? fields) => _people.WithFields(fields);
+
+    /// <summary>A request the app received (or the call of a function), until <c>Dispose</c>: its own steps, the
+    /// device it came from and its route.</summary>
+    internal IDisposable Request(string? userAgent, Func<string?>? route) => _people.Request(Device.Of(userAgent), route);
 
     /// <summary>The framework's user in this flow (and in the tasks that start in it), until
     /// <c>Dispose</c>.</summary>
@@ -235,6 +275,14 @@ internal sealed class Client
 
     public string Variant(string name, string fallback) => _guard.Run("variant", fallback, () =>
         _flags?.Decide(name) is { } d ? (d.Kind == "config" ? d.Decision.Value : d.Decision.Variant) : fallback);
+
+    public IReadOnlyDictionary<string, FlagDecision> Flags(bool browser) =>
+        _guard.Run("flags", [], () => _flags?.DecideAll(browser) ?? []);
+
+    // ----- heartbeats -----
+
+    public void Heartbeat(string? slug, HeartbeatStatus status, TimeSpan? duration) =>
+        _guard.Run("heartbeat", () => _heartbeats?.Send(slug, status, duration));
 
     // ----- metrics -----
 
@@ -261,6 +309,7 @@ internal sealed class Client
         {
             if (!_closed) return;
             _closed = false;
+            _asked = false;
             _lanes = null;
             _flags = null;
         }

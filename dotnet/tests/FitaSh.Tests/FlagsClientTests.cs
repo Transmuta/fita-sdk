@@ -167,11 +167,11 @@ public class FlagsFromFita : ClientBase
         Assert.True(c.Ready(Wait));
         using (c.WithUser("u_1"))
         {
-            c.Identify("u_other", "other@example.com", "Other");
-            c.Identify("u_1", "ana@example.com", "Shop X");
+            c.Identify("u_other", new Traits { Email = "other@example.com", Company = "Other" });
+            c.Identify("u_1", new Traits { Email = "ana@example.com", Company = "Shop X" });
             // what came empty does not erase what was there
-            c.Identify("u_1", "", null);
-            c.Identify("", "nobody@example.com", null);
+            c.Identify("u_1", new Traits { Email = "", Company = null });
+            c.Identify("", new Traits { Email = "nobody@example.com", Company = null });
             Assert.Equal(expected, c.Flag("x", !expected));
         }
     }

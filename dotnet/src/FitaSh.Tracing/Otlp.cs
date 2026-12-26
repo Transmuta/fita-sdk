@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using FitaSh.Internal;
-using Cleaning = System.Func<System.Collections.Generic.Dictionary<string, object?>, System.Collections.Generic.Dictionary<string, object?>>;
 
 namespace FitaSh.Tracing;
 
@@ -55,7 +54,7 @@ internal static class Otlp
     }
 
     // The attributes, after redaction.
-    private static List<object?> Attributes(IEnumerable<KeyValuePair<string, object?>> source, Cleaning clean)
+    private static List<object?> Attributes(IEnumerable<KeyValuePair<string, object?>> source, ISpanSink sink, bool call = false)
     {
         var raw = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (k, v) in source)
@@ -63,7 +62,7 @@ internal static class Otlp
             if (k is not null) raw[k] = Plain(v);
         }
         var output = new List<object?>();
-        foreach (var (k, v) in clean(raw))
+        foreach (var (k, v) in sink.Clean(call ? sink.CleanCall(raw) : raw))
         {
             if (Value(v) is { } value) output.Add(new Dictionary<string, object?> { ["key"] = k, ["value"] = value });
         }
@@ -72,11 +71,11 @@ internal static class Otlp
 
     // A loose text (the name of the span, which an instrumentation may build with the URL) with the same
     // redaction.
-    private static string Text(string value, Cleaning clean) =>
-        clean(new() { ["m"] = value }).GetValueOrDefault("m") as string ?? "";
+    private static string Text(string value, ISpanSink sink) =>
+        sink.Clean(new() { ["m"] = value }).GetValueOrDefault("m") as string ?? "";
 
     // The span, or null when a defect in it does not let it be converted: the others in the request carry on.
-    private static Dictionary<string, object?>? Span(Activity s, Cleaning clean)
+    private static Dictionary<string, object?>? Span(Activity s, ISpanSink sink)
     {
         try
         {
@@ -85,18 +84,18 @@ internal static class Otlp
             {
                 ["traceId"] = s.TraceId.ToHexString(),
                 ["spanId"] = s.SpanId.ToHexString(),
-                ["name"] = Text(s.DisplayName, clean),
+                ["name"] = Text(s.DisplayName, sink),
                 ["kind"] = (long)s.Kind + 1,
                 ["startTimeUnixNano"] = Nanos(start),
                 ["endTimeUnixNano"] = Nanos(start + s.Duration),
-                ["attributes"] = Attributes(s.TagObjects.Where(t => t.Key is not (LegacyStatus or LegacyDescription)), clean),
+                ["attributes"] = Attributes(s.TagObjects.Where(t => t.Key is not (LegacyStatus or LegacyDescription)), sink, s.Kind == ActivityKind.Client),
                 ["events"] = s.Events.Select(e => (object?)new Dictionary<string, object?>
                 {
                     ["timeUnixNano"] = Nanos(e.Timestamp.UtcDateTime),
-                    ["name"] = Text(e.Name, clean),
-                    ["attributes"] = Attributes(e.Tags, clean),
+                    ["name"] = Text(e.Name, sink),
+                    ["attributes"] = Attributes(e.Tags, sink),
                 }).ToList(),
-                ["status"] = Status(s, clean),
+                ["status"] = Status(s, sink),
             };
             if (s.ParentSpanId != default) output["parentSpanId"] = s.ParentSpanId.ToHexString();
             return output;
@@ -108,7 +107,7 @@ internal static class Otlp
     }
 
     // The span's status; older instrumentations marked it by attribute.
-    private static Dictionary<string, object?> Status(Activity s, Cleaning clean)
+    private static Dictionary<string, object?> Status(Activity s, ISpanSink sink)
     {
         var status = new Dictionary<string, object?>
         {
@@ -120,15 +119,15 @@ internal static class Otlp
             },
         };
         var description = s.StatusDescription ?? s.GetTagItem(LegacyDescription) as string;
-        if (!string.IsNullOrEmpty(description)) status["message"] = Text(description, clean);
+        if (!string.IsNullOrEmpty(description)) status["message"] = Text(description, sink);
         return status;
     }
 
     /// <summary>One <c>resourceSpans</c> with the spans, grouped by instrumentation scope.</summary>
-    public static string ResourceSpans(IEnumerable<Activity> spans, Dictionary<string, object?> resource, Cleaning clean)
+    public static string ResourceSpans(IEnumerable<Activity> spans, Dictionary<string, object?> resource, ISpanSink sink)
     {
         var scopes = spans
-            .Select(s => (s.Source, Span: Span(s, clean)))
+            .Select(s => (s.Source, Span: Span(s, sink)))
             .Where(x => x.Span is not null)
             .GroupBy(x => (x.Source.Name, x.Source.Version))
             .Select(group =>
@@ -140,7 +139,7 @@ internal static class Otlp
             .ToList();
         return Bridge.WriteJson(new Dictionary<string, object?>
         {
-            ["resource"] = new Dictionary<string, object?> { ["attributes"] = Attributes(resource, clean) },
+            ["resource"] = new Dictionary<string, object?> { ["attributes"] = Attributes(resource, sink) },
             ["scopeSpans"] = scopes,
         });
     }

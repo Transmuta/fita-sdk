@@ -10,18 +10,20 @@ namespace FitaSh;
 /// <remarks>
 /// Every log, error, event and span goes through here before it gets into the queue. Two layers:
 /// <list type="bullet">
-/// <item><b>always hidden</b>, with no option to turn it off: passwords, secrets, tokens, API keys, private
-/// keys, credentials, <c>authorization</c>, cookies and CSRF, by the field name, and, in the middle of any
-/// text, the <c>Bearer …</c>, a JWT, the value of a URL parameter with a secret name (<c>?token=…</c>) and
-/// that of the field of an object the app wrote in the text (the <c>ToString</c> of a record, a JSON);</item>
-/// <item><b>hidden by default</b>: CPF, CNPJ, card and CVV numbers, by the field name and by the format in
-/// any text (a card that passes Luhn, a CPF and a CNPJ with the right check digits). <c>Allow</c> lets an
-/// exact name through, and <c>Patterns = false</c> turns off the search by format.</item>
+/// <item><b>credentials</b>: passwords, secrets, tokens, API keys, private keys, credentials,
+/// <c>authorization</c>, cookies and CSRF, by the field name, and, in the middle of any text, the
+/// <c>Bearer …</c>, a JWT, the value of a URL parameter with a secret name (<c>?token=…</c>) and that of the
+/// field of an object the app wrote in the text (the <c>ToString</c> of a record, a JSON);</item>
+/// <item><b>personal data</b>: CPF, CNPJ, card and CVV numbers, by a whole word of the field name and by the
+/// format in any text (a card that passes Luhn, a CPF and a CNPJ with the right check digits).
+/// <c>Patterns = false</c> turns off the search by format.</item>
 /// </list>
+/// What cannot be a secret stays: <c>true</c>, <c>false</c> and a count of tokens. <c>Allow</c> lets any exact
+/// name through, credentials included, with a warning; a <c>Bearer</c> and a JWT never go out.
 /// The field name goes through the same redaction as text, and the search is linear in its size. The name is
 /// compared ignoring case, <c>-</c> and <c>_</c>. The size is limited: text up to 32,768 characters, 10
-/// levels, 200 fields per object (in a log, not counting the ones the SDK itself sets) and 100 items per list
-/// (<c>contract/redact.json</c>).
+/// levels, 200 fields per object (in a log, not counting the ones the SDK itself sets), 100 items per list and
+/// 50,000 objects in all (<c>contract/redact.json</c>).
 /// </remarks>
 internal static partial class Redact
 {
@@ -35,6 +37,7 @@ internal static partial class Redact
     public const int MaxKeys = 200;
     private const int MaxDepth = 10;
     private const int MaxItems = 100;
+    private const int MaxObjects = 50_000;
 
     /// <summary>
     /// A copy of the value that can become JSON, already without what cannot go out. Never throws: what

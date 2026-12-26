@@ -1,12 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace FitaSh;
 
 /// <summary>
 /// The answer of <c>Fita.Flag</c> and <c>Fita.Variant</c>: decides right away, with the rules in memory,
-/// keeps the variant in the user and in the trace's span, and counts the exposure once per flag and user
-/// every 24 h.
+/// keeps the variant in the user and in the trace's span, and counts the exposure once per flag, user and
+/// variant every 24 h.
 /// </summary>
 /// <param name="c">The configuration.</param>
 /// <param name="guard">The warnings.</param>
@@ -48,19 +49,51 @@ internal sealed class FlagsClient(Config c, Guard guard, People people, Action<s
     {
         if (name is null || _rules.Find(name) is not { } flag) return null;
         var person = people.Current();
-        var context = person?.FlagContext() ?? [];
-        var fromCohort = person is not null && Flags.CitesCohort(flag) ? _cohorts.Find(name, person.Id, context) : null;
-        var decision = fromCohort ?? Flags.Evaluate(flag, context);
+        var (decision, final) = Decide(name, flag, Context(person));
         var variant = decision.Variant;
         person?.SetFlag(name, variant);
         ActiveSpan.Tag("flag." + name, variant);
-        if (person is not null && !_closed && FirstIn24Hours(name, person.Id)) expose(name, variant, person.Id);
+        // an answer about to change does not count: the experiment would keep the user in the wrong variant
+        if (person is not null && final && !_closed && FirstIn24Hours(name, person.Id, variant)) expose(name, variant, person.Id);
         return (decision, flag.GetValueOrDefault("kind") as string);
     }
 
-    private bool FirstIn24Hours(string flag, string id)
+    /// <summary>Every flag decided for the current user, without counting the exposure.</summary>
+    /// <param name="browser">Only those Fita marks for the browser.</param>
+    public Dictionary<string, FlagDecision> DecideAll(bool browser)
     {
-        var key = flag + "\0" + id;
+        var output = new Dictionary<string, FlagDecision>(StringComparer.Ordinal);
+        var all = _rules.All;
+        if (browser && all.Count > 0 && all.All(flag => !flag.ContainsKey("client_side")))
+        {
+            guard.Warn("flags:browser", "this Fita does not say which flags the browser may see: GetBrowserFlags gives none, so that no flag meant for the server shows in the page.");
+            return output;
+        }
+        var context = Context(people.Current());
+        foreach (var flag in all)
+        {
+            if (browser && flag.GetValueOrDefault("client_side") is not true) continue;
+            var name = (string)flag["key"]!;
+            var (variant, value) = Decide(name, flag, context).Decision;
+            output[name] = new FlagDecision(variant, value);
+        }
+        return output;
+    }
+
+    private Dictionary<string, object?> Context(Scope? person) =>
+        (person?.Person ?? Person.Unknown).FlagContext(person?.Id, people.Around?.Device);
+
+    // The decision, and whether it is the one that stays: not while Fita has not said the user's cohorts.
+    private (Decision Decision, bool Final) Decide(string name, IReadOnlyDictionary<string, object?> flag, Dictionary<string, object?> context)
+    {
+        if (!context.ContainsKey("id") || !Flags.CitesCohort(flag)) return (Flags.Evaluate(flag, context), true);
+        var (known, fromCohort) = _cohorts.Find(name, context);
+        return (fromCohort ?? Flags.Evaluate(flag, context), known);
+    }
+
+    private bool FirstIn24Hours(string flag, string id, string variant)
+    {
+        var key = flag + "\0" + id + "\0" + variant;
         var now = Time.Now;
         lock (_lock)
         {

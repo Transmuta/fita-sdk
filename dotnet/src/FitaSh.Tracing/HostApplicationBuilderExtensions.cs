@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,15 +22,32 @@ namespace FitaSh;
 /// </example>
 public static class FitaTracingHostExtensions
 {
-    /// <summary>What .NET itself already measures with <c>Activity</c>, without an instrumentation package:
-    /// the requests that come into ASP.NET Core and the ones that go out through <c>HttpClient</c>.</summary>
-    public static readonly string[] Sources = ["Microsoft.AspNetCore", "System.Net.Http"];
+    // the spans of Fita.Span
+    internal const string SdkSource = "FitaSh";
+
+    /// <summary>What already measures itself with <c>Activity</c>, without an instrumentation package: the
+    /// requests that come into ASP.NET Core, the ones that go out through <c>HttpClient</c> and the libraries
+    /// that carry their own (Npgsql, MySqlConnector, MongoDB, RabbitMQ and MassTransit), besides
+    /// <see cref="Fita.Span(string, Action, object?)"/>.</summary>
+    public static readonly string[] Sources =
+    [
+        "Microsoft.AspNetCore",
+        "System.Net.Http",
+        SdkSource,
+        "Npgsql",
+        "MySqlConnector",
+        "MongoDB.Driver",
+        "RabbitMQ.Client.Publisher",
+        "RabbitMQ.Client.Subscriber",
+        "MassTransit",
+    ];
 
     /// <summary>
     /// Sets up a <c>TracerProvider</c> with the <see cref="Sources"/> and Fita's processor, and shuts it down
     /// when the host stops (the traces still waiting are decided and go into the queue). An app that already
     /// sets up its own OpenTelemetry uses <c>.AddFita()</c> on the <c>TracerProviderBuilder</c>, and not
-    /// this: one Fita processor per process.
+    /// this: one Fita processor per process. The <c>traceparent</c> goes only in the <c>HttpClient</c> calls to
+    /// the addresses in <see cref="FitaOptions.TracePropagationTargets"/>; a queue's message always carries it.
     /// </summary>
     /// <param name="builder">The app's builder (<c>WebApplication.CreateBuilder</c>,
     /// <c>Host.CreateApplicationBuilder</c>).</param>
@@ -69,6 +87,7 @@ public static class FitaTracingHostExtensions
             }
             processor = new FitaProcessor(sampleRate);
             provider = processor.AddTo(tracing).Build();
+            if (processor.IsActive) DistributedContextPropagator.Current = new FitaPropagator(DistributedContextPropagator.Current);
         }
         catch (Exception error)
         {
@@ -90,6 +109,7 @@ public static class FitaTracingHostExtensions
         {
             try
             {
+                FitaPropagator.Remove();
                 provider?.Dispose();
             }
             catch (Exception)

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using FitaSh.Internal;
 
 namespace FitaSh;
@@ -13,7 +14,11 @@ namespace FitaSh;
 /// never reaches the app.</remarks>
 internal static class ActiveSpan
 {
-    private static Activity? Current()
+    /// <summary>Where the spans of <c>Fita.Span</c> come from; <c>FitaSh.Tracing</c> listens to it.</summary>
+    public static readonly ActivitySource Source = new("FitaSh", Fita.Version);
+
+    /// <summary>The active span, with Fita's tracing on.</summary>
+    public static Activity? Current()
     {
         if (Bridge.Tracing is null) return null;
         var span = Activity.Current;
@@ -21,8 +26,11 @@ internal static class ActiveSpan
     }
 
     /// <summary>The ids of the active span, or <c>null</c>.</summary>
-    public static (string TraceId, string SpanId)? Ids() =>
-        Current() is { } span ? (span.TraceId.ToHexString(), span.SpanId.ToHexString()) : null;
+    public static (string TraceId, string SpanId)? Ids() => Ids(Current());
+
+    /// <summary>The ids of a span, or <c>null</c> without one.</summary>
+    public static (string TraceId, string SpanId)? Ids(Activity? span) =>
+        span is null ? null : (span.TraceId.ToHexString(), span.SpanId.ToHexString());
 
     /// <summary>Marks the active span and the root span of this process (the request), which is where Fita
     /// counts the user and the variant.</summary>
@@ -49,22 +57,26 @@ internal static class ActiveSpan
         }
     }
 
-    /// <summary>Marks the active span with the error: its trace goes whole, even when it was not
+    /// <summary>Marks the span with the error, once: its trace goes whole, even when it was not
     /// sampled.</summary>
-    public static void RecordError(Exception error)
+    public static void RecordError(Activity? span, Exception error)
     {
         try
         {
-            var span = Current();
             if (span is not { IsAllDataRequested: true }) return;
             var message = Errors.Message(error);
+            span.SetStatus(ActivityStatusCode.Error, message);
+            // a Fita.Span around the CaptureError sees the same error
+            foreach (var known in span.EnumerateEvents())
+            {
+                if (known.Name == "exception" && known.Tags.Any(tag => tag.Key == "exception.message" && message.Equals(tag.Value))) return;
+            }
             span.AddEvent(new ActivityEvent("exception", tags: new ActivityTagsCollection
             {
                 ["exception.type"] = Errors.TypeName(error),
                 ["exception.message"] = message,
                 ["exception.stacktrace"] = Errors.StackText(error),
             }));
-            span.SetStatus(ActivityStatusCode.Error, message);
         }
         catch (Exception)
         {

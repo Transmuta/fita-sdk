@@ -25,6 +25,10 @@ internal static class RequestSpan
         }
     }
 
+    /// <summary>Marks the span as one that does not go to Fita, and neither does what it starts. It stays the
+    /// same for the app's own OpenTelemetry.</summary>
+    public static void Ignore(Activity? span) => span?.SetCustomProperty(Bridge.IgnoredSpan, true);
+
     /// <summary>The name and the attributes, in OpenTelemetry's conventions, without the query (a secret in
     /// the URL does not go out) and without replacing what the app's instrumentation has already set. A 5xx
     /// is an error.</summary>

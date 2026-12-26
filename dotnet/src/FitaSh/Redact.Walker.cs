@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Net;
 
 namespace FitaSh;
@@ -15,6 +16,7 @@ internal static partial class Redact
     // uncounted says which fields of the outer object do not count towards the limit; null: they all count.
     private sealed class Walker(Policy policy, Func<string, bool>? uncounted)
     {
+        private int _objects;
         private readonly HashSet<object> _seen = new(ReferenceEqualityComparer.Instance);
 
         // Simple values first; the rest counts for the depth and for the cycle.
@@ -64,6 +66,9 @@ internal static partial class Redact
             }
             if (depth >= MaxDepth) return "[…]";
             if (!_seen.Add(v)) return "[circular]";
+            // within the other limits, a dozen objects that all point to each other would take hundreds of
+            // millions of steps, with the app stopped
+            if (++_objects > MaxObjects) return "[…]";
             try
             {
                 switch (v)
@@ -75,7 +80,10 @@ internal static partial class Redact
                     case Memory<byte> mem:
                         return "[" + mem.Length.ToString(CultureInfo.InvariantCulture) + " bytes]";
                     case Exception error:
-                        return Walk(Errors.Describe(error), depth);
+                        return Map(Errors.Describe(error), depth);
+                    case IQueryable:
+                        // reading it runs the query, which is the app's to run
+                        return "[query]";
                     case IDictionary or IEnumerable<KeyValuePair<string, object?>> or IEnumerable<KeyValuePair<string, string?>>:
                         return Map(v, depth);
                     case IEnumerable items when HoldsPairs(v):
@@ -104,7 +112,7 @@ internal static partial class Redact
             foreach (var (key, val) in Entries(v, free is null ? MaxKeys : int.MaxValue, static (p, owner) => p.GetValue(owner)))
             {
                 if (free is not null && !free(key) && ++counted > MaxKeys) continue;
-                var clean = policy.IsSecretName(key) ? Redacted : Walk(val, depth + 1);
+                var clean = policy.IsSecretName(key, val) ? Redacted : Walk(val, depth + 1);
                 // the name is app text as much as the value is
                 if (!ReferenceEquals(clean, Missing)) output[Text(key, policy)] = clean;
             }

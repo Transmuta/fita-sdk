@@ -10,6 +10,7 @@ namespace FitaSh;
 /// </summary>
 internal sealed class Lanes
 {
+    private const int ErrorsAtOnce = 20;
     private readonly Lane[] _all;
 
     public Lanes(Config c, Guard guard)
@@ -17,7 +18,7 @@ internal sealed class Lanes
         var batch = c.Batch;
         var quarter = c.BufferBytes / 4;
 
-        Lane Build(string name, string what, string path, int maxItems, int maxBytes, int buffer, TimeSpan interval, Func<Key, Dictionary<string, string>> headers, Func<List<byte[]>, byte[]> body) => new(
+        Lane Build(string name, string what, string path, int maxItems, int maxBytes, int buffer, TimeSpan interval, Func<Key, Dictionary<string, string>> headers, Func<List<byte[]>, byte[]> body, int parallel = 1) => new(
             name,
             maxItems,
             maxBytes,
@@ -25,11 +26,13 @@ internal sealed class Lanes
             interval,
             items => ActiveSpan.Untraced(() => Http.Send(c.Host + path, headers(c.Key), body(items))),
             (status, code) => guard.WarnRefused(what, status, code),
-            n => guard.Warn("dropped:" + what, "the " + what + " queue is full (is Fita not responding?): " + n + " items dropped, lowest level first."));
+            n => guard.Warn("dropped:" + what, "the " + what + " queue is full (is Fita not responding?): " + n + " items dropped, lowest level first."),
+            parallel);
 
         Logs = Build("logs", "logs", "/v1/logs", batch.MaxItems, batch.MaxBytes, c.BufferBytes, batch.Interval, Headers.Bearer, Payload.List);
-        // one error per envelope, and right away
-        Errors = Build("errors", "errors", "/api/1/envelope/", 1, Batching.Default.MaxBytes, quarter, TimeSpan.Zero, Headers.Sentry, items => items[0]);
+        // one error per envelope, and right away; Fita answers each one only once it is stored, about a second
+        // later, and one at a time a burst would still be in the queue when the process ends
+        Errors = Build("errors", "errors", "/api/1/envelope/", 1, Batching.Default.MaxBytes, quarter, TimeSpan.Zero, Headers.Sentry, items => items[0], ErrorsAtOnce);
         Events = Build("events", "events", "/v1/events", batch.MaxItems, batch.MaxBytes, quarter, batch.Interval, Headers.Bearer, Payload.List);
         // each item of the traces is already a resourceSpans of up to 100 spans
         Traces = Build("traces", "traces", "/v1/traces", Math.Min(100, batch.MaxItems), batch.MaxBytes, quarter, batch.Interval, Headers.Bearer, items => Payload.Join("{\"resourceSpans\":[", items, "]}"));

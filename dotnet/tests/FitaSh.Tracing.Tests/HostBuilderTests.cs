@@ -27,7 +27,7 @@ namespace FitaSh.Tracing.Tests;
 /// own), with the SDK's global client: <c>builder.AddFita()</c>, the configuration, the user of
 /// <c>HttpContext.User</c>, the error only once and <c>builder.AddFitaTracing()</c>.</summary>
 [Collection("bridge")]
-public sealed class HostBuilder : IDisposable
+public sealed partial class HostBuilder : IDisposable
 {
     private readonly FakeIngest _ingest = new();
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("fita-app-");
@@ -505,7 +505,7 @@ public sealed class HostBuilder : IDisposable
     {
         await using (var app = await Start(Settings(new() { ["SampleRate"] = 0 }), b =>
         {
-            b.AddFita();
+            b.AddFita(o => o.TracePropagationTargets = ["127.0.0.1"]);
             b.AddFitaTracing();
         }, app =>
         {

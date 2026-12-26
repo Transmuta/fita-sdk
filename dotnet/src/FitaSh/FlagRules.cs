@@ -38,12 +38,14 @@ internal sealed class FlagRules
     /// <summary>The rules of a flag, or <c>null</c>.</summary>
     public IReadOnlyDictionary<string, object?>? Find(string name) => _rules.GetValueOrDefault(name);
 
+    /// <summary>The rules of every flag.</summary>
+    public IReadOnlyCollection<IReadOnlyDictionary<string, object?>> All => _rules.Values;
+
     /// <summary>Waits for the first answer for up to <paramref name="timeout"/>. <c>true</c> if it
     /// arrived.</summary>
     public bool Wait(TimeSpan timeout) => _loaded.Task.Wait(Time.WaitMillis(timeout));
 
     // Fetches the rules and says how long to wait until the next time.
-    [SuppressMessage("Security", "CA5394", Justification = "The randomness only spreads out when the question is asked; nothing depends on it being secret.")]
     private TimeSpan Fetch()
     {
         try
@@ -59,7 +61,13 @@ internal sealed class FlagRules
             }
             if (status is >= 200 and < 300)
             {
-                _rules = Read(body);
+                if (Read(Json.Parse(body)) is not { } rules)
+                {
+                    // the last ones stay, and without the ETag: a 304 would keep these out forever
+                    _guard.Warn("flags:schema", "Fita sent the flag rules in a format this version of the SDK does not know: the last ones it understood stay. Update the FitaSh package.");
+                    return NextFetch();
+                }
+                _rules = rules;
                 _etag = etag;
             }
             else if (status != 304)
@@ -68,8 +76,7 @@ internal sealed class FlagRules
             }
             _backoff = TimeSpan.Zero;
             _loaded.TrySetResult();
-            // with a 10% jitter, so that the app's processes do not all ask at once
-            return TimeSpan.FromMilliseconds(Math.Min(int.MaxValue, _config.FlagsInterval.TotalMilliseconds * (0.9 + Random.Shared.NextDouble() * 0.2)));
+            return NextFetch();
         }
         catch (Exception)
         {
@@ -78,10 +85,17 @@ internal sealed class FlagRules
         }
     }
 
-    private static Dictionary<string, IReadOnlyDictionary<string, object?>> Read(byte[] body)
+    // With a 10% jitter, so that the app's processes do not all ask at once.
+    [SuppressMessage("Security", "CA5394", Justification = "The randomness only spreads out when the question is asked; nothing depends on it being secret.")]
+    private TimeSpan NextFetch() => _config.FlagsInterval * (0.9 + Random.Shared.NextDouble() * 0.2);
+
+    /// <summary>The flags of an answer, or <c>null</c> when its format is not one the SDK knows
+    /// (<c>contract/flag_rules.json</c>).</summary>
+    internal static Dictionary<string, IReadOnlyDictionary<string, object?>>? Read(object? body)
     {
+        if (body is not IReadOnlyDictionary<string, object?> answer || (answer.TryGetValue("schema", out var schema) && schema is not 1L)) return null;
         var rules = new Dictionary<string, IReadOnlyDictionary<string, object?>>(StringComparer.Ordinal);
-        if (Json.Parse(body) is IReadOnlyDictionary<string, object?> answer && answer.GetValueOrDefault("flags") is IReadOnlyList<object?> list)
+        if (answer.GetValueOrDefault("flags") is IReadOnlyList<object?> list)
         {
             foreach (var item in list)
             {

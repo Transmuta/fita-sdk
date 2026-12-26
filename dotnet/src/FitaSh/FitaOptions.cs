@@ -9,7 +9,9 @@ namespace FitaSh;
 /// <summary>
 /// The configuration of <c>Fita.Init</c>. The environment variables (<c>FITA_KEY</c>, <c>FITA_HOST</c>,
 /// <c>FITA_REGION</c>, <c>FITA_SERVICE</c>, <c>FITA_ENV</c>, <c>FITA_RELEASE</c>, <c>FITA_LOG_LEVEL</c>,
-/// <c>FITA_SAMPLE_RATE</c>, <c>FITA_METRICS</c> and <c>FITA_ENABLED</c>) win over what comes here. In ASP.NET
+/// <c>FITA_SAMPLE_RATE</c>, <c>FITA_METRICS</c>, <c>FITA_TRACE_PROPAGATION_TARGETS</c>,
+/// <c>FITA_TRACE_ROUTINE</c>, <c>FITA_IGNORE_STATIC_ASSETS</c> and <c>FITA_ENABLED</c>) win over what comes
+/// here; <c>FITA_IGNORE_PATHS</c> adds to it. In ASP.NET
 /// Core, <c>builder.AddFita()</c> also reads the <c>Fita</c> section of <c>appsettings.json</c>.
 /// </summary>
 public sealed class FitaOptions
@@ -98,8 +100,52 @@ public sealed class FitaOptions
     /// last.</summary>
     public int? BufferBytes { get; set; }
 
-    /// <summary>How often the flag rules are fetched (30 s).</summary>
+    /// <summary>How often the flag rules are fetched (30 s), between 1 s and 1 h.</summary>
     public TimeSpan? FlagsInterval { get; set; }
+
+    /// <summary>The cap on logs: a loop that logs without stopping does not spend the plan's GB. What goes over
+    /// it is dropped, and a <c>warn</c> log says how many.</summary>
+    public BurstOptions Burst { get; set; } = new();
+
+    /// <summary>Errors that are not sent: a text that appears in the message or in <c>Type: message</c>, with
+    /// the same case.</summary>
+    public IList<string> IgnoreErrors { get; set; } = new List<string>();
+
+    /// <summary>Errors that are not sent, by a regular expression over the message or
+    /// <c>Type: message</c>.</summary>
+    public IList<Regex> IgnoreErrorPatterns { get; set; } = new List<Regex>();
+
+    /// <summary>The last steps of the request go with an error: its logs and the calls it made through
+    /// <c>HttpClient</c>. On by default.</summary>
+    public bool Breadcrumbs { get; set; } = true;
+
+    /// <summary>Keeps the whole path of the address of each call, in the steps and in the spans. Without this,
+    /// the parts that look like a token, a key, an email or an id are hidden.</summary>
+    public bool BreadcrumbFullPaths { get; set; }
+
+    /// <summary>The user's properties that are also kept in Fita. The others only decide the
+    /// flags.</summary>
+    public IList<string> KeepProperties { get; set; } = new List<string>();
+
+    /// <summary>More paths that become neither a trace nor a request metric, besides <c>/health</c>,
+    /// <c>/healthz</c>, <c>/ready</c>, <c>/readyz</c>, <c>/livez</c> and <c>/metrics</c>.</summary>
+    public IList<string> IgnorePaths { get; set; } = new List<string>();
+
+    /// <summary><c>true</c> traces and measures those paths too.</summary>
+    public bool TraceRoutine { get; set; }
+
+    /// <summary>A <c>GET</c> to a static file becomes neither a trace nor a request metric. On by
+    /// default.</summary>
+    public bool IgnoreStaticAssets { get; set; } = true;
+
+    /// <summary>Who gets the <c>traceparent</c> in the app's HTTP calls, with <c>AddFitaTracing</c>: hosts
+    /// (<c>api.example.com</c>, <c>localhost:3001</c>), <c>*.example.com</c>, beginnings of a URL or
+    /// <c>*</c>. None by default: name your own services, so that the trace continues in them.</summary>
+    public IList<string> TracePropagationTargets { get; set; } = new List<string>();
+
+    /// <summary>The same as <see cref="TracePropagationTargets"/>, by a regular expression over the whole
+    /// URL.</summary>
+    public IList<Regex> TracePropagationPatterns { get; set; } = new List<Regex>();
 }
 
 /// <summary>The sending batch. The defaults are the limits: 1 s, 500 items and 1 MB. A value outside the
@@ -116,10 +162,20 @@ public sealed class BatchOptions
     public int? MaxBytes { get; set; }
 }
 
+/// <summary>The cap on logs. Those at <c>warn</c> and above count apart, so that a flood of <c>info</c> does
+/// not take them out.</summary>
+public sealed class BurstOptions
+{
+    /// <summary>How many logs go out in a period (10,000); <c>0</c> turns the cap off.</summary>
+    public int? Max { get; set; }
+
+    /// <summary>The period (5 s).</summary>
+    public TimeSpan? Period { get; set; }
+}
+
 /// <summary>
 /// Redaction (https://fita.sh/docs/sdk, "What never leaves the app"). Passwords, tokens, keys,
-/// <c>authorization</c> and cookies always become <c>[redacted]</c>, with no option to release them; so do
-/// CPF, CNPJ and card numbers, by default.
+/// <c>authorization</c>, cookies, CPF, CNPJ and card numbers become <c>[redacted]</c>.
 /// </summary>
 public sealed class RedactOptions
 {
@@ -130,8 +186,8 @@ public sealed class RedactOptions
     /// <summary>More fields to hide, by a regular expression on the name.</summary>
     public IList<Regex> FieldPatterns { get; set; } = new List<Regex>();
 
-    /// <summary>Exact names that may go out, among the ones hidden by default (CPF, card…). Credentials never
-    /// go out, not even from here.</summary>
+    /// <summary>Exact names that may go out (<c>token_count</c>, <c>cpf</c>). With the name of a credential, its
+    /// value goes out in the clear, and the SDK warns.</summary>
     public IList<string> Allow { get; set; } = new List<string>();
 
     /// <summary><c>false</c> turns off the search for card, CPF and CNPJ numbers in text. A secret in a URL

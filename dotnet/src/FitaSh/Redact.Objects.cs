@@ -7,7 +7,7 @@ namespace FitaSh;
 /// Password = x, Id = 7 }</c>), a <c>JsonSerializer.Serialize</c> in the message, the dump another language
 /// wrote.</summary>
 /// <remarks>The field name is there, in the middle of the text, and the value disappears by the same rule as
-/// fields (<see cref="Policy.IsSecretName"/>). The rule is the one in <c>contract/redact.json</c>, under
+/// fields (<see cref="Policy.IsSecretName(string)"/>). The rule is the one in <c>contract/redact.json</c>, under
 /// <c>objects_about</c>. It is a single pass, forward, without regular expressions: the cost is linear in a
 /// text that comes from outside.</remarks>
 internal static partial class Redact
@@ -30,8 +30,10 @@ internal static partial class Redact
             var start = i;
             while (i < text.Length && IsName(text[i])) i++;
             // the name last: it is what costs the most, and almost no word in a text is a field
-            if (FindValue(text, start, i) is not { } value || !policy.IsSecretName(text[start..i])) continue;
-            var (end, hidden) = HideValue(text, value);
+            if (FindValue(text, start, i) is not { } value) continue;
+            var name = text[start..i];
+            if (!policy.IsSecretName(name)) continue;
+            var (end, hidden) = HideValue(text, value, name, policy);
             if (end == value.Start) continue;
             output ??= new StringBuilder(text.Length);
             output.Append(text, from, value.Start - from).Append(hidden);
@@ -75,8 +77,9 @@ internal static partial class Redact
         return opened || QuoteAt(text, value) >= 0 ? new(value, ",}])\r\n") : null;
     }
 
-    // Where the value ends and what goes in its place.
-    private static (int End, string Hidden) HideValue(string text, FieldValue value)
+    // Where the value ends and what goes in its place; it ends where it starts when it cannot be a secret
+    // (true, a count of tokens).
+    private static (int End, string Hidden) HideValue(string text, FieldValue value, string name, Policy policy)
     {
         var start = value.Start;
         var quote = QuoteAt(text, start);
@@ -91,7 +94,7 @@ internal static partial class Redact
         var length = text.AsSpan(start).IndexOfAny(value.Stop);
         var end = length < 0 ? text.Length : start + length;
         while (end > start && text[end - 1] == ' ') end--;
-        return (end, Redacted);
+        return (policy.IsSecretField(name, text.AsSpan(start, end - start)) ? end : start, Redacted);
     }
 
     private static bool IsName(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_';

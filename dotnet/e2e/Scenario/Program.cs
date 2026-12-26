@@ -6,10 +6,10 @@
 // HttpContext.User, without WithUser.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FitaSh;
 using Microsoft.AspNetCore.Builder;
@@ -39,15 +39,14 @@ void Expect(string what, object? got, object? want)
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = AppContext.BaseDirectory });
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 
-// turns the SDK on with nothing in the code: ILogger, each request's error and the logged-in user go by themselves
-builder.AddFita();
+// turns the SDK on: ILogger, each request's error and the logged-in user go by themselves. In the code, only a name
+// that looks like a credential's and isn't one: the app lets it through (contract/redact.json, version 2)
+builder.AddFita(o => o.Redact.Allow.Add("token_count"));
 Expect("flag before the rules", Fita.Flag("new-checkout", false), false);
 Expect("ready", Fita.Ready(TimeSpan.FromSeconds(5)), true);
 
-// traces in one step: what .NET itself already measures (ASP.NET Core and HttpClient), and the app's
-// ActivitySource, .NET's own tracing API
-var source = new ActivitySource("scenario");
-builder.AddFitaTracing(t => t.AddSource(source.Name));
+// traces in one step: what .NET itself already measures (ASP.NET Core and HttpClient) and Fita.Span
+builder.AddFitaTracing();
 
 var app = builder.Build();
 
@@ -77,16 +76,25 @@ app.MapGet("/v1/{step}", (string step, ILogger<Checkout> log) =>
     // an emoji cut in half, in the same batch: if it went out cut, Fita would reject the whole request
     Fita.Info("broken \ud83d", new Fields { ["field \ud83d"] = "\ude00" });
     Fita.Track("broken \ud83d", new { field = "\ud83d" });
-    Fita.Info("charging order", new { order = 88231, password = "must-not-leak", cpf = "529.982.247-25" });
+    Fita.Info("charging order", new
+    {
+        order = 88231,
+        password = "must-not-leak",
+        cpf = "529.982.247-25",
+        prompt_tokens = 812,
+        hasPassword = true,
+        token_count = 3,
+        reset_token = 482913,
+    });
     log.LogInformation("order {Order} confirmed", 88231);
+    // a structured logger's line: its own message, level and fields (contract/log-lines.json)
+    log.LogInformation(JsonSerializer.Serialize(new { message = "payment queued", severity = "warning", gateway = "pix" }));
     // two calls become a single point, with the sum
     for (var i = 0; i < 2; i++) Fita.Metric("orders.paid", 1, new { gateway = "pix", password = "must-not-leak" }, MetricType.Counter);
     Fita.Metric("queue.emails", 7);
     Fita.Metric("charge.duration", 0.2, type: MetricType.Histogram, unit: "s");
     // a span without an error inside the request with an error: it has to arrive along with it, with fraction 0
-    using (source.StartActivity("check stock"))
-    {
-    }
+    Fita.Span("check stock", () => { });
     try
     {
         Checkout.Charge(run);
@@ -99,6 +107,13 @@ app.MapGet("/v1/{step}", (string step, ILogger<Checkout> log) =>
     return Results.StatusCode(502);
 });
 
+// the health probe, failing: even with an error, the routine doesn't become a trace (contract/routine.json)
+app.MapGet("/healthz", () =>
+{
+    Fita.Info("health probed");
+    return Results.StatusCode(503);
+});
+
 await app.StartAsync();
 var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
 // without a proxy: the call is to the machine itself
@@ -106,6 +121,8 @@ using (var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }))
 {
     var response = await http.GetAsync(address + "/v1/checkout?token=must-not-leak");
     Expect("the request responded", (int)response.StatusCode, 502);
+    var probe = await http.GetAsync(address + "/healthz");
+    Expect("the health probe responded", (int)probe.StatusCode, 503);
     var quiet = await http.GetAsync(address + "/v1/stock");
     Expect("the request without an error responded", (int)quiet.StatusCode, 200);
 }

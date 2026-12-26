@@ -25,7 +25,8 @@ internal static class Templates
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (key, value) in fields)
         {
-            if (key is not null) values[key] = value;
+            // ILogger keeps the @ and the $ in the field's name ("@Order"); Serilog and NLog do not
+            if (key is not null) values[key.TrimStart('@', '$')] = value;
         }
         var holes = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var part in parts)

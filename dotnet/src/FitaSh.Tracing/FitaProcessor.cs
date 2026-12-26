@@ -155,6 +155,11 @@ public sealed class FitaProcessor : BaseProcessor<Activity>
         try
         {
             if (_disabled || data is null || !data.IsAllDataRequested) return;
+            if (IsIgnored(data))
+            {
+                Forget(data);
+                return;
+            }
             if (Rate() is not { } rate || rate >= 1)
             {
                 // fraction 1, or none: what the sampler (Fita's or the app's) marked goes
@@ -179,6 +184,36 @@ public sealed class FitaProcessor : BaseProcessor<Activity>
         catch (Exception)
         {
             // same here
+        }
+    }
+
+    // The span of a request that is not one of the app's users (the health probe, the scrape of the metrics, a
+    // static file), and what it starts, by its parents in this process. Never by the trace_id: another request
+    // may come from outside with the same one. The mark is the ASP.NET Core package's; without it, the path is
+    // the one the app's instrumentation wrote.
+    internal static bool IsIgnored(Activity span)
+    {
+        var request = span;
+        while (request.Kind != ActivityKind.Server || request.Parent is not null)
+        {
+            if (request.Parent is not { } parent) return false;
+            request = parent;
+        }
+        if (request.GetCustomProperty(Bridge.IgnoredSpan) is true) return true;
+        return (request.GetTagItem("url.path") ?? request.GetTagItem("http.target")) is string path
+            && Bridge.Ignores((request.GetTagItem("http.request.method") ?? request.GetTagItem("http.method")) as string, path);
+    }
+
+    // What was waiting for the end of an ignored request.
+    private void Forget(Activity root)
+    {
+        lock (_lock)
+        {
+            if (_held.TryGetValue(root.TraceId, out var held) && held.Root == root.SpanId)
+            {
+                _held.Remove(root.TraceId);
+                _heldSpans -= held.Spans.Count;
+            }
         }
     }
 
@@ -298,6 +333,9 @@ public sealed class FitaProcessor : BaseProcessor<Activity>
         _ => 0,
     };
 
+    /// <summary>Whether this is the process's processor: a second one sends nothing.</summary>
+    internal bool IsActive => !_disabled;
+
     // Sampling by trace_id (contract/traces.json): the last 13 hexadecimal digits of the id (52 bits) become
     // the number n, and the trace is sampled if n < fraction × 2^52. The number fits exactly in a double.
     internal static bool Sampled(ActivityTraceId id, double rate)
@@ -340,7 +378,7 @@ public sealed class FitaProcessor : BaseProcessor<Activity>
             };
             if (sink.Release is not null) resource["service.version"] = sink.Release;
             // one resourceSpans per send: the main package's queue puts several in a single request
-            foreach (var part in batch.Chunk(SpansPerItem)) sink.SendSpans(Encoding.UTF8.GetBytes(Otlp.ResourceSpans(part, resource, sink.Clean)));
+            foreach (var part in batch.Chunk(SpansPerItem)) sink.SendSpans(Encoding.UTF8.GetBytes(Otlp.ResourceSpans(part, resource, sink)));
         }
         catch (Exception)
         {

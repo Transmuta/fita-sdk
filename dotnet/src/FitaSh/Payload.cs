@@ -34,6 +34,22 @@ internal static class Payload
     /// <summary>The items in a list.</summary>
     public static byte[] List(List<byte[]> items) => Join("[", items, "]");
 
+    /// <summary>The lines of an envelope.</summary>
+    public static byte[] Lines(params ReadOnlySpan<byte[]> lines)
+    {
+        var size = lines.Length;
+        foreach (var line in lines) size += line.Length;
+        var output = new byte[size];
+        var at = 0;
+        foreach (var line in lines)
+        {
+            line.CopyTo(output, at);
+            at += line.Length;
+            output[at++] = (byte)'\n';
+        }
+        return output;
+    }
+
     /// <summary>The items separated by commas, between <paramref name="before"/> and
     /// <paramref name="after"/>.</summary>
     public static byte[] Join(string before, List<byte[]> items, string after)

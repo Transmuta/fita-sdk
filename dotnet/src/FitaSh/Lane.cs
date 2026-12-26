@@ -11,8 +11,10 @@ namespace FitaSh;
 /// It gathers items and sends them together, whichever comes first: the interval (1 s), the number of items
 /// (500) or the size (1 MB). Without a connection, it keeps them up to the limit (10 MB on the server) and
 /// tries again in 1 s, 2 s, 4 s… up to 5 min. When full, it drops the lowest priority first (<c>debug</c>,
-/// then <c>info</c>), and errors are the last to leave. Each queue sends on a background thread
-/// (<c>IsBackground</c>), which does not keep the process open.
+/// then <c>info</c>), and errors are the last to leave. Each queue sends on background threads
+/// (<c>IsBackground</c>), which do not keep the process open: one, or up to <paramref name="parallel"/> while
+/// there is something for them to send. After a failure, a single request goes, to find out whether Fita is
+/// back (<c>contract/sending.json</c>).
 /// </remarks>
 /// <param name="name">The name, which goes in the thread's.</param>
 /// <param name="maxItems">The maximum number of items in a request.</param>
@@ -22,6 +24,7 @@ namespace FitaSh;
 /// <param name="send">Sends a batch.</param>
 /// <param name="onRefused">Fita rejected a batch (the status and the code), and it was lost.</param>
 /// <param name="onDropped">The queue filled up, and that many items left without being sent.</param>
+/// <param name="parallel">How many requests at the same time.</param>
 internal sealed class Lane(
     string name,
     int maxItems,
@@ -30,7 +33,8 @@ internal sealed class Lane(
     TimeSpan interval,
     Func<List<byte[]>, SendResult> send,
     Action<int, string> onRefused,
-    Action<int> onDropped)
+    Action<int> onDropped,
+    int parallel = 1)
 {
     // how long the empty queue sleeps before looking again, if nobody wakes it up
     private const int IdleMillis = 30_000;
@@ -39,17 +43,21 @@ internal sealed class Lane(
     {
         public readonly byte[] Data = data;
         public readonly int Priority = priority;
+        public bool Sending;
     }
 
     private readonly object _lock = new();
     private List<Item> _items = [];
     private long _bytes;
-    private bool _sending;
+    private int _waiting; // the items not being sent yet
+    private int _requests; // under way
+    private int _idle; // threads with nothing to do
+    private int _failures; // tells the requests that were under way in a failure from the ones after it
     private bool _closed;
     private TimeSpan _backoff; // the wait after the last failure, which doubles
     private long _wakeAt; // before this, nothing goes out (the wait after the failure)
     private long? _due; // when the batch goes out, or null with the queue empty
-    private Thread? _thread;
+    private int _threads;
 
     /// <summary>How many items are waiting to be sent.</summary>
     public int Size
@@ -69,10 +77,11 @@ internal sealed class Lane(
         {
             if (_closed) return;
             _items.Add(new Item(data, priority));
+            _waiting++;
             _bytes += data.Length;
             if (_bytes > maxBuffer) dropped = Shed();
             var now = Time.Now;
-            if (_items.Count >= maxItems || _bytes >= maxBytes) _due = now;
+            if (_waiting >= maxItems || _bytes >= maxBytes) _due = now;
             else _due ??= now + Time.Ticks(interval);
             EnsureThread();
             Monitor.PulseAll(_lock);
@@ -87,7 +96,7 @@ internal sealed class Lane(
         lock (_lock)
         {
             RequestFlush();
-            while (_items.Count > 0 || _sending)
+            while (_items.Count > 0 || _requests > 0)
             {
                 var left = deadline - Time.Now;
                 if (left <= 0) return false;
@@ -103,7 +112,7 @@ internal sealed class Lane(
     {
         lock (_lock)
         {
-            if (_items.Count == 0 && !_sending) return;
+            if (_items.Count == 0 && _requests == 0) return;
             _wakeAt = 0;
             _due = Time.Now;
             EnsureThread();
@@ -134,9 +143,10 @@ internal sealed class Lane(
             var keep = new List<Item>(_items.Count);
             foreach (var item in _items)
             {
-                if (_bytes > target && item.Priority == priority)
+                if (_bytes > target && item.Priority == priority && !item.Sending)
                 {
                     _bytes -= item.Data.Length;
+                    _waiting--;
                     dropped++;
                 }
                 else
@@ -151,12 +161,12 @@ internal sealed class Lane(
 
     private void EnsureThread()
     {
-        if (_thread is not null) return;
+        // one more only when those that are there have too much to do
+        if (_threads > 0 && (_threads >= parallel || _idle * maxItems >= _waiting)) return;
         // the thread does not carry the context of whoever pushed (the user, the active span) and does not
         // hold the process
-        var thread = new Thread(Run) { IsBackground = true, Name = "fita-" + name };
-        thread.UnsafeStart();
-        _thread = thread;
+        new Thread(Run) { IsBackground = true, Name = "fita-" + name }.UnsafeStart();
+        _threads++;
     }
 
     // The next batch, within both maximums. The items only leave the queue after they are delivered.
@@ -166,51 +176,73 @@ internal sealed class Lane(
         long size = 0;
         foreach (var item in _items)
         {
+            if (item.Sending) continue;
             if (batch.Count >= maxItems) break;
             if (batch.Count > 0 && size + item.Data.Length > maxBytes) break;
             batch.Add(item);
             size += item.Data.Length;
+            item.Sending = true;
         }
+        _waiting -= batch.Count;
+        _requests++;
         return batch;
     }
 
-    // The queue's thread: it sleeps until the batch is due (or until someone asks to send) and delivers it.
+    // A thread of the queue: it sleeps until a batch is due (or until someone asks to send) and delivers it.
     private void Run()
     {
         while (true)
         {
             List<Item> batch;
+            int failures;
             lock (_lock)
             {
-                while (true)
+                if (!WaitForBatch())
                 {
-                    if (_items.Count == 0)
-                    {
-                        _due = null;
-                        Monitor.PulseAll(_lock);
-                        if (_closed)
-                        {
-                            _thread = null;
-                            return;
-                        }
-                        Monitor.Wait(_lock, IdleMillis);
-                        continue;
-                    }
-                    var at = Math.Max(_due ?? Time.Now, _wakeAt);
-                    var delay = at - Time.Now;
-                    if (delay <= 0) break;
-                    Monitor.Wait(_lock, Time.Millis(delay));
+                    _threads--;
+                    return;
                 }
                 batch = Take();
-                _sending = true;
+                failures = _failures;
             }
-            Deliver(batch);
+            Deliver(batch, failures);
+        }
+    }
+
+    // With the lock held, until there is something to send. False: this thread is no longer needed.
+    private bool WaitForBatch()
+    {
+        while (true)
+        {
+            int millis;
+            if (_waiting == 0)
+            {
+                _due = null;
+                if (_closed) return false;
+                millis = IdleMillis;
+            }
+            else if (_requests > 0 && _backoff > TimeSpan.Zero)
+            {
+                // the one that finds out whether Fita is back
+                millis = IdleMillis;
+            }
+            else
+            {
+                var delay = Math.Max(_due ?? Time.Now, _wakeAt) - Time.Now;
+                if (delay <= 0) return true;
+                millis = Time.Millis(delay);
+            }
+            _idle++;
+            var woken = Monitor.Wait(_lock, millis);
+            _idle--;
+            // a quiet queue keeps one thread
+            if (!woken && _waiting == 0 && _threads > 1) return false;
         }
     }
 
     // Sends the batch: what worked and what was rejected leave the queue, and what failed stays to be tried
     // again.
-    private void Deliver(List<Item> batch)
+    private void Deliver(List<Item> batch, int failures)
     {
         SendResult result;
         try
@@ -225,12 +257,19 @@ internal sealed class Lane(
         }
         lock (_lock)
         {
-            _sending = false;
+            _requests--;
             var now = Time.Now;
             if (!result.Ok && result.Retry)
             {
-                _backoff = Http.Doubled(_backoff);
-                _wakeAt = now + Time.Ticks(result.RetryAfter ?? _backoff);
+                foreach (var item in batch) item.Sending = false;
+                _waiting += batch.Count;
+                // the others that were under way and also fail do not double the wait again
+                if (failures == _failures)
+                {
+                    _failures++;
+                    _backoff = Http.Doubled(_backoff);
+                    _wakeAt = now + Time.Ticks(result.RetryAfter ?? _backoff);
+                }
                 _due = now;
                 Monitor.PulseAll(_lock);
                 return;
@@ -245,8 +284,9 @@ internal sealed class Lane(
                 else keep.Add(item);
             }
             _items = keep;
+            if (_waiting > 0) EnsureThread();
             // the rest goes out now, without waiting for the interval
-            _due = _items.Count > 0 ? now : null;
+            _due = _waiting > 0 ? now : null;
             Monitor.PulseAll(_lock);
         }
         if (result.Ok) return;

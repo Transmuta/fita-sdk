@@ -14,21 +14,20 @@ namespace FitaSh.AspNetCore;
 /// </summary>
 internal sealed class FitaMiddleware(RequestDelegate next)
 {
-    private const string Captured = "fita.captured";
-
-    /// <summary>Sends the error, only once: the error page and the middleware see the same one.</summary>
-    internal static void Send(Exception error, string mechanism)
+    /// <summary>Sends the error of a request. The error page and the middleware see the same one, and it goes
+    /// once.</summary>
+    internal static void Send(Exception error, string mechanism, HttpContext context)
     {
+        var (method, route) = ((string?)null, (string?)null);
         try
         {
-            if (error.Data.Contains(Captured)) return;
-            error.Data[Captured] = true;
+            (method, route) = (context.Request.Method, RequestRoute.Of(context));
         }
         catch (Exception)
         {
-            // a read-only Data: it sends it anyway
+            // the error goes without them
         }
-        Bridge.CaptureUnhandled(error, mechanism);
+        Bridge.CaptureUnhandled(error, mechanism, method, route);
     }
 
     // The id of the logged-in user: the NameIdentifier or the sub. Never the name or the email.
@@ -42,24 +41,52 @@ internal sealed class FitaMiddleware(RequestDelegate next)
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (Bridge.MeasuresRequests || Bridge.Tracing is not null) RequestRoute.Keep(context);
-        Measure(context);
+        RequestRoute.Keep(context);
+        var ignored = IsIgnored(context);
+        if (!ignored) Measure(context);
+        using var around = Bridge.OpenRequest(UserAgent(context), () => RequestRoute.Of(context));
         // the user is read at the time of each log, error or flag: authentication runs after this
         using var person = Bridge.AutoUser ? Bridge.UseAmbientUser(() => UserId(context)) : null;
         var span = RequestSpan.Current();
+        if (ignored) RequestSpan.Ignore(span);
         try
         {
             await next(context).ConfigureAwait(false);
         }
         catch (Exception error)
         {
-            Send(error, "aspnetcore");
+            Send(error, "aspnetcore", context);
             RequestSpan.Describe(span, context, 500, error);
             throw;
         }
         // the error UseExceptionHandler handled: it stays in the feature, and the request responded 500
-        if (context.Features.Get<IExceptionHandlerFeature>()?.Error is { } handled) Send(handled, "aspnetcore.exception_handler");
+        if (context.Features.Get<IExceptionHandlerFeature>()?.Error is { } handled) Send(handled, "aspnetcore.exception_handler", context);
         RequestSpan.Describe(span, context, context.Response.StatusCode, null);
+    }
+
+    // The health probe, the scrape of the metrics and a static file become neither a trace nor a metric.
+    private static bool IsIgnored(HttpContext context)
+    {
+        try
+        {
+            return Bridge.Ignores(context.Request.Method, context.Request.PathBase + context.Request.Path);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static string? UserAgent(HttpContext context)
+    {
+        try
+        {
+            return context.Request.Headers.UserAgent;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // The duration of the request, until the response finishes going out. The end comes from the server

@@ -20,6 +20,7 @@ namespace FitaSh.Extensions.Logging;
 [ProviderAlias("Fita")]
 public sealed class FitaLoggerProvider : ILoggerProvider, ISupportExternalScope
 {
+    private const string HostCategory = "Microsoft.Extensions.Hosting.Internal.Host";
     private IExternalScopeProvider? _scopes;
 
     /// <inheritdoc />
@@ -53,6 +54,8 @@ public sealed class FitaLoggerProvider : ILoggerProvider, ISupportExternalScope
                     _ => null,
                 };
                 if (level is null || formatter is null) return;
+                // the error that escapes from a BackgroundService: the host only writes it in its log
+                if (exception is not null && category == HostCategory && eventId.Name is "BackgroundServiceFaulted") Bridge.CaptureUnhandled(exception, "background_service");
                 var fields = new List<KeyValuePair<string, object?>>();
                 provider._scopes?.ForEachScope(static (scope, list) => Collect(scope, list), fields);
                 Collect(state, fields);

@@ -38,6 +38,7 @@ public sealed class ProcessTests : IDisposable
         info.Environment["FITA_KEY"] = ClientBase.TestKey;
         info.Environment["FITA_HOST"] = _ingest.Url;
         info.Environment["FITA_SERVICE"] = "process";
+        info.Environment["FITA_RELEASE"] = "r1";
         info.Environment["DOTNET_DbgEnableMiniDump"] = "0";
         // the coverage measurement gets into the child processes, and merges what they ran with what the test
         // ran wrongly

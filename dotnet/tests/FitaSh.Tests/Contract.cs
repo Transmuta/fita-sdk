@@ -44,6 +44,26 @@ public static class ContractFiles
         return data;
     }
 
+    /// <summary>A list of <c>redact.json</c>, with the cases of version 2 of the rule in the place of those it
+    /// replaces.</summary>
+    public static TheoryData<int, bool> RedactCases(string list)
+    {
+        var data = new TheoryData<int, bool>();
+        if (Dir is null) return data;
+        var v2 = (IReadOnlyDictionary<string, object?>)Read("redact.json")["v2"]!;
+        var replaced = (IReadOnlyList<object?>)v2["replaces"]!;
+        for (var i = 0; i < ((IReadOnlyList<object?>)Read("redact.json")[list]!).Count; i++)
+        {
+            if (!replaced.Contains(Case("redact.json", list, i).GetValueOrDefault("name"))) data.Add(i, false);
+        }
+        for (var i = 0; i < ((IReadOnlyList<object?>)v2[list]!).Count; i++) data.Add(i, true);
+        return data;
+    }
+
+    public static IReadOnlyDictionary<string, object?> RedactCase(string list, int i, bool v2) => v2
+        ? (IReadOnlyDictionary<string, object?>)((IReadOnlyList<object?>)((IReadOnlyDictionary<string, object?>)Read("redact.json")["v2"]!)[list]!)[i]!
+        : Case("redact.json", list, i);
+
     public static IReadOnlyDictionary<string, object?> Case(string file, string list, int i) =>
         (IReadOnlyDictionary<string, object?>)((IReadOnlyList<object?>)Read(file)[list]!)[i]!;
 
@@ -187,9 +207,9 @@ public class RedactCost
 
 public class RedactContract
 {
-    public static TheoryData<int> Texts => ContractFiles.Cases("redact.json", "text");
-    public static TheoryData<int> Objects => ContractFiles.Cases("redact.json", "objects");
-    public static TheoryData<int> FieldCases => ContractFiles.Cases("redact.json", "fields");
+    public static TheoryData<int, bool> Texts => ContractFiles.RedactCases("text");
+    public static TheoryData<int, bool> Objects => ContractFiles.RedactCases("objects");
+    public static TheoryData<int, bool> FieldCases => ContractFiles.RedactCases("fields");
     public static TheoryData<int> Limits => ContractFiles.Cases("redact.json", "limits");
 
     [Fact]
@@ -201,17 +221,19 @@ public class RedactContract
 
     [Theory]
     [MemberData(nameof(Texts))]
-    public void text(int i)
+    public void text(int i, bool v2)
     {
-        var c = ContractFiles.Case("redact.json", "text", i);
-        Assert.Equal(c["expected"], Redact.Text((string)c["input"]!, new Policy(new RedactOptions { Patterns = (bool)c["patterns"]! })));
+        var c = ContractFiles.RedactCase("text", i, v2);
+        var options = c.TryGetValue("options", out var o) ? Options((IReadOnlyDictionary<string, object?>)o!) : new RedactOptions();
+        if (c.TryGetValue("patterns", out var patterns)) options.Patterns = (bool)patterns!;
+        Assert.Equal(c["expected"], Redact.Text((string)c["input"]!, new Policy(options)));
     }
 
     [Theory]
     [MemberData(nameof(Objects))]
-    public void objects(int i)
+    public void objects(int i, bool v2)
     {
-        var c = ContractFiles.Case("redact.json", "objects", i);
+        var c = ContractFiles.RedactCase("objects", i, v2);
         var policy = new Policy(c.TryGetValue("options", out var o) ? Options((IReadOnlyDictionary<string, object?>)o!) : null);
         var clean = Redact.Text((string)c["input"]!, policy);
         Assert.Equal(c["expected"], clean);
@@ -240,12 +262,12 @@ public class RedactContract
 
     [Theory]
     [MemberData(nameof(FieldCases))]
-    public void fields(int i)
+    public void fields(int i, bool v2)
     {
-        var c = ContractFiles.Case("redact.json", "fields", i);
+        var c = ContractFiles.RedactCase("fields", i, v2);
         var policy = new Policy(Options((IReadOnlyDictionary<string, object?>)c["options"]!));
         ContractFiles.Same(c["expected"], Redact.Clean(c["input"], policy));
-        Assert.Equal(((IReadOnlyList<object?>)c["refused"]!).Cast<string>(), policy.Refused);
+        if (v2) Assert.Equal(((IReadOnlyList<object?>)c["released"]!).Cast<string>(), policy.Released);
     }
 
     [Theory]

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text.RegularExpressions;
 using FitaSh.AspNetCore;
 using FitaSh.Internal;
@@ -93,8 +92,30 @@ internal static class FitaConfiguration
             else Warn(key, v, "a time like 00:00:01");
         }
 
-        List<string> List(string key) =>
-            section.GetSection(key).GetChildren().Select(c => c.Value?.Trim()).Where(v => !string.IsNullOrEmpty(v)).Cast<string>().ToList();
+        void Texts(string key, IList<string> list)
+        {
+            foreach (var one in section.GetSection(key).GetChildren())
+            {
+                if (one.Value?.Trim() is { Length: > 0 } text) list.Add(text);
+            }
+        }
+
+        void Patterns(string key, IList<Regex> list)
+        {
+            var texts = new List<string>();
+            Texts(key, texts);
+            foreach (var pattern in texts)
+            {
+                try
+                {
+                    list.Add(new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)));
+                }
+                catch (ArgumentException)
+                {
+                    Warn(key, pattern, "a regular expression");
+                }
+            }
+        }
 
         if (Text("Key") is { } key) o.Key = key;
         o.Host = Text("Host") ?? o.Host;
@@ -118,20 +139,22 @@ internal static class FitaConfiguration
         Int("Batch:MaxBytes", v => o.Batch.MaxBytes = v);
         Int("BufferBytes", v => o.BufferBytes = v);
         Time("FlagsInterval", v => o.FlagsInterval = v);
-        foreach (var field in List("Redact:Fields")) o.Redact.Fields.Add(field);
-        foreach (var name in List("Redact:Allow")) o.Redact.Allow.Add(name);
-        foreach (var pattern in List("Redact:FieldPatterns"))
-        {
-            try
-            {
-                o.Redact.FieldPatterns.Add(new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)));
-            }
-            catch (ArgumentException)
-            {
-                Warn("Redact:FieldPatterns", pattern, "a regular expression");
-            }
-        }
+        Int("Burst:Max", v => o.Burst.Max = v);
+        Time("Burst:Period", v => o.Burst.Period = v);
+        Bool("Breadcrumbs", v => o.Breadcrumbs = v);
+        Bool("BreadcrumbFullPaths", v => o.BreadcrumbFullPaths = v);
+        Bool("TraceRoutine", v => o.TraceRoutine = v);
+        Bool("IgnoreStaticAssets", v => o.IgnoreStaticAssets = v);
         Bool("Redact:Patterns", v => o.Redact.Patterns = v);
+        Texts("Redact:Fields", o.Redact.Fields);
+        Texts("Redact:Allow", o.Redact.Allow);
+        Texts("IgnoreErrors", o.IgnoreErrors);
+        Texts("KeepProperties", o.KeepProperties);
+        Texts("IgnorePaths", o.IgnorePaths);
+        Texts("TracePropagationTargets", o.TracePropagationTargets);
+        Patterns("Redact:FieldPatterns", o.Redact.FieldPatterns);
+        Patterns("IgnoreErrorPatterns", o.IgnoreErrorPatterns);
+        Patterns("TracePropagationPatterns", o.TracePropagationPatterns);
     }
 
     private static void Warn(string key, string value, string expected) =>

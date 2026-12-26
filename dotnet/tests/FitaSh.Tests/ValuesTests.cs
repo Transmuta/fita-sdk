@@ -133,7 +133,7 @@ public class RedactedTypes
         Assert.False(policy.IsSecretName("total"));
         // when in doubt, hide
         Assert.True(policy.IsSecretName(new string('a', 40) + "!"));
-        Assert.Empty(policy.Refused);
+        Assert.Empty(policy.Released);
     }
 }
 

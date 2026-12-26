@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace FitaSh;
 
@@ -22,6 +23,14 @@ namespace FitaSh;
 /// <param name="BufferBytes">The limit of the log queue; the others have a quarter of it.</param>
 /// <param name="Metrics">The metrics that are on.</param>
 /// <param name="AutoUser">The logged-in user becomes the request's user automatically.</param>
+/// <param name="Burst">How many logs go out in each period, and the period; 0 for no cap.</param>
+/// <param name="IgnoreErrors">The errors that are not sent.</param>
+/// <param name="Breadcrumbs">The last steps go with an error.</param>
+/// <param name="FullPaths">The address of a call keeps its whole path.</param>
+/// <param name="KeepProperties">The user's properties kept in Fita.</param>
+/// <param name="IgnorePaths">The paths that become neither a trace nor a metric.</param>
+/// <param name="IgnoreStaticAssets">The static files become neither.</param>
+/// <param name="Targets">Who gets the <c>traceparent</c>.</param>
 internal sealed record Config(
     Key Key,
     string Host,
@@ -39,7 +48,15 @@ internal sealed record Config(
     Batching Batch,
     int BufferBytes,
     MetricsMode Metrics,
-    bool AutoUser);
+    bool AutoUser,
+    (int Max, TimeSpan Period) Burst,
+    IgnoredErrors IgnoreErrors,
+    bool Breadcrumbs,
+    bool FullPaths,
+    IReadOnlyCollection<string> KeepProperties,
+    string[] IgnorePaths,
+    bool IgnoreStaticAssets,
+    Targets Targets);
 
 /// <summary>The batch, already within the limits.</summary>
 /// <param name="Interval">How often it goes out.</param>

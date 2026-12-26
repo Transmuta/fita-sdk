@@ -66,7 +66,7 @@ public class Settings : ClientBase
     public void the_release_comes_from_the_provider_when_nobody_says_it()
     {
         Environment["GITHUB_SHA"] = "abc123";
-        Assert.Equal("abc123", Start().Current!.Release);
+        Assert.Equal("abc123", Start(o => o.Release = null).Current!.Release);
     }
 
     [Fact]

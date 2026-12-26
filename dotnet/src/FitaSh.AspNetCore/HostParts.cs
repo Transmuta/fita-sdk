@@ -26,7 +26,7 @@ internal sealed class FitaDeveloperPageFilter : IDeveloperPageExceptionFilter
 {
     public Task HandleExceptionAsync(ErrorContext errorContext, Func<ErrorContext, Task> next)
     {
-        if (errorContext?.Exception is { } error) FitaMiddleware.Send(error, "aspnetcore.developer_page");
+        if (errorContext is { Exception: { } error, HttpContext: { } context }) FitaMiddleware.Send(error, "aspnetcore.developer_page", context);
         return next(errorContext!);
     }
 }

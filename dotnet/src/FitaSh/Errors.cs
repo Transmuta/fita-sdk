@@ -15,13 +15,16 @@ namespace FitaSh;
 /// Using their protocol, and not one of our own, is what lets the same server accept Sentry's SDKs and Fita's
 /// without two ways in. The stack goes from the oldest frame to the newest, and the last one is where it
 /// broke. The chain of causes (<c>InnerException</c>) goes from the deepest cause to the error the app saw,
-/// which comes last. No local variables and no source code: only file, line, function and module, which is
+/// which comes last; the errors inside an <c>AggregateException</c> come right before it. No local variables and no source code: only file, line, function and module, which is
 /// all .NET's <c>StackTrace</c> has.
 /// </remarks>
 internal static partial class Errors
 {
     private const int MaxFrames = 50;
     private const int MaxCauses = 5;
+
+    // the chain and the errors inside a group, together
+    private const int MaxValues = 10;
 
     // The method of an async (the MoveNext of "<Charge>d__3") and that of an iterator.
     [GeneratedRegex(@"^<([^>]+)>d__\d+$", RegexOptions.CultureInvariant)]
@@ -128,13 +131,37 @@ internal static partial class Errors
     {
         try
         {
-            return error.Message;
+            return WithoutRow(error.Message ?? "");
         }
         catch (Exception)
         {
             return "<" + error.GetType().Name + ">";
         }
     }
+
+    /// <summary>
+    /// The text of an error without the values of the row. The Postgres driver writes them, when the connection
+    /// asks for it, in the message (<c>DETAIL: Key (email)=(ana@example.com) already exists.</c>) and, in the
+    /// error turned into text, among its data.
+    /// </summary>
+    internal static string WithoutRow(string text)
+    {
+        if (!text.Contains("DETAIL:", StringComparison.Ordinal) && !text.Contains(" Detail:", StringComparison.Ordinal)) return text;
+        var kept = new List<string>();
+        var inside = false;
+        foreach (var line in text.Split('\n'))
+        {
+            var start = line.TrimStart();
+            if (kept.Count > 0 && (start.StartsWith("DETAIL:", StringComparison.Ordinal) || (start.StartsWith("Detail:", StringComparison.Ordinal) && start.Length < line.Length))) inside = true;
+            // a value may have lines of its own: what comes back is the stack or the next of the data
+            else if (inside) inside = !AfterRow().IsMatch(line);
+            if (!inside) kept.Add(line);
+        }
+        return string.Join('\n', kept).TrimEnd();
+    }
+
+    [GeneratedRegex(@"^ {2,}(?:at |--- |Exception data:|[A-Z][A-Za-z]+: )", RegexOptions.CultureInvariant)]
+    private static partial Regex AfterRow();
 
     /// <summary>The name of the error's type, with the namespace.</summary>
     public static string TypeName(Exception error) => error.GetType().FullName ?? error.GetType().Name;
@@ -158,13 +185,25 @@ internal static partial class Errors
         return sb.ToString();
     }
 
-    /// <summary>The error in the field of a log: the type, the message and the stack.</summary>
-    public static Dictionary<string, object?> Describe(Exception error) => new()
+    /// <summary>The error in the field of a log: the type, the message, the stack, its details, what caused it
+    /// and the errors inside.</summary>
+    public static Dictionary<string, object?> Describe(Exception error)
     {
-        ["name"] = TypeName(error),
-        ["message"] = Message(error),
-        ["stack"] = StackText(error),
-    };
+        var output = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["name"] = TypeName(error),
+            ["message"] = Message(error),
+            ["stack"] = StackText(error),
+        };
+        foreach (var (name, value) in ErrorDetails.Own(error)) output.TryAdd(name, value);
+        // the cause of a group is the first of the errors inside
+        if (Inner(error) is { Count: > 0 } errors) output["errors"] = errors;
+        else if (error.InnerException is { } cause) output["cause"] = cause;
+        return output;
+    }
+
+    /// <summary>The errors inside one that gathers several.</summary>
+    public static IReadOnlyList<Exception> Inner(Exception error) => error is AggregateException group ? group.InnerExceptions : [];
 
     // One error of the chain, in Sentry's format.
     private static Dictionary<string, object?> One(Exception error)
@@ -182,16 +221,25 @@ internal static partial class Errors
     }
 
     /// <summary>The error's chain, from the deepest cause to the error itself, in Sentry's
-    /// <c>exception.values</c> format.</summary>
-    public static List<Dictionary<string, object?>> ExceptionValues(Exception error)
+    /// <c>exception.values</c> format. Capturing nothing says so, instead of a blank error.</summary>
+    public static List<Dictionary<string, object?>> ExceptionValues(Exception? error)
     {
+        if (error is null) return [new() { ["type"] = "Error", ["value"] = "No error was given (null)" }];
         var chain = new List<Dictionary<string, object?>>();
         var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
-        Exception? current = error;
-        while (current is not null && chain.Count < MaxCauses && seen.Add(current))
+        var current = error;
+        seen.Add(error);
+        for (var depth = 0; current is not null && depth < MaxCauses && chain.Count < MaxValues; depth++)
         {
             chain.Add(One(current));
-            current = current.InnerException;
+            var errors = Inner(current);
+            foreach (var inner in errors)
+            {
+                if (chain.Count < MaxValues && seen.Add(inner)) chain.Add(One(inner));
+            }
+            // a group's cause is the first of them, which has just gone: what follows is what caused that one
+            current = errors.Count > 0 ? errors[0].InnerException : current.InnerException;
+            if (current is not null && !seen.Add(current)) break;
         }
         chain.Reverse();
         return chain;
@@ -212,14 +260,6 @@ internal static partial class Errors
             ["sdk"] = sdk,
         });
         var item = Json.Bytes(new Dictionary<string, object?> { ["type"] = "event", ["length"] = (long)body.Length });
-        var output = new byte[header.Length + item.Length + body.Length + 3];
-        var at = 0;
-        foreach (var part in new[] { header, item, body })
-        {
-            part.CopyTo(output, at);
-            at += part.Length;
-            output[at++] = (byte)'\n';
-        }
-        return output;
+        return Payload.Lines(header, item, body);
     }
 }

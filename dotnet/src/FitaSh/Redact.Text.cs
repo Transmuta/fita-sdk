@@ -19,14 +19,11 @@ internal static partial class Redact
     // "token=abc".
     //
     // The expression matches only the name and the equals sign, and the secret word is looked for in the
-    // name, in HideParams. With the word inside the expression, a URL with "key" repeated and no equals sign
+    // name, in the policy. With the word inside the expression, a URL with "key" repeated and no equals sign
     // made the search backtrack on every letter: 33 KB, from a single request, stopped one of the app's
     // threads for seconds.
     [GeneratedRegex(@"(?:^|[?&;\s])([a-z0-9_-]*)=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Param();
-
-    private static readonly string[] SecretWords =
-        ["token", "key", "senha", "secret", "password", "passwd", "code", "signature", "sig", "auth"];
 
     private static readonly System.Buffers.SearchValues<char> Breaks = System.Buffers.SearchValues.Create("&#\"'");
 
@@ -44,7 +41,7 @@ internal static partial class Redact
     private static partial Regex Jwt();
 
     // The text with the value of each parameter that has a secret name hidden.
-    private static string HideParams(string text)
+    private static string HideParams(string text, Policy policy)
     {
         StringBuilder? output = null;
         var from = 0;
@@ -53,20 +50,26 @@ internal static partial class Redact
         {
             var name = m.Groups[1].Value;
             var at = m.Index + m.Length;
-            if (!Array.Exists(SecretWords, word => name.Contains(word, StringComparison.OrdinalIgnoreCase)) || AlreadyHidden(text, at))
+            // the name first: a value read for each `;a=` of a long text would cost its square
+            if (!Policy.MayBeSecretParameter(name) || AlreadyHidden(text, at) || !policy.IsSecretParameter(name, ParameterValue(text, at)))
             {
                 m = Param().Match(text, at);
                 continue;
             }
-            var end = at;
-            while (end < text.Length && !Breaks.Contains(text[end]) && !char.IsWhiteSpace(text[end])) end++;
             output ??= new StringBuilder(text.Length);
             output.Append(text, from, at - from).Append(Redacted);
-            from = end;
+            from = at + ParameterValue(text, at).Length;
             // the separator of the next one is not part of the value
-            m = Param().Match(text, end);
+            m = Param().Match(text, from);
         }
         return output is null ? text : output.Append(text, from, text.Length - from).ToString();
+    }
+
+    private static ReadOnlySpan<char> ParameterValue(string text, int at)
+    {
+        var end = at;
+        while (end < text.Length && !Breaks.Contains(text[end]) && !char.IsWhiteSpace(text[end])) end++;
+        return text.AsSpan(at, end - at);
     }
 
     // Whether the value that starts at i was already redacted as a field of an object: it is between quotes,
@@ -92,7 +95,7 @@ internal static partial class Redact
         if (output.Contains("eyJ", StringComparison.Ordinal)) output = Jwt().Replace(output, Redacted);
         if (output.AsSpan().ContainsAny(':', '=')) output = HideFields(output, policy);
         if (policy.Patterns && output.AsSpan().IndexOfAnyInRange('0', '9') >= 0) output = DigitRun().Replace(output, Document);
-        return output.Contains('=') ? HideParams(output) : output;
+        return output.Contains('=') ? HideParams(output, policy) : output;
     }
 
     private static bool Luhn(string digits)

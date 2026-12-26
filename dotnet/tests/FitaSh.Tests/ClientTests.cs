@@ -41,12 +41,13 @@ public abstract class ClientBase : IDisposable
 
     private protected Client Start(Action<FitaOptions>? configure = null)
     {
-        C = new Client(TextWriter.Synchronized(Stderr), name => Environment.GetValueOrDefault(name));
+        C = new Client(TextWriter.Synchronized(Stderr), name => Environment.GetValueOrDefault(name), shortestFlagsInterval: TimeSpan.FromMilliseconds(1));
         var options = new FitaOptions
         {
             Key = TestKey,
             Host = Ingest.Url,
             Service = "checkout",
+            Release = "r1",
             CaptureUnhandled = false,
             FlushOnExit = false,
         };
@@ -278,15 +279,14 @@ public class Starting : ClientBase
     }
 
     [Fact]
-    public void an_allow_that_tries_to_release_a_credential_is_refused_with_a_warning()
+    public void an_allow_that_releases_a_credential_warns()
     {
         var c = Start(o => o.Redact.Allow = ["password", "cpf"]);
         c.Write("info", "x", new { password = "p", cpf = "1" });
         c.Flush(TimeSpan.FromSeconds(2));
         var log = Assert.Single(Ingest.Items("/v1/logs"));
-        Assert.Equal("[redacted]", log["password"]);
-        Assert.Equal("1", log["cpf"]);
-        Assert.Contains("cannot release password", Warnings);
+        Assert.Equal(("p", "1"), (log["password"], log["cpf"]));
+        Assert.Contains("Redact.Allow lets password through: the value goes to Fita in the clear.", Warnings);
     }
 
     [Fact]
@@ -527,7 +527,7 @@ public class FlagsAndPeople : ClientBase
         {
             Assert.True(c.Flag("new-checkout", false));
             Assert.True(c.Flag("new-checkout", false));
-            c.Identify("u_4932", "ana@example.com", "Shop X");
+            c.Identify("u_4932", new Traits { Email = "ana@example.com", Company = "Shop X" });
             c.Track("purchased", new { revenue = 129.9, order = 88231 });
             c.Write("info", "charging", null);
             c.CaptureError(new InvalidOperationException("x"), null);

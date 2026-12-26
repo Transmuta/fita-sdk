@@ -10,7 +10,8 @@ using Xunit;
 namespace FitaSh.Tests;
 
 /// <summary>The public calls (<c>Fita.*</c>) and the bridge for the other packages, on the global client.
-/// Only this class uses it in this project: there is a single one per process.</summary>
+/// There is a single one per process: the classes that use it run one at a time.</summary>
+[Collection("global")]
 public sealed class TheGlobalClient : IDisposable
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(3);

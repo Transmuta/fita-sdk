@@ -4,6 +4,54 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Breaking
+
+- `builder.AddFitaTracing()`: the `traceparent` no longer goes in every outgoing call, only to the addresses in the new `TracePropagationTargets` (`FITA_TRACE_PROPAGATION_TARGETS`), and to none by default: the trace's id was going to every company the app calls. **To keep a trace whole across your services, name them.** With `.AddFita()` in the app's own OpenTelemetry, nothing changes.
+- Redaction by field name (`contract/redact.json`, version 2) hides less, and `Redact.Allow` releases more:
+  - `true`, `false` and a count of tokens (`hasPassword = true`, `prompt_tokens = 812`) now go out. To keep hiding one, name it in `Redact.Fields`.
+  - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` and `cardNumber` are still hidden, and `discard` and `cardinality` go out.
+  - `Redact.Allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your list before updating**, because a `password` or `token` in it now goes out in the clear. A `Bearer …` and a JWT never do.
+- Logs are capped in bursts, at 10,000 every 5 s, counting warnings and errors apart from the rest. What goes over is dropped, and one `fita.dropped` warn log says how many. `Burst` changes it, and `Burst.Max = 0` turns it off.
+- Requests to a health probe or the metrics scrape, and a GET of a static file, no longer become traces or points of the request duration (`contract/routine.json`, `contract/static-assets.json`). `TraceRoutine` and `IgnoreStaticAssets = false` keep them; `IgnorePaths` adds paths.
+- A message that is a line of JSON, through `ILogger`, Serilog or NLog, becomes the log's message, level and fields (`contract/log-lines.json`).
+- The same exception captured twice goes once, and the second call answers the first one's id.
+- `FlagsInterval` goes from 1 s to 1 h.
+
+### Added
+
+- `Fita.WithFields(fields)`, and the request's last 50 steps (logs and `HttpClient` calls) on its errors; `Breadcrumbs = false` turns them off. The address of a call goes without the query and without what can be a secret in the path; `BreadcrumbFullPaths` keeps the path.
+- `Traits`, in `Fita.Identify(id, traits)` and `Fita.WithUser(id, traits)`: with the properties of the user, for the flag rules by property, which never matched before. They only decide flags; the ones named in `KeepProperties` go to Fita.
+- Flag rules by device: from the request's `User-Agent`, or from `Traits.Device`.
+- `Fita.Span(name, fn, attributes)`.
+- `Fita.Heartbeat(slug)` and `Fita.WithHeartbeat(slug, fn)`, for a heartbeat in Monitors that has the project-key option on.
+- `Fita.WrapHandler` and `Fita.RunHandler`, for AWS Lambda and other platforms that freeze the process between calls.
+- `Fita.GetBrowserFlags()` with `Fita.ToHtmlJson`, so that a server-rendered page shows the right variant at once, and `Fita.GetAllFlags()`, for the server's own use.
+- `IgnoreErrors` and `IgnoreErrorPatterns`.
+- `Fita.Error("payment failed", exception)`: an exception in place of the fields goes as `error`, with its stack and cause.
+- The code and names a database driver or a socket puts on an exception go as fields of it (`error.code`, `error.constraint`, `error.table`…), also from what caused it.
+- The errors inside an `AggregateException` go with it, once each.
+- An error that escapes from a `BackgroundService` is sent, as unhandled.
+- `AddFitaTracing` also listens to Npgsql, MySqlConnector, MongoDB.Driver, RabbitMQ.Client and MassTransit.
+- Warnings: a call before `Fita.Init`, no release outside development, and each option with a wrong value.
+
+### Changed
+
+- An error that escapes from a request carries its method and the route's template, and an event tracked there goes with the route as its page.
+- An error caught outside a `WithUser` or `WithFields` goes with the user and the fields of where it was thrown.
+- Errors go up to 20 at a time. One at a time, a burst was lost when the process ended.
+- The address of an outgoing request goes to its span with the path cleaned as in the steps.
+- Flag rules in a format this version does not know are not used: the last ones stay, or the fallback.
+- The exposure of a flag goes once per flag, user and variant.
+- `Fita.CaptureError(null)` arrives as `No error was given (null)`. Before, it was lost.
+
+### Fixed
+
+- Postgres's `DETAIL`, which holds the row's values (`Key (email)=(ana@…) already exists`), left the app in the error's message, its stack, the logs that repeat them (EF Core's) and the span's exception event, when the connection had `Include Error Detail=true`.
+- `ILogger`: an object in a message (`"login {@Login}"`) went out unredacted in the text; the field was right.
+- A flag with a rule by cohort no longer counts the exposure before Fita says the user's cohorts.
+- `WithUser` with `""`, `"undefined"` or `"null"` is nobody, and `Identify` sends nothing for them. Before, every visitor became one user.
+- A query (`IQueryable`) among a log's fields is not run: it goes as `[query]`.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

@@ -32,7 +32,7 @@ public static class TracerProviderBuilderExtensions
     public static TracerProviderBuilder AddFita(this TracerProviderBuilder builder, double? sampleRate = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        return new FitaProcessor(sampleRate).AddTo(builder);
+        return new FitaProcessor(sampleRate).AddTo(builder.AddSource(FitaTracingHostExtensions.SdkSource));
     }
 
     /// <summary><c>FITA_SAMPLE_RATE</c>, which wins, or <paramref name="option"/>; between 0 and 1.</summary>
