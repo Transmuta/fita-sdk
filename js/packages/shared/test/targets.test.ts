@@ -1,4 +1,5 @@
-// Which addresses get the `traceparent` in a server's outgoing calls.
+// Which addresses get the `traceparent` in a server's outgoing calls (contract/targets.json).
+import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 
 import { isTarget, readTargets } from '../src/targets.ts';
@@ -8,6 +9,33 @@ const to = (url: string, ...targets: (string | RegExp)[]) =>
 		url,
 		readTargets(targets, () => {})
 	);
+
+type Written = string | number | null | { regex: string };
+const contract = JSON.parse(
+	readFileSync(new URL('../../../../contract/targets.json', import.meta.url), 'utf8')
+) as {
+	cases: { name: string; url: string; targets: Written[]; expected: boolean }[];
+	env: {
+		name: string;
+		env: string | null;
+		code: Written[] | null;
+		expected: string[];
+		warns?: boolean;
+	}[];
+};
+
+test.each(contract.cases)('the contract: $name', ({ url, targets, expected }) => {
+	const list = targets.map((t) =>
+		t !== null && typeof t === 'object' ? new RegExp(t.regex) : String(t)
+	);
+	expect(to(url, ...list)).toBe(expected);
+});
+
+test.each(contract.env)('the contract, as it is set: $name', ({ env, code, expected, warns }) => {
+	const warn = vi.fn();
+	expect(readTargets(env ?? code, warn)).toEqual(expected);
+	expect(warn.mock.calls.length > 0).toBe(warns ?? false);
+});
 
 test('nowhere by default', () => {
 	expect(isTarget('https://api.example.com/', [])).toBe(false);

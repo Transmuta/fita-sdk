@@ -182,7 +182,33 @@ describe('wrapHandler (AWS Lambda and other function handlers)', () => {
 	});
 });
 
-describe('heartbeats (the Sentry check-in, contract-free: Fita reads Sentry Crons)', () => {
+const heartbeats = JSON.parse(
+	readFileSync(new URL('../../../../contract/heartbeats.json', import.meta.url), 'utf8')
+) as {
+	cases: {
+		name: string;
+		slug: string;
+		status?: 'ok' | 'error';
+		duration_ms?: number;
+		expected: Record<string, unknown> | null;
+	}[];
+};
+
+describe('heartbeats (the Sentry check-in, contract/heartbeats.json)', () => {
+	test.each(heartbeats.cases)('the contract: $name', async (c) => {
+		start();
+		const options = c.duration_ms === undefined ? undefined : { durationMs: c.duration_ms };
+		client.heartbeat(c.slug, c.status, options);
+		await client.flush(2000);
+		const sent = envelopes().map((e) => e[2] as Record<string, unknown>);
+		expect(sent).toHaveLength(c.expected ? 1 : 0);
+		if (!c.expected) return;
+		const { check_in_id, environment, release, ...rest } = sent[0]!;
+		expect(rest).toEqual(c.expected);
+		expect([environment, release]).toEqual(['production', 'r9']);
+		expect(check_in_id).toMatch(/^[0-9a-f]{32}$/);
+	});
+
 	test('heartbeat sends an ok check-in with the slug, the environment and the release', async () => {
 		start();
 		client.heartbeat('backup-nightly');

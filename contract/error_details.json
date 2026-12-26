@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "about": "What an error says besides its type, message and stack: the code and the names that the system and the database drivers put on it. They go in the event's `extra` as `error.<name>`; a field of the app with the same name wins. A closed list (`names`), and never everything on the error: a driver also puts the row's values there (Postgres's `detail`, the query with its values), and an HTTP client, the whole request with its headers. Each language reads them from where its own drivers keep them (psycopg's `sqlstate` and `diag`, PDOException's `errorInfo`, pgx's `PgError`, SQLException's `getSQLState`…) and sends them under these names; `sqlState` is only for a driver whose `code` is something else. Only texts and numbers; a text is cut at `max_text` characters. In a case, `chain` is what each error of the chain of causes carries, the one the app saw first.",
+  "names": [
+    "code",
+    "errno",
+    "syscall",
+    "hostname",
+    "address",
+    "port",
+    "status",
+    "statusCode",
+    "severity",
+    "sqlState",
+    "schema",
+    "table",
+    "column",
+    "constraint"
+  ],
+  "max_text": 200,
+  "max_errors": 10,
+  "cases": [
+    {
+      "name": "the driver's code and names go; the row's values, the query and the request don't",
+      "chain": [
+        {
+          "code": "23505",
+          "constraint": "users_email_key",
+          "table": "users",
+          "detail": "Key (email)=(ana@example.com) already exists.",
+          "sql": "insert into users values ('ana@example.com')",
+          "query": "select 1",
+          "config": {
+            "headers": {
+              "authorization": "Bearer x"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "error.code": "23505",
+        "error.constraint": "users_email_key",
+        "error.table": "users"
+      }
+    },
+    {
+      "name": "a number stays a number",
+      "chain": [
+        {
+          "errno": 111,
+          "code": "ECONNREFUSED",
+          "port": 5432,
+          "address": "127.0.0.1"
+        }
+      ],
+      "expected": {
+        "error.errno": 111,
+        "error.code": "ECONNREFUSED",
+        "error.port": 5432,
+        "error.address": "127.0.0.1"
+      }
+    },
+    {
+      "name": "of what caused it, when the error itself has none",
+      "chain": [
+        {},
+        {
+          "code": "23505",
+          "table": "users"
+        }
+      ],
+      "expected": {
+        "error.code": "23505",
+        "error.table": "users"
+      }
+    },
+    {
+      "name": "the closest to the error the app saw wins",
+      "chain": [
+        {
+          "code": "E_QUERY"
+        },
+        {
+          "code": "23505",
+          "table": "users"
+        }
+      ],
+      "expected": {
+        "error.code": "E_QUERY",
+        "error.table": "users"
+      }
+    },
+    {
+      "name": "an empty text, a list and a flag are not details",
+      "chain": [
+        {
+          "code": "",
+          "table": ["users"],
+          "status": true
+        }
+      ],
+      "expected": {}
+    }
+  ],
+  "groups_about": "An error that gathers others (AggregateError, ExceptionGroup, errors.Join…). `errors` are the messages inside and `message` its own; `expected` are the values of `exception.values`, in order: the errors inside, the last one first, and then the group, which is last (with a cause, the cause goes before all of them). An empty message takes the ones inside, separated by `; `. At most `max_errors` values in the event. A language whose group always writes its own message (Go's errors.Join, Python's `(2 sub-exceptions)`) keeps it.",
+  "groups": [
+    {
+      "name": "the errors inside go before it, and give it the message it lacks",
+      "errors": ["refused ::1", "refused 127.0.0.1"],
+      "message": "",
+      "expected": [
+        "refused 127.0.0.1",
+        "refused ::1",
+        "refused ::1; refused 127.0.0.1"
+      ]
+    },
+    {
+      "name": "the message it has stays",
+      "errors": ["a", "b"],
+      "message": "all failed",
+      "expected": ["b", "a", "all failed"]
+    }
+  ],
+  "nothing_about": "Capturing nothing (null, nil, None): an error of type `Error` that says so, in the language's own word for it, instead of a blank one.",
+  "nothing": "No error was given"
+}

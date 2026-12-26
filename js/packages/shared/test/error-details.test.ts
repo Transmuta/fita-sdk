@@ -1,4 +1,5 @@
-// What an error says besides its message: the errors inside it, its code and what caused it.
+// What an error says besides its message (contract/error_details.json): the errors inside it, its code and its cause.
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
 import { errorDetails, plainError } from '../src/error-details.ts';
@@ -8,6 +9,38 @@ import { makePolicy, redact } from '../src/redact.ts';
 const refused = (address: string) =>
 	Object.assign(new Error(`connect ECONNREFUSED ${address}`), { code: 'ECONNREFUSED' });
 const texts = (error: unknown) => exceptionValues(error).map((v) => `${v.type}: ${v.value}`);
+
+const contract = JSON.parse(
+	readFileSync(new URL('../../../../contract/error_details.json', import.meta.url), 'utf8')
+) as {
+	nothing: string;
+	cases: { name: string; chain: Record<string, unknown>[]; expected: Record<string, unknown> }[];
+	groups: { name: string; errors: string[]; message: string; expected: string[] }[];
+};
+
+describe('the contract', () => {
+	test.each(contract.cases)('$name', ({ chain, expected }) => {
+		const error = chain.reduceRight<Error | undefined>(
+			(cause, own) => Object.assign(new Error('x', { cause }), own),
+			undefined
+		);
+		const got = Object.entries(errorDetails(error)).map(([k, v]) => [`error.${k}`, v]);
+		expect(Object.fromEntries(got)).toEqual(expected);
+	});
+
+	test.each(contract.groups)('$name', ({ errors, message, expected }) => {
+		const group = new AggregateError(
+			errors.map((e) => new Error(e)),
+			message
+		);
+		expect(exceptionValues(group).map((v) => v.value)).toEqual(expected);
+	});
+
+	test('capturing nothing says so', () => {
+		expect(exceptionValues(null)[0]).toMatchObject({ type: 'Error' });
+		expect(exceptionValues(null)[0]!.value).toContain(contract.nothing);
+	});
+});
 
 describe('the error event', () => {
 	test('the errors inside an AggregateError go before it, and give it the message Node leaves empty', () => {

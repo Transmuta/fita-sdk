@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "about": "Heartbeats from a server SDK: `heartbeat(slug, status?, duration?)` says a job ran (`ok`) or failed (`error`), and `with_heartbeat(slug, fn)` runs it and says how it went, with the duration, and gives back what `fn` gives, or its error. It goes in the errors' queue as the Sentry check-in: an envelope whose item is `{\"type\": \"check_in\"}`, with a `check_in_id` of 32 hexadecimal digits, `environment` and, when there is one, `release`. `duration` is in seconds, with 3 decimal places at most, and stays out when it is not a number from 0 up. A slug that won't do sends nothing, with a warning. Fita only marks a heartbeat whose option to accept the Sentry check-in is on.",
+  "max_slug": 128,
+  "cases": [
+    {
+      "name": "ok by default",
+      "slug": "backup-nightly",
+      "expected": {
+        "monitor_slug": "backup-nightly",
+        "status": "ok"
+      }
+    },
+    {
+      "name": "a failure",
+      "slug": "backup-nightly",
+      "status": "error",
+      "expected": {
+        "monitor_slug": "backup-nightly",
+        "status": "error"
+      }
+    },
+    {
+      "name": "with the duration",
+      "slug": "backup",
+      "status": "ok",
+      "duration_ms": 1234.5678,
+      "expected": {
+        "monitor_slug": "backup",
+        "status": "ok",
+        "duration": 1.235
+      }
+    },
+    {
+      "name": "a duration below 0 stays out",
+      "slug": "backup",
+      "status": "ok",
+      "duration_ms": -1,
+      "expected": {
+        "monitor_slug": "backup",
+        "status": "ok"
+      }
+    },
+    {
+      "name": "the spaces around the slug go",
+      "slug": " backup ",
+      "expected": {
+        "monitor_slug": "backup",
+        "status": "ok"
+      }
+    },
+    {
+      "name": "an empty slug",
+      "slug": " ",
+      "expected": null
+    },
+    {
+      "name": "a slug longer than the maximum",
+      "slug": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": null
+    }
+  ]
+}

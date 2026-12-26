@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "about": "Which addresses get the `traceparent` in a server's outgoing HTTP calls: `trace_propagation_targets`, in the language's style. None by default: the trace's id does not go to another company, and the call is a span all the same. A target is an exact host (with or without the port), the subdomains of one (`*.example.com`), the beginning of a URL (it ends where a part of the URL ends), a regular expression over the whole URL (in the cases, `{\"regex\": \"…\"}`; a language without them can leave those cases out) or `*`, every address. Hosts and beginnings compare without case. A job in the app's own queue always carries the `traceparent`: this is only for HTTP calls. `env`: FITA_TRACE_PROPAGATION_TARGETS, separated by commas, wins over the code (`code`, when the variable is null).",
+  "cases": [
+    {
+      "name": "nowhere by default",
+      "url": "https://api.example.com/",
+      "targets": [],
+      "expected": false
+    },
+    {
+      "name": "an exact host, in any case",
+      "url": "https://api.example.com/x",
+      "targets": ["API.example.com"],
+      "expected": true
+    },
+    {
+      "name": "the case of the address does not matter",
+      "url": "https://API.Example.com/x",
+      "targets": ["api.example.com"],
+      "expected": true
+    },
+    {
+      "name": "a host without the port takes any port",
+      "url": "http://localhost:3001/x",
+      "targets": ["localhost"],
+      "expected": true
+    },
+    {
+      "name": "a host with its port",
+      "url": "http://localhost:3001/x",
+      "targets": ["localhost:3001"],
+      "expected": true
+    },
+    {
+      "name": "a host with another port",
+      "url": "http://localhost:3002/x",
+      "targets": ["localhost:3001"],
+      "expected": false
+    },
+    {
+      "name": "a host is not its subdomains",
+      "url": "https://v2.api.example.com/",
+      "targets": ["api.example.com"],
+      "expected": false
+    },
+    {
+      "name": "a host is not the beginning of another",
+      "url": "https://api.example.com.other.site/",
+      "targets": ["api.example.com"],
+      "expected": false
+    },
+    {
+      "name": "a host in the query is not the host",
+      "url": "https://other.site/?u=api.example.com",
+      "targets": ["api.example.com"],
+      "expected": false
+    },
+    {
+      "name": "a host in the user part is not the host",
+      "url": "https://api.example.com@other.example/",
+      "targets": ["api.example.com"],
+      "expected": false
+    },
+    {
+      "name": "subdomains",
+      "url": "https://a.b.example.com/",
+      "targets": ["*.example.com"],
+      "expected": true
+    },
+    {
+      "name": "the subdomains leave the host itself out",
+      "url": "https://example.com/",
+      "targets": ["*.example.com"],
+      "expected": false
+    },
+    {
+      "name": "a host that only ends alike is not a subdomain",
+      "url": "https://notexample.com/",
+      "targets": ["*.example.com"],
+      "expected": false
+    },
+    {
+      "name": "the beginning of a URL, whole",
+      "url": "https://api.example.com/v2",
+      "targets": ["https://api.example.com/v2"],
+      "expected": true
+    },
+    {
+      "name": "the beginning of a URL, with more path",
+      "url": "https://api.example.com/v2/orders",
+      "targets": ["https://api.example.com/v2"],
+      "expected": true
+    },
+    {
+      "name": "the beginning of a URL, with a query",
+      "url": "https://api.example.com/v2?a=1",
+      "targets": ["https://api.example.com/v2"],
+      "expected": true
+    },
+    {
+      "name": "the beginning of a URL ends where a part of it ends",
+      "url": "https://api.example.com/v2x",
+      "targets": ["https://api.example.com/v2"],
+      "expected": false
+    },
+    {
+      "name": "the beginning of a URL does not go on into another host",
+      "url": "https://api.example.com.other.site/",
+      "targets": ["https://api.example.com"],
+      "expected": false
+    },
+    {
+      "name": "the beginning of a URL that ends in a slash",
+      "url": "https://api.example.com/v2/orders",
+      "targets": ["https://api.example.com/v2/"],
+      "expected": true
+    },
+    {
+      "name": "the scheme counts",
+      "url": "http://api.example.com/",
+      "targets": ["https://api.example.com"],
+      "expected": false
+    },
+    {
+      "name": "a regular expression over the whole URL",
+      "url": "https://stock.internal/x",
+      "targets": [
+        {
+          "regex": "^https://[a-z]+\\.internal/"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "name": "a regular expression that does not match",
+      "url": "https://other.site/",
+      "targets": [
+        {
+          "regex": "^https://[a-z]+\\.internal/"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "name": "every address",
+      "url": "https://other.site/",
+      "targets": ["*"],
+      "expected": true
+    },
+    {
+      "name": "what is not a URL gets nothing",
+      "url": "not a url",
+      "targets": ["*"],
+      "expected": false
+    },
+    {
+      "name": "one of several",
+      "url": "https://api.example.com/",
+      "targets": ["other.site", "*.example.com"],
+      "expected": true
+    }
+  ],
+  "env": [
+    {
+      "name": "separated by commas, without the spaces",
+      "env": "api.example.com, *.internal ,",
+      "code": null,
+      "expected": ["api.example.com", "*.internal"]
+    },
+    {
+      "name": "wins over the code",
+      "env": "a.example",
+      "code": ["b.example"],
+      "expected": ["a.example"]
+    },
+    {
+      "name": "the code, without the variable",
+      "env": null,
+      "code": ["B.example "],
+      "expected": ["b.example"]
+    },
+    {
+      "name": "neither",
+      "env": null,
+      "code": null,
+      "expected": []
+    },
+    {
+      "name": "what is not a target is left out, with a warning",
+      "env": null,
+      "code": ["a.example", 7, null],
+      "expected": ["a.example"],
+      "warns": true
+    }
+  ]
+}
