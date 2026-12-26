@@ -55,7 +55,7 @@ defmodule FitaShTracing.MixProject do
   # to both together. The test support is left out.
   defp test_coverage do
     [
-      ignore_modules: [~r/FitaSh\.(Case|FakeFita|BadTerms)/],
+      ignore_modules: [~r/FitaSh\.(Case|FakeFita|BadTerms|DriverError|GroupError)/],
       summary: [threshold: 94]
     ]
   end

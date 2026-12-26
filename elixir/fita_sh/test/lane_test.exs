@@ -104,4 +104,53 @@ defmodule FitaSh.LaneTest do
     {us, false} = :timer.tc(fn -> Lane.flush(pid, 200) end)
     assert us < 600_000
   end
+
+  describe "requests at once" do
+    test "up to :parallel, a single one after a failure, and the wait grows once per round" do
+      me = self()
+
+      pid =
+        lane(
+          parallel: 4,
+          max_items: 1,
+          interval: 0,
+          send: fn [text] ->
+            send(me, {:sending, self(), text})
+
+            receive do
+              result -> result
+            end
+          end
+        )
+
+      for n <- 1..6, do: Lane.push(pid, "#{n}", 3)
+      first = for _ <- 1..4, do: assert_receive({:sending, _pid, _text})
+      refute_receive {:sending, _pid, _text}, 50
+      assert Lane.size(pid) == 6
+
+      for {:sending, sender, _text} <- first, do: send(sender, {:retry, nil})
+      Process.sleep(50)
+      state = :sys.get_state(pid)
+      assert state.backoff == 1000
+      assert Lane.size(pid) == 6
+
+      # the first in the queue goes alone to find out whether Fita is back
+      assert_receive {:sending, probe, _text}, 1500
+      refute_receive {:sending, _pid, _text}, 50
+      send(probe, :ok)
+      for _ <- 1..4, do: assert_receive({:sending, _pid, _text})
+      assert :sys.get_state(pid).backoff == 0
+    end
+
+    test "a request whose process is killed goes back to the queue" do
+      me = self()
+      send_fun = fn [text] -> send(me, {:sending, self(), text}) && Process.sleep(:infinity) end
+      pid = lane(parallel: 2, max_items: 1, interval: 0, send: send_fun)
+      Lane.push(pid, "a", 3)
+      assert_receive {:sending, sender, "a"}
+      Process.exit(sender, :kill)
+      assert_receive {:sending, _again, "a"}, 1500
+      assert Lane.size(pid) == 1
+    end
+  end
 end

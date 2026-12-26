@@ -1,16 +1,18 @@
 defmodule FitaSh.Redact do
   @moduledoc """
-  What doesn't leave the app (https://fita.sh/docs/sdk, "What doesn't leave the app"): every log, error,
+  What doesn't leave the app (https://fita.sh/docs/sdk, "What never leaves the app"): every log, error,
   event and span goes through here before entering the queue. Two layers:
 
-    * **always hidden**, with no option to turn it off: password, secret, token, API key, private key,
-      credential, `authorization`, cookie and CSRF, by the field name, and in text the token after a
-      `Bearer`, a JWT, the value of a parameter with a secret's name (`?token=…`) and the field with a
-      hidden name of an object the app turned into text (`"login \#{inspect(body)}"`);
-    * **hidden by default, your choice**: CPF, CNPJ, card and CVV, by the field name and by the format in
-      any text (a card that passes Luhn, a CPF and a CNPJ with the right check digits, not counting digits
-      that are all the same). `allow` lets an exact name through (`discard`, which contains "card"), and
-      `patterns: false` turns off the search by format.
+    * **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and
+      CSRF, anywhere in the field name, and in text the token after a `Bearer`, a JWT, the value of a parameter
+      with a secret's name (`?token=…`) and the field with a hidden name of an object the app turned into text
+      (`"login \#{inspect(body)}"`). The `Bearer` and the JWT have no option that releases them;
+    * **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field name and by the format in any
+      text (a card that passes Luhn, a CPF and a CNPJ with the right check digits, not counting digits that are
+      all the same). `patterns: false` turns off the search by format.
+
+  What can't be a secret stays: `true`, `false` and a count of tokens (`prompt_tokens: 812`). And `allow` lets
+  any exact name through, a credential's included, with a warning (`FitaSh.Redact.Names`).
 
   The field name also goes through the text redaction. The email stays, on purpose: many people need it in
   their own logs, and the Fita dashboard masks it (`redact: ["email"]` hides it).
@@ -23,16 +25,17 @@ defmodule FitaSh.Redact do
   representation become text, and a byte that isn't UTF-8 becomes U+FFFD (`FitaSh.Text`).
   """
 
-  alias FitaSh.Redact.{Credentials, Documents, Objects, Search}
-  alias FitaSh.Text
+  alias FitaSh.{Errors, Text}
+  alias FitaSh.Redact.{Credentials, Documents, Exceptions, Names, Objects, Search}
 
   @redacted "[redacted]"
   @max_string 32_768
+  @max_plain 256
   @max_depth 10
   @max_keys 200
   @max_items 100
 
-  defstruct added: [], expressions: [], allowed: MapSet.new(), patterns: true, refused: []
+  defstruct added: [], expressions: [], allowed: MapSet.new(), patterns: true, released: []
 
   @type rule :: String.t() | Regex.t()
   @type option :: [rule()] | keyword() | map() | nil
@@ -41,7 +44,7 @@ defmodule FitaSh.Redact do
           expressions: [Regex.t()],
           allowed: MapSet.t(),
           patterns: boolean(),
-          refused: [String.t()]
+          released: [String.t()]
         }
 
   @doc "The text that replaces what doesn't go out."
@@ -49,21 +52,24 @@ defmodule FitaSh.Redact do
 
   @doc """
   The redaction policy from the `redact` option: a list of extra fields (a text it contains, or a
-  `Regex`), or `[fields: ..., allow: ..., patterns: ...]` (a keyword list or a map).
+  `Regex`), or `[fields: ..., allow: ..., patterns: ...]` (a keyword list or a map). `released` are the
+  credentials' names in `allow`: the app chose to send them, and the SDK warns.
   """
   @spec policy(option()) :: t()
   def policy(option \\ nil) do
     o = options(option)
     extra = List.wrap(o[:fields])
-    allow = for name when is_binary(name) <- List.wrap(o[:allow]), normalize(name) != "", do: name
-    {refused, allowed} = Enum.split_with(allow, &always?(normalize(&1)))
+
+    allow =
+      for name when is_binary(name) <- List.wrap(o[:allow]), Names.normalize(name) != "", do: name
 
     %__MODULE__{
-      added: for(rule when is_binary(rule) <- extra, name = normalize(rule), name != "", do: name),
+      added:
+        for(rule when is_binary(rule) <- extra, name = Names.normalize(rule), name != "", do: name),
       expressions: for(%Regex{} = rule <- extra, do: rule),
-      allowed: MapSet.new(allowed, &normalize/1),
+      allowed: MapSet.new(allow, &Names.normalize/1),
       patterns: o[:patterns] != false,
-      refused: refused
+      released: Enum.filter(allow, &(&1 |> Names.normalize() |> Names.credential?()))
     }
   end
 
@@ -82,29 +88,37 @@ defmodule FitaSh.Redact do
   defp to_atom("patterns"), do: :patterns
   defp to_atom(other), do: other
 
-  @doc "Does the name of this field hide the value?"
-  @spec secret_name?(t(), String.t()) :: boolean()
-  def secret_name?(%__MODULE__{} = policy, name) do
-    n = normalize(name)
+  @doc """
+  Does the name of this field hide `value`? Without the value, or with a text, the name alone decides. What
+  the app chose comes first: the name it lets through, and the one it hides whatever the value.
+  """
+  @spec secret_name?(t(), String.t(), term()) :: boolean()
+  def secret_name?(%__MODULE__{} = policy, name, value \\ nil) do
+    n = Names.normalize(name)
 
-    cond do
-      always?(n) ->
-        true
-
-      MapSet.member?(policy.allowed, n) ->
-        false
-
-      true ->
-        Search.has?(n, :by_default) or
-          (policy.added != [] and String.contains?(n, policy.added)) or
-          Enum.any?(policy.expressions, &safe_match?(&1, name))
+    case chosen(policy, name, n) do
+      nil -> Names.built_in?(name, n) and not Names.harmless?(name, value, &Names.credential?/1)
+      hidden? -> hidden?
     end
   end
 
-  defp always?(n), do: Search.has?(n, :always)
+  @doc "The same for a parameter in a text (`?code=…`) whose name is already known to be a secret's."
+  @spec secret_param?(t(), String.t(), String.t()) :: boolean()
+  def secret_param?(%__MODULE__{} = policy, name, value) do
+    case chosen(policy, name, Names.normalize(name)) do
+      nil -> not Names.harmless?(name, Names.bare(value), &Names.param?/1)
+      hidden? -> hidden?
+    end
+  end
 
-  defp normalize(name),
-    do: for(<<c <- String.downcase(name)>>, c in ?a..?z or c in ?0..?9, into: "", do: <<c>>)
+  defp chosen(policy, name, normalized) do
+    cond do
+      MapSet.member?(policy.allowed, normalized) -> false
+      policy.added != [] and String.contains?(normalized, policy.added) -> true
+      Enum.any?(policy.expressions, &safe_match?(&1, name)) -> true
+      true -> nil
+    end
+  end
 
   defp safe_match?(regex, value) do
     Regex.match?(regex, value)
@@ -114,7 +128,7 @@ defmodule FitaSh.Redact do
 
   @doc """
   The text without credentials (`FitaSh.Redact.Credentials`) and without the value of the hidden fields of
-  an object (`FitaSh.Redact.Objects`), always, and without cards, CPF and CNPJ, when `patterns` is on
+  an object (`FitaSh.Redact.Objects`), and without cards, CPF and CNPJ, when `patterns` is on
   (`FitaSh.Redact.Documents`). The order matters: a document replaced in the middle of a JWT would break
   it apart, and in `authorization:Bearer abc` the field only goes as far as the space.
 
@@ -126,10 +140,30 @@ defmodule FitaSh.Redact do
   down the whole VM. Each search walks the text only once, forward.
   """
   @spec text(String.t(), t()) :: String.t()
-  def text(value, policy \\ policy()) when is_binary(value) do
-    out = value |> Text.valid() |> truncate() |> Credentials.tokens() |> Objects.hide(policy)
+  def text(value, policy \\ policy()) when is_binary(value),
+    do:
+      if(byte_size(value) <= @max_plain and plain?(value, 0) and not Search.has?(value, :token),
+        do: value,
+        else: search(value, policy)
+      )
+
+  # Most texts (a field's name, a service, `order paid`) have nothing any of the searches starts from: no quote,
+  # separator or bracket, fewer digits than a document. One walk instead of nine.
+  defp plain?(<<c, rest::binary>>, digits)
+       when c in ?a..?z or c in ?A..?Z or c in [?\s, ?_, ?-, ?., ?/],
+       do: plain?(rest, digits)
+
+  defp plain?(<<c, rest::binary>>, digits) when c in ?0..?9 and digits < 10,
+    do: plain?(rest, digits + 1)
+
+  defp plain?(<<>>, _digits), do: true
+  defp plain?(_rest, _digits), do: false
+
+  defp search(value, policy) do
+    out = value |> Text.valid() |> truncate() |> Exceptions.without_row()
+    out = out |> Credentials.tokens() |> Objects.hide(policy)
     out = if policy.patterns, do: Documents.hide(out), else: out
-    Credentials.params(out)
+    Credentials.params(out, policy)
   end
 
   defp truncate(value) when byte_size(value) <= @max_string, do: value
@@ -268,8 +302,7 @@ defmodule FitaSh.Redact do
         )
 
       is_exception(struct) ->
-        message = exception_message(struct, policy)
-        walk(%{"type" => inspect(module), "message" => message}, depth, policy)
+        struct |> Errors.fields(policy) |> walk(depth, policy)
 
       String.Chars.impl_for(struct) != nil ->
         text(to_string(struct), policy)
@@ -292,24 +325,17 @@ defmodule FitaSh.Redact do
       # the field name is the app's text as much as the value; what decides whether it hides is the
       # original one
       {text(k, policy),
-       if(secret_name?(policy, k), do: @redacted, else: walk(v, depth + 1, policy))}
+       if(secret_name?(policy, k, v), do: @redacted, else: walk(v, depth + 1, policy))}
     end)
   end
 
   @doc """
-  The message of an exception, built after the value of the fields with a sensitive name has left it
-  (`scrub/2`). The function that builds it is the app's: if it breaks, the written exception is used.
+  The message of an exception without the app's data (`FitaSh.Redact.Exceptions`). The function that builds it
+  is the app's: if it breaks, the written exception is used.
   """
   @spec exception_message(Exception.t(), t()) :: String.t()
-  def exception_message(exception, %__MODULE__{} = policy) do
-    exception = scrub(exception, policy)
-
-    try do
-      Exception.message(exception)
-    catch
-      _kind, _reason -> Text.describe(exception)
-    end
-  end
+  def exception_message(exception, %__MODULE__{} = policy),
+    do: Exceptions.message(exception, policy)
 
   @doc """
   The same term, with the same shape (map, struct, keyword list, tuple), and the value of every field
@@ -373,7 +399,7 @@ defmodule FitaSh.Redact do
   defp pair(key, value, policy, depth) when is_atom(key) or is_binary(key) do
     name = if is_atom(key), do: Atom.to_string(key), else: key
 
-    if secret_name?(policy, Text.valid(name)),
+    if secret_name?(policy, Text.valid(name), value),
       do: @redacted,
       else: scrub(value, policy, depth + 1)
   end

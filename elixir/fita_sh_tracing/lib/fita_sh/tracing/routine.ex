@@ -3,7 +3,8 @@ defmodule FitaSh.Tracing.Routine do
   The traces nobody is behind, left out by default (`trace_routine: true` keeps them):
 
     * **the health probe and the metrics scrape** (`FitaSh.Routine`, `contract/routine.json`): the request span
-      whose path is on the list;
+      whose path is on the list. **A static file** (`contract/static-assets.json`) stays out too, by its own
+      option (`ignore_static_assets: false` keeps it);
     * **the passes of Oban's plugins** (the Stager, every second on every node, the Cron, the Pruner, the
       Lifeline): `opentelemetry_oban` opens one root span per pass (`Elixir.Oban.Stager process`, with the
       `oban.plugin` attribute), about 4,000 traces an hour in an app with one node at rest, which spent the plan's
@@ -20,9 +21,13 @@ defmodule FitaSh.Tracing.Routine do
 
   import FitaSh.Tracing.SpanRecord, only: [span: 1]
 
-  alias FitaSh.{Client, Routine}
+  alias FitaSh.{Bridge, Client}
   alias FitaSh.Tracing.SpanRecord
 
+  @method [
+    {"http.request.method", :"http.request.method"},
+    {"http.method", :"http.method"}
+  ]
   @path [{"url.path", :"url.path"}, {"http.target", :"http.target"}]
   @plugin [{"oban.plugin", :"oban.plugin"}]
   @query [
@@ -46,14 +51,18 @@ defmodule FitaSh.Tracing.Routine do
   @spec start?(tuple()) :: boolean()
   def start?(span(span_id: span_id, parent_span_id: parent) = span) do
     if (parent not in [nil, :undefined] and :ets.member(@table, parent)) or
-         routine?(span, settings()),
+         routine?(span),
        do: drop(span_id),
        else: false
   end
 
   @doc "Whether the span that ended was left out when it started."
   @spec ended?(tuple()) :: boolean()
-  def ended?(span(span_id: span_id)), do: :ets.member(@table, span_id)
+  def ended?(span(span_id: span_id)), do: left_out?(span_id)
+
+  @doc "Whether the span with this id is left out."
+  @spec left_out?(non_neg_integer()) :: boolean()
+  def left_out?(span_id), do: :ets.member(@table, span_id)
 
   defp drop(span_id) do
     if :ets.info(@table, :size) >= @max, do: :ets.delete_all_objects(@table)
@@ -61,17 +70,7 @@ defmodule FitaSh.Tracing.Routine do
     true
   end
 
-  defp settings do
-    case Client.config() do
-      %{trace_routine: true} -> :keep
-      %{ignore_paths: paths} -> paths
-      _before_init -> Routine.default_paths()
-    end
-  end
-
-  defp routine?(_span, :keep), do: false
-
-  defp routine?(span, paths) do
+  defp routine?(span) do
     span(
       parent_span_id: parent,
       parent_span_is_remote: remote,
@@ -85,15 +84,17 @@ defmodule FitaSh.Tracing.Routine do
 
     cond do
       kind == :server and (no_parent or remote == true) ->
-        Routine.ignored?(attribute(attributes, @path), paths)
+        Bridge.left_out?(attribute(attributes, @method), attribute(attributes, @path))
 
-      no_parent ->
+      no_parent and not keep?() ->
         plugin?(name, attributes) or (kind == :client and query?(attributes))
 
       true ->
         false
     end
   end
+
+  defp keep?, do: match?(%{trace_routine: true}, Client.config())
 
   defp plugin?(name, attributes) do
     attribute(attributes, @plugin) != nil or

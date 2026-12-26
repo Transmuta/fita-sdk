@@ -1,32 +1,30 @@
 defmodule FitaSh.LogLine do
   @moduledoc """
-  A log line the app wrote as JSON (`contract/log-lines.json`): the object with `message` or `msg` becomes a log
-  with its own message, level and fields. Whoever logs `Logger.info(JSON.encode!(%{message: ..., severity: ...}))`
-  had the whole JSON as the message: no field could be filtered, and a `"severity":"warning"` arrived as `info`.
-  Fita does the same at the door, for the line that arrives from a collector.
+  A log line the app wrote as JSON (`contract/log-lines.json`): the object becomes a log with its own message, level
+  and fields. Whoever logs `Logger.info(JSON.encode!(%{message: ..., severity: ...}))` had the whole JSON as the
+  message: no field could be filtered, and a `"severity":"warning"` arrived as `info`. An object without a message
+  keeps the line as the message, and still gets its level and fields. Fita does the same at the door, for the line
+  that arrives from a collector.
   """
 
   @max_bytes 65_536
-  @envelope ~w(message msg level severity time timestamp)
+  # the names the loggers give each part, in order
+  @message ~w(message msg @m short_message)
+  @level ~w(level severity lvl levelname loglevel @l log.level)
+  @time ~w(timestamp time ts @t @timestamp)
+  @envelope @message ++ @level ++ @time
 
   @levels %{
-    "debug" => :debug,
-    "trace" => :debug,
-    "info" => :info,
-    "notice" => :info,
-    "http" => :info,
-    "log" => :info,
-    "warn" => :warn,
-    "warning" => :warn,
-    "error" => :error,
-    "err" => :error,
-    "fatal" => :error,
-    "crit" => :error,
-    "critical" => :error,
-    "alert" => :error,
-    "emerg" => :error,
-    "emergency" => :error
+    debug: ~w(debug dbug trace verbose silly fine finer finest),
+    info: ~w(info information informational notice http log config),
+    warn: ~w(warn warning),
+    error: ~w(error eror err severe fatal panic dpanic crit critical alert emerg emergency)
   }
+  @level_of for {level, names} <- @levels, name <- names, into: %{}, do: {name, level}
+
+  @doc "The names of the message, of the level and of the time, and the level of each name."
+  @spec names() :: map()
+  def names, do: %{message: @message, level: @level, time: @time, levels: @level_of}
 
   @type level :: :debug | :info | :warn | :error
 
@@ -41,12 +39,11 @@ defmodule FitaSh.LogLine do
 
     with true <- byte_size(text) <= @max_bytes,
          true <- String.starts_with?(text, "{") and String.ends_with?(text, "}"),
-         {:ok, %{} = map} <- JSON.decode(text),
-         message when is_binary(message) <- message(map) do
+         {:ok, %{} = map} <- JSON.decode(text) do
       {:ok,
        %{
-         message: message,
-         level: level(map["level"]) || level(map["severity"]) || level,
+         message: Enum.find_value(@message, text, &present(map[&1])),
+         level: Enum.find_value(@level, level, &level(map[&1])),
          fields: Map.drop(map, @envelope)
        }}
     else
@@ -56,12 +53,13 @@ defmodule FitaSh.LogLine do
 
   def read(_line, _level), do: :text
 
-  defp message(map), do: Enum.find([map["message"], map["msg"]], &(is_binary(&1) and &1 != ""))
+  defp present(text) when is_binary(text) and text != "", do: text
+  defp present(_none), do: nil
 
   defp level(number) when is_number(number) and number >= 50, do: :error
   defp level(number) when is_number(number) and number >= 40, do: :warn
   defp level(number) when is_number(number) and number >= 30, do: :info
   defp level(number) when is_number(number), do: :debug
-  defp level(name) when is_binary(name), do: @levels[String.downcase(name)]
+  defp level(name) when is_binary(name), do: @level_of[String.downcase(name)]
   defp level(_other), do: nil
 end

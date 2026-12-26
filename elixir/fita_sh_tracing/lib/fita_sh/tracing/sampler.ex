@@ -25,14 +25,9 @@ defmodule FitaSh.Tracing.Sampler do
   @behaviour :otel_sampler
 
   import Bitwise
-  require Record
+  import FitaSh.Tracing.SpanRecord, only: [span_ctx: 2, sampled?: 1]
 
   alias FitaSh.{Client, Config, Guard}
-
-  Record.defrecordp(
-    :span_ctx,
-    Record.extract(:span_ctx, from_lib: "opentelemetry_api/include/opentelemetry.hrl")
-  )
 
   # the last 52 bits of the trace_id, and 2^52 as a float
   @tail 0xFFFFFFFFFFFFF
@@ -71,7 +66,6 @@ defmodule FitaSh.Tracing.Sampler do
     _kind, _reason -> {:drop, [], []}
   end
 
-  defp sampled?(ctx), do: (span_ctx(ctx, :trace_flags) &&& 1) == 1
   defp remote?(ctx), do: span_ctx(ctx, :is_remote) == true
 
   @doc """

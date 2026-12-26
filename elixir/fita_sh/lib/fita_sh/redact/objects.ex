@@ -12,7 +12,7 @@ defmodule FitaSh.Redact.Objects do
   """
 
   alias FitaSh.Redact
-  alias FitaSh.Redact.Search
+  alias FitaSh.Redact.{Names, Search}
 
   # where a bare value ends: after `[name] =>`, at the end of the line; with a quoted name or a glued
   # colon, at a space too; in the others, at the `)`
@@ -44,13 +44,18 @@ defmodule FitaSh.Redact.Objects do
          start = inside_binary(text, start),
          mark = mark(text, start),
          true <- field?(text, first, closing, separator, mark != nil or glued?),
-         true <- Redact.secret_name?(policy, binary_part(text, first, last - first)),
-         {from, to, next} <- value(text, start, mark, stop(closing, glued?)) do
+         name = binary_part(text, first, last - first),
+         true <- Redact.secret_name?(policy, name),
+         {from, to, next} <- value(text, start, mark, stop(closing, glued?)),
+         # without quotes, it may be what can't be a secret: `true`, a count of tokens
+         true <- mark != nil or Redact.secret_name?(policy, name, bare(text, from, to)) do
       spans(rest, text, policy, next, [{from, to} | spans])
     else
       _not_a_secret -> spans(rest, text, policy, past, spans)
     end
   end
+
+  defp bare(text, from, to), do: text |> binary_part(from, to - from) |> Names.bare()
 
   # ----- the name, backward -----
 

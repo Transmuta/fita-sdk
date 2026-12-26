@@ -45,7 +45,7 @@ defmodule FitaSh.Tracing.NeverBreaksTest do
 
     body = bodies(fake)
     assert body =~ "MatchError"
-    assert body =~ "id: 7"
+    assert body =~ ~S(id: \"…\")
     refute body =~ "s3cret-1"
   end
 
@@ -126,11 +126,45 @@ defmodule FitaSh.Tracing.NeverBreaksTest do
            } = json
   end
 
+  test "the SDK's application stops and starts again, with the app's :telemetry", %{fake: fake} do
+    start(fake)
+    # inside the stop, a call to the application controller would wait for itself, forever
+    task = Task.async(fn -> Application.stop(:fita_sh) end)
+    assert {:ok, :ok} = Task.yield(task, 10_000) || Task.shutdown(task, :brutal_kill)
+    assert {:ok, _} = Application.ensure_all_started(:fita_sh)
+    assert Enum.count(:telemetry.list_handlers([]), &(&1.id == FitaSh.Integrations)) <= 1
+  end
+
+  test "a processor written twice in the list delivers each span once", %{fake: fake} do
+    start(fake)
+    now = :opentelemetry.timestamp()
+
+    for id <- [71, 72] do
+      span =
+        SpanRecord.span(
+          trace_id: 7,
+          span_id: id,
+          name: "span #{id}",
+          kind: :internal,
+          trace_flags: 1,
+          is_recording: true,
+          start_time: now,
+          end_time: now,
+          attributes: :otel_attributes.new([], 128, :infinity)
+        )
+
+      for _ <- 1..2, do: assert(Processor.on_start(%{}, span, %{}) == span)
+      for _ <- 1..2, do: assert(Processor.on_end(span, %{}) == true)
+    end
+
+    assert ["span 71", "span 72"] = ~r/span 7\d/ |> Regex.scan(bodies(fake)) |> List.flatten()
+  end
+
   test "the remembered root spans are capped", %{fake: fake} do
     start(fake)
 
     Tracer.with_span "the first one", %{} do
-      for i <- 1..10_000, do: :ets.insert(:fita_sh_tracing_roots, {{:fake, i}, i})
+      for i <- 1..50_000, do: :ets.insert(:fita_sh_tracing_roots, {{:fake, i}, i})
 
       Tracer.with_span "other", %{kind: :server} do
         assert :ets.info(:fita_sh_tracing_roots, :size) <= 2

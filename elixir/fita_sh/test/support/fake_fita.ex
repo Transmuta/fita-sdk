@@ -38,7 +38,15 @@ defmodule FitaSh.FakeFita do
   @impl true
   def init(nil) do
     {:ok, socket} =
-      :gen_tcp.listen(0, [:binary, packet: :raw, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+      :gen_tcp.listen(0, [
+        :binary,
+        packet: :raw,
+        active: false,
+        reuseaddr: true,
+        # the default (5) makes one of 20 connections at once wait a whole second
+        backlog: 128,
+        ip: {127, 0, 0, 1}
+      ])
 
     {:ok, port} = :inet.port(socket)
     me = self()
@@ -76,7 +84,12 @@ defmodule FitaSh.FakeFita do
 
   defp serve(client, server) do
     with {:ok, req} <- read(client, "") do
-      {status, headers, body} = GenServer.call(server, {:request, req})
+      # `{:after, ms, response}`: slow for this request, and not for the others
+      {status, headers, body} =
+        with {:after, ms, response} <- GenServer.call(server, {:request, req}) do
+          Process.sleep(ms)
+          response
+        end
 
       head =
         Enum.map_join(headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end)

@@ -14,16 +14,13 @@ defmodule FitaSh.LogLinesContractTest do
   # what the SDK itself puts in every log, which isn't the app's field
   @own ~w(dt level message service env release logger domain mfa file line pid time application)
   @level %{"debug" => :debug, "info" => :info, "warn" => :warning, "error" => :error}
-  # This SDK still follows version 1: the line without `message` or `msg` stays as text. Version 2 (the line is the
-  # message, with its level and fields) is in the JS SDK first, and comes here with the others (contract/README.md).
-  @version 1
 
   defp sent(fake) do
     assert FitaSh.flush(3000)
     items(FakeFita.requests(fake, "/v1/logs"))
   end
 
-  for c <- @contract["cases"], Map.get(c, "since", 1) <= @version do
+  for c <- @contract["cases"] do
     test c["name"], %{fake: fake} do
       c = unquote(Macro.escape(c))
       start(fake, log_level: :debug)
@@ -33,6 +30,17 @@ defmodule FitaSh.LogLinesContractTest do
       assert log["level"] == c["expected"]["level"]
       assert Map.drop(log, @own) == (c["expected"]["fields"] || %{})
     end
+  end
+
+  test "the names of each part are the contract's" do
+    names = FitaSh.LogLine.names()
+    contract = @contract["names"]
+    assert names.message == contract["message"]
+    assert names.level == contract["level"]
+    assert names.time == contract["time"]
+
+    assert Map.new(names.levels, fn {name, level} -> {name, to_string(level)} end) ==
+             contract["levels"]
   end
 
   test "a line over the limit stays as text, unread", %{fake: fake} do

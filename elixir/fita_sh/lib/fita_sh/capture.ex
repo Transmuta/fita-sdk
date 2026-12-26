@@ -12,7 +12,7 @@ defmodule FitaSh.Capture do
   two equal errors from two requests don't become one.
   """
 
-  alias FitaSh.{Bridge, Client, Errors, Fields, Outbox, Scope}
+  alias FitaSh.{Bridge, Client, Context, Errors, Fields, Outbox, Patterns, Scope}
 
   @seen :"$fita_sh_seen"
   @seen_ttl 10_000
@@ -21,15 +21,17 @@ defmodule FitaSh.Capture do
   # how many rows the state table can have before it forgets the errors already seen
   @max_state 50_000
 
-  @doc "The error the app sent. Returns the event id, or `nil` with the SDK off."
+  @doc "The error the app sent. Returns the event id, or `nil` with the SDK off or an ignored error."
   @spec explicit(term(), term(), Exception.stacktrace()) :: String.t() | nil
   def explicit(error, fields, stacktrace) do
     with %{} = config <- Client.config() do
-      exception = Errors.normalize(error)
-      id = Errors.event_id()
-      remember_anywhere(hash(exception), id)
+      {error, stacktrace} = Errors.unwrap(error, stacktrace)
       mechanism = %{"type" => "generic", "handled" => true}
-      deliver(config, id, exception, fields, stacktrace, mechanism, %{})
+
+      with id when id != nil <- deliver(config, error, fields, stacktrace, mechanism, %{}) do
+        remember_anywhere(Context.hash(error), id)
+        id
+      end
     end
   end
 
@@ -41,22 +43,23 @@ defmodule FitaSh.Capture do
   @spec automatic(term(), term(), Exception.stacktrace(), keyword()) :: String.t() | nil
   def automatic(error, fields, stacktrace, opts \\ []) do
     with %{} = config <- Client.config() do
-      exception = Errors.normalize(error)
+      {error, stacktrace} = Errors.unwrap(error, stacktrace)
       mechanism = %{"type" => opts[:mechanism] || "onuncaughtexception", "handled" => false}
       tags = opts[:tags] || %{}
 
-      already_sent(hash(exception)) ||
-        deliver(config, Errors.event_id(), exception, fields, stacktrace, mechanism, tags)
+      already_sent(Context.hash(error)) ||
+        deliver(config, error, fields, stacktrace, mechanism, tags)
     end
   end
 
   @doc """
   The start and the end of a request in a process that serves several (Bandit's connection): without
-  the previous one's automatic user and without the list of errors already sent.
+  the previous one's automatic user, its context (`FitaSh.Context`) and the list of errors already sent.
   """
   @spec request_boundary() :: :ok
   def request_boundary do
     Scope.clear_auto()
+    Context.close()
     forget_seen()
   end
 
@@ -67,26 +70,31 @@ defmodule FitaSh.Capture do
     :ok
   end
 
-  defp deliver(config, id, exception, fields, stacktrace, mechanism, tags) do
-    remember_here(hash(exception), id)
-    event = event(config, id, exception, fields, stacktrace, mechanism, tags)
-    Bridge.call(:on_error, [exception, stacktrace])
+  defp deliver(config, error, fields, stacktrace, mechanism, tags) do
+    values = Errors.exception_values(error, stacktrace, config.policy)
+    %{"type" => type, "value" => message} = List.last(values)
 
-    Outbox.push(config, :fita_sh_errors, :error, event, 3, fn data ->
-      # the id is the one the app got, even if before_send changes it
-      Errors.envelope(Map.put(data, "event_id", id), Client.sdk())
-    end)
+    if not Patterns.ignored?(config.ignore_errors, type, message) do
+      id = Errors.event_id()
+      remember_here(Context.hash(error), id)
+      values = List.update_at(values, -1, &Map.put(&1, "mechanism", mechanism))
+      event = event(config, id, values, error, fields, tags)
+      Bridge.call(:on_error, [Errors.normalize(error), stacktrace])
 
-    id
+      Outbox.push(config, :fita_sh_errors, :error, event, 3, fn data ->
+        # the id is the one the app got, even if before_send changes it
+        Errors.envelope(Map.put(data, "event_id", id), Client.sdk())
+      end)
+
+      id
+    end
   end
 
-  defp event(config, id, exception, fields, stacktrace, mechanism, tags) do
-    scope = Scope.get()
-
-    values =
-      exception
-      |> Errors.exception_values(stacktrace, config.policy)
-      |> List.update_at(-1, &Map.put(&1, "mechanism", mechanism))
+  defp event(config, id, values, error, fields, tags) do
+    # an error that left a `with_user` or a `with_fields` arrives here outside it
+    left = Context.take_left(error) || %{}
+    scope = left[:scope] || Scope.get()
+    context = around(Context.get(), left[:context])
 
     %{
       "event_id" => id,
@@ -98,20 +106,45 @@ defmodule FitaSh.Capture do
       "exception" => %{"values" => values},
       "tags" =>
         %{"service" => config.service} |> Map.merge(Scope.flag_fields(scope)) |> Map.merge(tags),
-      "extra" => Fields.new(fields),
-      "contexts" => contexts(),
+      "extra" =>
+        if(context, do: context.fields, else: %{})
+        |> Map.merge(Errors.details(error))
+        |> Map.merge(Fields.new(fields)),
+      "contexts" => contexts(left),
       "sdk" => Client.sdk()
     }
     |> Fields.put_if("release", config.release)
     |> Fields.put_if("user", user(scope))
+    |> Fields.put_if("request", request(context))
+    |> Fields.put_if("breadcrumbs", crumbs(config, context))
   end
 
-  defp contexts do
+  # the fields of where the error happened, and every step taken until now
+  defp around(nil, left), do: left
+  defp around(current, nil), do: current
+  defp around(current, left), do: %{current | fields: left.fields}
+
+  # the route's template (`/orders/:id`), never the address: it has the id of each order, and what the user typed
+  defp request(%{method: method} = context) when is_binary(method),
+    do: Fields.put_if(%{"method" => String.slice(method, 0, 16)}, "url", context.route)
+
+  defp request(_none), do: nil
+
+  defp crumbs(%{breadcrumbs: %{on: true}}, context) do
+    case Context.crumbs(context) do
+      [] -> nil
+      crumbs -> %{"values" => crumbs}
+    end
+  end
+
+  defp crumbs(_off, _context), do: nil
+
+  defp contexts(left) do
     %{
       "runtime" => %{"name" => "elixir", "version" => System.version()},
       "os" => %{"name" => :os.type() |> elem(1) |> Atom.to_string()}
     }
-    |> Fields.put_if("trace", Bridge.trace_fields())
+    |> Fields.put_if("trace", left[:trace] || Bridge.trace_fields())
   end
 
   defp user(nil), do: nil
@@ -122,8 +155,6 @@ defmodule FitaSh.Capture do
   defp user(%{user: %{id: id}}), do: %{"id" => id}
 
   # ----- the ones already sent -----
-
-  defp hash(exception), do: :erlang.phash2(exception)
 
   defp already_sent(hash) do
     sent_here(hash) ||

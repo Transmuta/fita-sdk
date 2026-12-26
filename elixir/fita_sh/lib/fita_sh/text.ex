@@ -28,6 +28,12 @@ defmodule FitaSh.Text do
     _kind, _reason -> unreadable()
   end
 
+  @doc "A name the app gave (a text or an atom), of up to 200 characters."
+  @spec name(term()) :: String.t()
+  def name(name) when is_binary(name), do: name |> valid() |> String.slice(0, 200)
+  def name(name) when is_atom(name) and name != nil, do: name |> Atom.to_string() |> name()
+  def name(other), do: other |> describe() |> name()
+
   @doc "The term in JSON. Only what can't be written as it came is walked through and repaired."
   @spec encode!(term()) :: String.t()
   def encode!(term) do

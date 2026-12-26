@@ -33,11 +33,24 @@ defmodule FitaSh.NeverBreaksTest do
       assert FitaSh.track(bad) == :ok
       assert FitaSh.metric(bad, bad, bad, bad) == :ok
       assert is_binary(FitaSh.capture_error(bad))
-      assert FitaSh.capture_error(bad, bad, bad) == nil
+      assert is_binary(FitaSh.capture_error(bad, bad, bad))
       assert FitaSh.flag(bad, true) == true
       assert FitaSh.variant(bad, "a") == "a"
       assert FitaSh.with_user(bad, fn -> :ran end) == :ran
       assert FitaSh.with_user("u1", bad) == nil
+      assert FitaSh.with_user(bad, bad, fn -> :ran end) == :ran
+      assert FitaSh.with_user("u1", %{properties: bad, email: bad}, fn -> :ran end) == :ran
+      assert FitaSh.with_user("u1", bad, bad) == nil
+      assert FitaSh.with_fields(bad, fn -> FitaSh.info("x") end) == :ok
+      assert FitaSh.with_fields(%{bad => bad}, fn -> FitaSh.info("x") end) == :ok
+      assert FitaSh.with_fields(bad, bad) == nil
+      assert FitaSh.span(bad, bad, fn -> :ran end) == :ran
+      assert FitaSh.span(bad, bad) == nil
+      assert FitaSh.heartbeat(bad, bad, bad) == :ok
+      assert FitaSh.with_heartbeat(bad, fn -> bad end) === bad
+      assert FitaSh.with_heartbeat(bad, bad) == nil
+      assert is_binary(FitaSh.to_html_json(bad))
+      assert FitaSh.info("x", %RuntimeError{message: bad}) == :ok
       assert FitaSh.ready(bad) == false
       assert FitaSh.flush(bad) == false
       assert FitaSh.init(bad) == :ok

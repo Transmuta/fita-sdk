@@ -3,6 +3,17 @@ defmodule FitaShIntegrations.Repo do
   use Ecto.Repo, otp_app: :fita_sh_integrations, adapter: Ecto.Adapters.Postgres
 end
 
+defmodule FitaShIntegrations.Customer do
+  @moduledoc "A table with everything a database refuses: a unique column, a check, a foreign key."
+  use Ecto.Schema
+
+  schema "sdk_customers" do
+    field(:email, :string)
+    field(:age, :integer)
+    field(:parent_id, :integer)
+  end
+end
+
 defmodule FitaShIntegrations.Accounts do
   @moduledoc "The user and the scope the way `phx.gen.auth` generates them."
   defmodule User do

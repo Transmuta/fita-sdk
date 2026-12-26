@@ -9,7 +9,7 @@ defmodule FitaSh.Bridge do
   spans in the same queue, with the same key and the same redaction as everything else.
   """
 
-  alias FitaSh.{Client, Lane, Redact, Text}
+  alias FitaSh.{Client, Lane, Outgoing, Patterns, Redact, Routine, Text}
 
   @key {__MODULE__, :tracing}
 
@@ -21,6 +21,10 @@ defmodule FitaSh.Bridge do
   @callback on_user(id :: String.t()) :: any()
   @doc "The app sent an error from inside the active span."
   @callback on_error(error :: Exception.t(), stacktrace :: list()) :: any()
+  @doc "Opens a span with this name and leaves it active. Returns what `end_span` closes."
+  @callback start_span(name :: String.t(), attributes :: map()) :: term()
+  @doc "Closes the span, with the error that ended it, if any: `{kind, reason, stacktrace}`."
+  @callback end_span(open :: term(), failure :: {atom(), term(), list()} | nil) :: any()
   @doc "Hands the queue the spans still in OpenTelemetry's batch."
   @callback flush(timeout :: non_neg_integer()) :: any()
 
@@ -65,6 +69,30 @@ defmodule FitaSh.Bridge do
   @doc "The SDK's redaction on the attributes of a span."
   @spec clean(map()) :: map()
   def clean(attributes), do: Redact.redact(attributes, Client.policy())
+
+  @doc "Is this request left out of the traces: a probe, the metrics scrape, a static file (`FitaSh.Routine`)?"
+  @spec left_out?(term(), term()) :: boolean()
+  def left_out?(method, path), do: Routine.left_out?(Client.config(), method, path)
+
+  @doc "Does the `traceparent` go to this address (`trace_propagation_targets`)?"
+  @spec propagates?(term()) :: boolean()
+  def propagates?(url) do
+    case Client.config() do
+      %{trace_propagation_targets: targets} -> Patterns.target?(targets, url)
+      _off -> false
+    end
+  end
+
+  @doc "The address of an outgoing call as it can leave the app (`FitaSh.Outgoing.clean_url/2`)."
+  @spec clean_url(String.t()) :: String.t()
+  def clean_url(url),
+    do: Outgoing.clean_url(url, full_paths?())
+
+  @doc "The path of an outgoing call to `host` as it can leave the app."
+  @spec clean_path(String.t(), String.t()) :: String.t()
+  def clean_path(host, path), do: Outgoing.clean_path(host, path, full_paths?())
+
+  defp full_paths?, do: match?(%{breadcrumbs: %{full_paths: true}}, Client.config())
 
   @doc "Who the spans belong to (their `resource`), or `nil` with the SDK off."
   @spec resource() :: %{service: String.t(), env: String.t(), release: String.t() | nil} | nil

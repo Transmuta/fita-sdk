@@ -38,7 +38,7 @@ defmodule FitaSh.RecoveryTest do
         else: {200, [{"etag", "\"v1\""}], JSON.encode!(%{"flags" => [@flag]})}
     end)
 
-    start(fake, capture_crashes: true, metrics: :app, flags_interval: 200)
+    start(fake, capture_crashes: true, metrics: :app)
     assert FitaSh.ready(2000)
 
     on_exit(fn ->
@@ -94,6 +94,7 @@ defmodule FitaSh.RecoveryTest do
       kill(name)
       settle()
       # goes through a fetch of the rules after the crash
+      refetch_rules()
       Process.sleep(300)
       works(fake, "after")
       assert FitaSh.Client.config() != nil

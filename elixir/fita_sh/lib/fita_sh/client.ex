@@ -19,13 +19,14 @@ defmodule FitaSh.Client do
 
   use GenServer
 
-  alias FitaSh.{Bridge, Config, Guard, Integrations, KeyFilter, Keys}
-  alias FitaSh.{Lanes, Metrics, Redact, Reporter, Rules, Running}
+  alias FitaSh.{Bridge, Burst, Config, Guard, Integrations, KeyFilter, Keys}
+  alias FitaSh.{Lanes, Logs, Metrics, Redact, Reporter, Rules, Running}
 
   @version Mix.Project.config()[:version]
   @sdk %{"name" => "fita-sh.elixir", "version" => @version}
   @user_agent "fita-sh-elixir/#{@version}"
   @config_key {__MODULE__, :config}
+  @asked {__MODULE__, :asked}
 
   @doc "The SDK version."
   def version, do: @version
@@ -39,6 +40,26 @@ defmodule FitaSh.Client do
   @doc "The running configuration, or `nil`."
   @spec config() :: Config.t() | nil
   def config, do: :persistent_term.get(@config_key, nil)
+
+  @doc """
+  Warns once that a call came before `FitaSh.init/1`, or with the application stopped: what it gave Fita is lost. With
+  the SDK on it costs a read; once `init` ran, even if it left the SDK off, silence is what the app chose or was
+  warned about.
+  """
+  @spec early(String.t()) :: :ok
+  def early(what) do
+    if config() == nil and not asked?() do
+      Guard.warn(
+        "early",
+        "#{what} was used before FitaSh.init (or before the :fita_sh application started): until it runs, nothing is sent and flags answer the fallback."
+      )
+    end
+
+    :ok
+  end
+
+  # the table goes away with the application: one that has already run and stopped is an app that is ending
+  defp asked?, do: :persistent_term.get(@asked, false)
 
   @doc "The running redaction policy, or the default one with the SDK off."
   @spec policy() :: Redact.t()
@@ -125,6 +146,9 @@ defmodule FitaSh.Client do
 
   @impl true
   def handle_call({:start, opts}, _from, state) do
+    # only the first time: writing here makes every process collect its garbage
+    if not asked?(), do: :persistent_term.put(@asked, true)
+
     if config() != nil or :ets.member(:fita_sh_state, :closed),
       do: Guard.warn("init:twice", "FitaSh.init was called again; the first configuration stands."),
       else: turn_on(opts)
@@ -153,6 +177,10 @@ defmodule FitaSh.Client do
       {:reply, done, state}
     end
   end
+
+  # the end of a process this one was waiting for, arriving late: without this, OTP logs an error in the app's name
+  @impl true
+  def handle_info(_late, state), do: {:noreply, state}
 
   defp turn_on(opts) do
     case Config.resolve(opts) do
@@ -184,7 +212,7 @@ defmodule FitaSh.Client do
   defp start_running(config) do
     KeyFilter.install(config.key)
     # only once: asking opens a system port, and it would do so on every error
-    config = Map.put(config, :hostname, hostname())
+    config = Map.merge(config, %{hostname: hostname(), burst: Burst.new(config.burst)})
     start_children(config)
     Metrics.start(config)
     :persistent_term.put(@config_key, config)
@@ -249,6 +277,8 @@ defmodule FitaSh.Client do
     started = now()
     left = fn -> max(0, started + timeout - now()) end
     half = max(50, div(timeout, 2))
+    dropped = Burst.drain(config.burst)
+    if dropped > 0, do: Logs.say_dropped(config, dropped)
 
     if config.metrics != :off, do: Reporter.send_now(reading, min(half, left.()))
 

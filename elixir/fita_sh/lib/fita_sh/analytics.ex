@@ -4,7 +4,7 @@ defmodule FitaSh.Analytics do
   the device is the user, and the visit is the server.
   """
 
-  alias FitaSh.{Client, Fields, Outbox, Scope, Text}
+  alias FitaSh.{Client, Context, Fields, Guard, Outbox, Person, Scope, Text}
 
   @exposure_ttl 24 * 60 * 60_000
   # how many rows the state table can have before it forgets the exposures
@@ -13,25 +13,27 @@ defmodule FitaSh.Analytics do
   @doc "Says who the user is. Inside the user's own `with_user`, the traits also apply to the flags."
   @spec identify(term(), term()) :: :ok
   def identify(id, traits) do
-    with %{} = config <- Client.config(), id when id != "" <- Scope.id_text(id) do
-      known = traits |> Fields.new() |> Map.take(["email", "company"])
-      traits = Map.reject(known, fn {_name, value} -> value == nil end)
-
-      Scope.put_traits(
-        id,
-        %{} |> Fields.put_if(:email, known["email"]) |> Fields.put_if(:company, known["company"])
-      )
-
-      push(config, Map.merge(%{"type" => "identify", "traits" => traits}, person(id)), 2)
+    with %{} = config <- Client.config(), id when id != "" <- known(id) do
+      traits = Person.traits(traits)
+      Scope.put_traits(id, traits)
+      kept = Person.kept(traits, config.keep_properties)
+      push(config, Map.merge(%{"type" => "identify", "traits" => kept}, person(id)), 2)
     end
 
     :ok
   end
 
+  defp known(id) do
+    with "" <- Person.id(id) do
+      Guard.warn("identify", "identify needs the user's id: nothing was sent.")
+      ""
+    end
+  end
+
   @doc "A custom event. The `revenue` property, in Brazilian reais, becomes revenue."
   @spec track(term(), term()) :: :ok
   def track(event, properties) do
-    with %{} = config <- Client.config(), true <- is_binary(event) and event != "" do
+    with %{} = config <- Client.config(), true <- name?(event) do
       who =
         case Scope.get() do
           %{user: %{id: id}} -> person(id)
@@ -40,26 +42,31 @@ defmodule FitaSh.Analytics do
 
       data = %{
         "type" => "event",
-        "name" => String.slice(event, 0, 200),
+        "name" => Text.name(event),
         "properties" => Fields.new(properties)
       }
 
+      # the page is the route's template, never the address, and none outside a request
+      data = Fields.put_if(data, "path", with(%{route: route} <- Context.get(), do: route))
       push(config, Map.merge(data, who), 2)
     end
 
     :ok
   end
 
-  @doc "The user saw the variant of the flag. Goes out once per flag and user every 24 h."
+  defp name?(event),
+    do: (is_binary(event) and event != "") or (is_atom(event) and event not in [nil, true, false])
+
+  @doc "The user saw the variant of the flag. Goes out once per flag, user and variant every 24 h."
   @spec expose(FitaSh.Config.t(), String.t(), String.t(), String.t()) :: :ok
   def expose(config, flag, variant, id) do
     now = System.monotonic_time(:millisecond)
-    key = {:exposure, flag, id}
+    key = {:exposure, flag, id, variant}
     last = :ets.lookup_element(:fita_sh_state, key, 2, nil)
 
     if last == nil or last <= now - @exposure_ttl do
       if :ets.info(:fita_sh_state, :size) > @max_state,
-        do: :ets.match_delete(:fita_sh_state, {{:exposure, :_, :_}, :_})
+        do: :ets.match_delete(:fita_sh_state, {{:exposure, :_, :_, :_}, :_})
 
       :ets.insert(:fita_sh_state, {key, now})
       data = %{"type" => "exposure", "flag" => flag, "variant" => variant}

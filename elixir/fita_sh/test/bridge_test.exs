@@ -8,6 +8,8 @@ defmodule FitaSh.BridgeTest do
     def on_flag(name, variant), do: send(target(), {:on_flag, name, variant})
     def on_user(id), do: send(target(), {:on_user, id})
     def on_error(error, _stack), do: send(target(), {:on_error, error})
+    def start_span(name, attributes), do: send(target(), {:start_span, name, attributes})
+    def end_span(open, failure), do: send(target(), {:end_span, open, failure})
     def flush(_timeout), do: send(target(), :flush)
     defp target, do: :persistent_term.get({__MODULE__, :target})
   end
@@ -18,6 +20,8 @@ defmodule FitaSh.BridgeTest do
     def on_flag(_, _), do: raise("broken")
     def on_user(_), do: exit(:broken)
     def on_error(_, _), do: throw(:broken)
+    def start_span(_, _), do: raise("broken")
+    def end_span(_, _), do: exit(:broken)
     def flush(_), do: raise("broken")
   end
 
@@ -84,6 +88,38 @@ defmodule FitaSh.BridgeTest do
     [request] = FakeFita.requests(fake, "/v1/traces")
     assert request.headers["authorization"] == "Bearer #{key}"
     assert JSON.decode!(request.body) == %{"resourceSpans" => [spans]}
+  end
+
+  test "span opens and closes in the tracing package, with the error that ended it", %{fake: fake} do
+    :persistent_term.put({FakeTracing, :target}, self())
+    FitaSh.Bridge.register(FakeTracing)
+    start(fake)
+    assert FitaSh.span("price", %{items: 2}, fn -> :priced end) == :priced
+    assert_received {:start_span, "price", %{"items" => 2} = attributes}
+    assert_received {:end_span, {:start_span, "price", ^attributes}, nil}
+
+    assert_raise RuntimeError, "x", fn -> FitaSh.span(:price, fn -> raise "x" end) end
+    assert_received {:end_span, _open, {:error, %RuntimeError{message: "x"}, [_ | _]}}
+    assert catch_throw(FitaSh.span("price", fn -> throw(:out) end)) == :out
+    assert_received {:end_span, _open, {:throw, :out, _stack}}
+
+    FitaSh.span(String.duplicate("n", 300), fn -> :ok end)
+    assert_received {:start_span, name, %{}} when byte_size(name) == 200
+  end
+
+  test "span without the tracing package, or with a broken one, runs the function once", %{
+    fake: fake
+  } do
+    start(fake)
+    me = self()
+
+    for module <- [nil, BrokenTracing] do
+      FitaSh.Bridge.register(module)
+      assert FitaSh.span("x", fn -> send(me, :ran) end) == :ran
+      assert_received :ran
+      refute_received :ran
+      assert catch_exit(FitaSh.span("x", fn -> exit(:out) end)) == :out
+    end
   end
 
   test "a defect in the tracing package doesn't reach the app", %{fake: fake} do

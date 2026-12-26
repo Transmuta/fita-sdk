@@ -87,8 +87,15 @@ defmodule FitaSh.Guard do
     _kind, _reason -> :ok
   end
 
-  # Two processes with the same topic at the same time: only one warns.
+  # Without the application there is no table: a warning of this kind (a call before the SDK started) goes once.
   defp turn_to_warn?(key, now) do
+    if :ets.whereis(:fita_sh_state) == :undefined,
+      do: not :persistent_term.get(key, false) and :persistent_term.put(key, true) == :ok,
+      else: turn?(key, now)
+  end
+
+  # Two processes with the same topic at the same time: only one warns.
+  defp turn?(key, now) do
     case :ets.lookup_element(:fita_sh_state, key, 2, nil) do
       nil ->
         :ets.insert_new(:fita_sh_state, {key, now})

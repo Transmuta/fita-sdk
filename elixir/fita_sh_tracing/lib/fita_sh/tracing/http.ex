@@ -11,9 +11,12 @@ defmodule FitaSh.Tracing.Http do
   the SDK's redaction (`?token=` becomes `[redacted]`); the headers and the body aren't sent. Only
   inside a trace: a loose call doesn't become a trace with a single span.
 
-  The events only allow reading the call, not changing it: the `traceparent` doesn't reach the called
-  service this way. For the trace to continue on the other side, use the client's OpenTelemetry
-  instrumentation (`OpentelemetryReq`, for example), and this one stays quiet.
+  The path of the URL loses what can be a secret (`FitaSh.Tracing.Otlp`).
+
+  The events only allow reading the call, not changing it: for the trace to continue in the service that is
+  called, the `traceparent` goes in with `FitaSh.Tracing.Req`, `FitaSh.Tracing.Tesla` or
+  `FitaSh.Tracing.headers/1`. A client with its own OpenTelemetry instrumentation (`OpentelemetryReq`, for
+  example) keeps that one, and this one stays quiet.
   """
 
   alias FitaSh.Fields

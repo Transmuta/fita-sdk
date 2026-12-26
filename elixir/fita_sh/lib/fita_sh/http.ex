@@ -31,8 +31,14 @@ defmodule FitaSh.Http do
         other -> other
       end
 
-    # localhost can be ::1; IPv4 is the fallback
-    _ = :httpc.set_options([ipfamily: :inet6fb4], @profile)
+    # localhost can be ::1; IPv4 is the fallback. A connection takes the next request only once it is free (by
+    # default, up to 5 wait behind the one it is answering), and stays open for as many as go at once.
+    _ =
+      :httpc.set_options(
+        [ipfamily: :inet6fb4, max_keep_alive_length: 0, max_sessions: 20],
+        @profile
+      )
+
     result
   end
 

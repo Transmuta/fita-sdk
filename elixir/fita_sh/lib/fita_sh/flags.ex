@@ -62,6 +62,23 @@ defmodule FitaSh.Flags do
 
   def rules?(_other), do: false
 
+  @doc """
+  The rules in the body of `GET /v1/flags/rules` (`contract/flag_rules.json`), or `:refused` when it has a shape this
+  SDK wasn't written for: it understands schema 1, and a body without `schema` is schema 1. A flag without the shape
+  of a rule is skipped, and the others apply.
+  """
+  @spec read(term()) :: {:ok, [map()]} | :refused | :error
+  def read(%{} = body) do
+    case {Map.get(body, "schema", 1), Map.get(body, "flags", [])} do
+      {1, flags} when is_list(flags) -> {:ok, Enum.filter(flags, &rules?/1)}
+      # it said a schema this SDK knows, and it isn't one: an answer from something in the way
+      {1, _not_a_list} -> :error
+      _other -> :refused
+    end
+  end
+
+  def read(_other), do: :refused
+
   defp variant_key(%{"key" => key}), do: key
   defp variant_key(_other), do: nil
 

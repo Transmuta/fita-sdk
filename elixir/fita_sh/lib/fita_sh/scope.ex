@@ -17,17 +17,14 @@ defmodule FitaSh.Scope do
   loses to the one from `FitaSh.with_user/2`, which hides it while the block runs.
   """
 
+  alias FitaSh.{Context, Person}
+
   @key :"$fita_sh_scope"
   @adopted :"$fita_sh_adopted"
   @max_hops 8
 
-  @type user :: %{
-          required(:id) => String.t(),
-          optional(:email) => term(),
-          optional(:company) => term()
-        }
   @type t :: %{
-          required(:user) => user(),
+          required(:user) => Person.t(),
           required(:flags) => %{optional(String.t()) => String.t()},
           optional(:auto) => true
         }
@@ -41,13 +38,16 @@ defmodule FitaSh.Scope do
     end
   end
 
-  @doc "Runs `fun` with the scope `scope`, and puts the previous one back at the end."
+  @doc """
+  Runs `fun` with the scope `scope`, and puts the previous one back at the end. Outside a request, what `fun` does has
+  its own breadcrumbs (`FitaSh.Context`), and an error that leaves it still says whose it was.
+  """
   @spec run(t(), (-> result)) :: result when result: term()
   def run(scope, fun) do
     previous = Process.put(@key, scope)
 
     try do
-      fun.()
+      Context.run(%{}, fun)
     after
       if previous == nil, do: Process.delete(@key), else: Process.put(@key, previous)
     end
@@ -107,18 +107,12 @@ defmodule FitaSh.Scope do
   def flag_fields(%{flags: flags}),
     do: Map.new(flags, fn {name, variant} -> {"flag." <> name, variant} end)
 
-  @doc "The id of a user as text, or `\"\"` for what isn't an id."
-  @spec id_text(term()) :: String.t()
-  def id_text(id) when is_binary(id), do: id
-  def id_text(id) when is_integer(id) or is_atom(id), do: to_string(id)
-  def id_text(_other), do: ""
-
-  @doc "Adds the email and the company to the user of the scope, if it is that user."
+  @doc "Adds what `identify` said to the user of the scope, if it is that user."
   @spec put_traits(String.t(), map()) :: :ok
   def put_traits(id, traits) do
     case get() do
       %{user: %{id: ^id} = user} = scope ->
-        Process.put(@key, %{scope | user: Map.merge(user, traits)})
+        Process.put(@key, %{scope | user: Person.merge(user, traits)})
 
       _other ->
         nil

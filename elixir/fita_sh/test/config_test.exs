@@ -166,7 +166,8 @@ defmodule FitaSh.ConfigTest do
     test "before_send as {module, function}; what isn't a function doesn't count" do
       assert {:ok, %{before_send: fun}, []} = resolve(before_send: {__MODULE__, :mark})
       assert fun.(%{type: :log, data: %{}}) == %{type: :log, data: %{mark: 1}}
-      assert {:ok, %{before_send: nil}, []} = resolve(before_send: "mark")
+      assert {:ok, %{before_send: nil}, [warning]} = resolve(before_send: "mark")
+      assert warning =~ "before_send must be a function"
     end
 
     test "a batch with something that isn't a number takes the default, with a warning" do

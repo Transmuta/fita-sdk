@@ -6,6 +6,14 @@ defmodule FitaSh.Fields do
 
   alias FitaSh.Text
 
+  @doc """
+  The fields of a log, which may be the error itself: `FitaSh.error("charge failed", e)`. A struct has no fields to
+  spread, and the error would be lost.
+  """
+  @spec of_log(term()) :: map()
+  def of_log(error) when is_exception(error), do: %{"error" => error}
+  def of_log(fields), do: new(fields)
+
   @doc "The fields in a map with text names. Whatever isn't a map or a list of pairs has no fields."
   @spec new(term()) :: map()
   def new(%{} = map) when not is_struct(map), do: Map.new(map, &named/1)

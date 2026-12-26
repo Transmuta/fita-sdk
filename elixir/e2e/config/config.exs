@@ -1,6 +1,6 @@
 import Config
 
-# The scenario starts the SDK with FitaSh.init() right at the beginning, without passing anything
+# The scenario starts the SDK with FitaSh.init right at the beginning, with no address or key
 # (everything comes from the environment), so that the first flag is checked before the rules arrive, as
 # the scenario asks.
 config :fita_sh, autostart: false

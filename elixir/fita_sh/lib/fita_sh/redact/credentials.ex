@@ -9,7 +9,8 @@ defmodule FitaSh.Redact.Credentials do
   `FitaSh.Redact.text/2`).
   """
 
-  alias FitaSh.Redact.Search
+  alias FitaSh.Redact
+  alias FitaSh.Redact.{Names, Search}
 
   # the spaces outside ASCII, in UTF-8
   @wide_spaces for c <-
@@ -82,26 +83,28 @@ defmodule FitaSh.Redact.Credentials do
   start matters: OpenTelemetry records the query without the ? (url.query = "token=…&id=7"). From each
   equals sign, the name is read backward, up to the separator; the value goes up to the &, the #, the
   quote or the space. What `FitaSh.Redact.Objects` has already redacted stays: the value in quotes, or
-  the whole `[redacted]`.
+  the whole `[redacted]`. What can't be a secret stays too (`max_tokens=500`), and so does the name the policy
+  allows.
   """
-  @spec params(String.t()) :: String.t()
-  def params(text) do
-    spans = text |> Search.matches(:equal) |> param_spans(text, 0, [])
+  @spec params(String.t(), Redact.t()) :: String.t()
+  def params(text, policy) do
+    spans = text |> Search.matches(:equal) |> param_spans(text, policy, 0, [])
     Search.hide(text, spans)
   end
 
-  defp param_spans([], _text, _past, spans), do: Enum.reverse(spans)
+  defp param_spans([], _text, _policy, _past, spans), do: Enum.reverse(spans)
 
-  defp param_spans([{at, _size} | rest], text, past, spans) do
+  defp param_spans([{at, _size} | rest], text, policy, past, spans) do
     start = if at >= past, do: name_start(text, at), else: at
 
-    if start < at and separated?(text, start) and
-         text |> binary_part(start, at - start) |> String.downcase() |> Search.has?(:params) and
-         not done?(from(text, at + 1)) do
-      to = at + 1 + value(from(text, at + 1), 0)
-      param_spans(rest, text, to, [{at + 1, to} | spans])
+    with true <- start < at and separated?(text, start),
+         name = binary_part(text, start, at - start),
+         true <- Names.param?(name) and not done?(from(text, at + 1)),
+         to = at + 1 + value(from(text, at + 1), 0),
+         true <- Redact.secret_param?(policy, name, binary_part(text, at + 1, to - at - 1)) do
+      param_spans(rest, text, policy, to, [{at + 1, to} | spans])
     else
-      param_spans(rest, text, past, spans)
+      _not_a_secret -> param_spans(rest, text, policy, past, spans)
     end
   end
 

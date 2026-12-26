@@ -49,17 +49,17 @@ defmodule FitaSh.ClientTest do
       assert log["order"] == 7
     end
 
-    test "the app's own redact: lets an exact name through, and warns when it tries to allow a password",
+    test "the app's own redact: lets an exact name through, a password's too, with a warning",
          %{
            fake: fake
          } do
       start(fake, redact: [fields: ["badge"], allow: ["cpf", "password"]])
-      assert Enum.any?(warnings(), &String.contains?(&1, "can't let password through"))
+      assert Enum.any?(warnings(), &String.contains?(&1, "redact allow lets password through"))
 
       FitaSh.info("x", %{cpf: "1", badge: "2", password: "3"})
       assert FitaSh.flush(2000)
       [log] = items(FakeFita.requests(fake, "/v1/logs"))
-      assert %{"cpf" => "1", "badge" => "[redacted]", "password" => "[redacted]"} = log
+      assert %{"cpf" => "1", "badge" => "[redacted]", "password" => "3"} = log
     end
 
     test "a list in redact means extra fields", %{fake: fake} do
@@ -337,8 +337,9 @@ defmodule FitaSh.ClientTest do
           else: {200, [{"etag", "\"v1\""}], JSON.encode!(%{"flags" => [@toggle]})}
       end)
 
-      start(fake, flags_interval: 100)
+      start(fake)
       assert FitaSh.ready(2000)
+      refetch_rules()
       [_first, second | _] = FakeFita.wait(fake, "/v1/flags/rules", 2)
       assert second.headers["if-none-match"] == "\"v1\""
       assert FitaSh.flag("a", false)
@@ -609,7 +610,7 @@ defmodule FitaSh.ClientTest do
 
       for p <- [3, 0, 1, 0, 2, 0], do: FitaSh.Lane.push(lane, String.duplicate("#{p}", 200), p)
       state = :sys.get_state(lane)
-      priorities = state.items |> :queue.to_list() |> Enum.map(&elem(&1, 2))
+      priorities = state.items |> :queue.to_list() |> Enum.map(&elem(&1, 1))
       # the two oldest debug items leave; with the queue at 90% of the limit, the newest stays
       assert priorities == [3, 1, 2, 0]
       assert state.bytes <= 900

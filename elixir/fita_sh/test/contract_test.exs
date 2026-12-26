@@ -19,6 +19,12 @@ defmodule FitaSh.ContractTest do
 
   defp read(name), do: @dir |> Path.join(name) |> File.read!() |> JSON.decode!()
 
+  # version 2 of the rule: its cases take the place of the ones it replaces
+  defp redact_cases(section) do
+    %{^section => cases, "v2" => %{^section => v2, "replaces" => replaced}} = read("redact.json")
+    Enum.reject(cases, &(&1["name"] in replaced)) ++ v2
+  end
+
   describe "flags.json" do
     test "the bucket of each user" do
       %{"buckets" => buckets} = read("flags.json")
@@ -42,16 +48,16 @@ defmodule FitaSh.ContractTest do
 
   describe "redact.json" do
     test "the text" do
-      %{"text" => cases, "redacted" => "[redacted]"} = read("redact.json")
+      assert %{"redacted" => "[redacted]"} = read("redact.json")
 
-      for %{"name" => name, "input" => input, "patterns" => patterns, "expected" => expected} <-
-            cases do
-        assert Redact.text(input, Redact.policy(patterns: patterns)) == expected, name
+      for %{"name" => name, "input" => input, "expected" => expected} = c <- redact_cases("text") do
+        policy = Redact.policy(options(c["options"] || %{"patterns" => c["patterns"]}))
+        assert Redact.text(input, policy) == expected, name
       end
     end
 
     test "the object turned into text, and the second pass, which changes nothing" do
-      %{"objects" => cases} = read("redact.json")
+      cases = redact_cases("objects")
       assert length(cases) >= 40
 
       for %{"name" => name, "input" => input, "expected" => expected} = c <- cases do
@@ -80,12 +86,10 @@ defmodule FitaSh.ContractTest do
     end
 
     test "the fields" do
-      %{"fields" => cases} = read("redact.json")
-
-      for %{"name" => name, "options" => options, "input" => input} = c <- cases do
+      for %{"name" => name, "options" => options, "input" => input} = c <- redact_cases("fields") do
         policy = Redact.policy(options(options))
         assert Redact.redact(input, policy) == c["expected"], name
-        assert policy.refused == c["refused"], name
+        assert policy.released == (c["released"] || []), name
       end
     end
 

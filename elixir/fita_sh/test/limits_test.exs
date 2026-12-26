@@ -47,14 +47,14 @@ defmodule FitaSh.LimitsTest do
     on_exit(fn -> :ets.match_delete(:fita_sh_state, {{:seen, :_}, :_, :_}) end)
 
     for i <- 1..30_000 do
-      :ets.insert(:fita_sh_state, {{:exposure, "a", "p#{i}"}, at})
+      :ets.insert(:fita_sh_state, {{:exposure, "a", "p#{i}", "on"}, at})
       :ets.insert(:fita_sh_state, {{:seen, i}, "id", at})
     end
 
     FitaSh.with_user("u1", fn -> FitaSh.flag("a", false) end)
-    assert :ets.match(:fita_sh_state, {{:exposure, :_, :"$1"}, :_}) == [["u1"]]
+    assert :ets.match(:fita_sh_state, {{:exposure, :_, :"$1", :_}, :_}) == [["u1"]]
 
-    for i <- 1..30_000, do: :ets.insert(:fita_sh_state, {{:exposure, "a", "p#{i}"}, at})
+    for i <- 1..30_000, do: :ets.insert(:fita_sh_state, {{:exposure, "a", "p#{i}", "on"}, at})
     FitaSh.capture_error(%RuntimeError{message: "x"})
     assert length(:ets.match(:fita_sh_state, {{:seen, :"$1"}, :_, :_})) == 1
   end

@@ -6,11 +6,12 @@ defmodule FitaSh.Tracing.Processor do
       or job behind it) is left out whole, from its root span (`FitaSh.Tracing.Routine`), and **the refusal of a
       validation** goes without the failure (`FitaSh.Tracing.Refusal`);
 
-    * **at the start of a span**, it keeps which one is the root span of each trace in this VM (the
-      request's: the first one without a local parent, or the server one). The user and the flag
-      variants the SDK puts on the active span also go to the root, when it goes out (`put_root/3`);
+    * **at the start of a span**, it keeps which root it is under in this VM: the request's or the job's (the
+      one without a local parent, or the server one). A trace can have several: the requests of one page, and
+      the job a request queued. The user and the flag variants the SDK puts on the active span also go to its
+      root, when it goes out (`put_root/3`);
     * **at the end**, a sampled span goes out right away (`FitaSh.Tracing.Delivery`), and an unsampled
-      one waits for the end of the trace (`FitaSh.Tracing.Tail`), which goes whole if any of its spans
+      one waits for the end of its root (`FitaSh.Tracing.Tail`), and they all go if any of them
       had an error. An error is the `:error` status, the `error.type` attribute, the `exception` event
       or a server span with `http.response.status_code` (or the old `http.status_code`) of 500 and up.
       With `sample_rate` 1, nothing waits.
@@ -26,17 +27,18 @@ defmodule FitaSh.Tracing.Processor do
   import Bitwise
   import FitaSh.Tracing.SpanRecord, only: [span: 1, event: 1, status: 1]
 
-  alias FitaSh.Tracing.{Delivery, Refusal, Routine, SpanRecord, Tail}
+  alias FitaSh.Tracing.{Delivery, Oban, Refusal, Routine, SpanRecord, Tail}
 
   @roots :fita_sh_tracing_roots
   @root_attributes :fita_sh_tracing_root_attributes
-  @max_roots 10_000
+  @max_roots 50_000
+  @ended :"$fita_sh_span_ended"
 
   @doc "Creates the tables. Called by the application."
   def tables do
     for {name, type} <-
           [{@roots, :set}, {@root_attributes, :set}] ++
-            Tail.tables() ++ Delivery.tables() ++ Routine.tables(),
+            Tail.tables() ++ Delivery.tables() ++ Routine.tables() ++ Oban.tables(),
         :ets.whereis(name) == :undefined,
         do: :ets.new(name, [type, :named_table, :public, write_concurrency: true])
 
@@ -53,26 +55,35 @@ defmodule FitaSh.Tracing.Processor do
 
   @impl true
   def on_end(span, _config) do
-    if Routine.ended?(span), do: true, else: deliver(Refusal.unmark(span))
+    span(span_id: span_id) = span
+
+    # a processor written twice in the app's list is called twice in a row, in the process that ends the span
+    if Process.put(@ended, span_id) == span_id or Routine.ended?(span),
+      do: true,
+      else: deliver(Refusal.unmark(span))
   catch
     _kind, _reason -> true
   end
 
   defp deliver(span) do
     span(trace_id: trace_id, span_id: span_id, trace_flags: flags) = span
-    root? = :ets.lookup_element(@roots, trace_id, 2, nil) == span_id
-    item = {span, if(root?, do: take_root(trace_id), else: %{})}
+    root = :ets.lookup_element(@roots, span_id, 2, nil)
+    :ets.delete(@roots, span_id)
+    root? = root == span_id
+    item = {span, if(root?, do: take_attributes(span_id), else: %{})}
+    if root?, do: :ets.delete_object(@roots, {{:last, trace_id}, span_id})
+    part = {trace_id, root}
 
-    case Tail.decided(trace_id) do
+    case Tail.decided(part) do
       :send ->
         Delivery.deliver([item])
 
-      # the trace was already left out: an error that arrives later stays with it, and doesn't go half-way
+      # it was already left out: an error that arrives later stays with it, and doesn't go half-way
       :drop ->
         :ok
 
       nil when is_integer(flags) and (flags &&& 1) == 0 ->
-        Tail.hold(trace_id, item, error?(span), root?)
+        Tail.hold(part, item, error?(span), root?)
 
       nil ->
         Delivery.deliver([item])
@@ -126,14 +137,14 @@ defmodule FitaSh.Tracing.Processor do
   # ----- the root span -----
 
   @doc """
-  An attribute for the root span of the trace `trace_id`, added to it when it goes out. Without a known
-  root (the trace started outside this VM and there is no server span), does nothing.
+  An attribute for the root of the active span `span_id`, added to it when it goes out. Without a known root,
+  does nothing.
   """
   @spec put_root(non_neg_integer(), String.t(), term()) :: :ok
-  def put_root(trace_id, key, value) do
-    if :ets.member(@roots, trace_id) do
-      attributes = :ets.lookup_element(@root_attributes, trace_id, 2, %{})
-      :ets.insert(@root_attributes, {trace_id, Map.put(attributes, key, value)})
+  def put_root(span_id, key, value) do
+    with root when root != nil <- :ets.lookup_element(@roots, span_id, 2, nil) do
+      attributes = :ets.lookup_element(@root_attributes, root, 2, %{})
+      :ets.insert(@root_attributes, {root, Map.put(attributes, key, value)})
     end
 
     :ok
@@ -141,34 +152,43 @@ defmodule FitaSh.Tracing.Processor do
     _kind, _reason -> :ok
   end
 
-  defp track_root(span) do
-    span(
-      trace_id: trace_id,
-      span_id: span_id,
-      parent_span_id: parent,
-      parent_span_is_remote: remote,
-      kind: kind,
-      is_recording: recording
-    ) = span
+  defp track_root(span(is_recording: true) = span) do
+    span(trace_id: trace_id, span_id: span_id) = span
 
-    local_root = parent in [nil, :undefined] or remote == true
+    if :ets.info(@roots, :size) >= @max_roots do
+      :ets.delete_all_objects(@roots)
+      :ets.delete_all_objects(@root_attributes)
+    end
 
-    if recording == true and (local_root or kind == :server) do
-      if :ets.info(@roots, :size) >= @max_roots do
-        :ets.delete_all_objects(@roots)
-        :ets.delete_all_objects(@root_attributes)
-      end
-
-      :ets.insert_new(@roots, {trace_id, span_id})
+    case root_above(span) do
+      :itself -> :ets.insert(@roots, [{span_id, span_id}, {{:last, trace_id}, span_id}])
+      nil -> :ok
+      root -> :ets.insert(@roots, {span_id, root})
     end
   end
 
-  # the attributes the SDK kept for the root, which is going out
-  defp take_root(trace_id) do
-    :ets.delete(@roots, trace_id)
+  defp track_root(_not_recorded), do: :ok
 
-    case :ets.take(@root_attributes, trace_id) do
-      [{_trace_id, attributes}] -> attributes
+  defp root_above(span(parent_span_id: parent)) when parent in [nil, :undefined], do: :itself
+
+  # OpenTelemetry hands `is_remote` down to every descendant of a remote parent: it only says that the parent is out of
+  # here for the kinds that receive work from outside
+  defp root_above(span(parent_span_is_remote: true, kind: kind)) when kind in [:server, :consumer],
+    do: :itself
+
+  # one that starts after its parent ended is under the last root of the trace
+  defp root_above(span(trace_id: trace_id, parent_span_id: parent) = span) do
+    span(parent_span_is_remote: remote, kind: kind) = span
+
+    :ets.lookup_element(@roots, parent, 2, nil) ||
+      :ets.lookup_element(@roots, {:last, trace_id}, 2, nil) ||
+      if(remote == true or kind == :server, do: :itself)
+  end
+
+  # the attributes the SDK kept for the root, which is going out
+  defp take_attributes(root) do
+    case :ets.take(@root_attributes, root) do
+      [{_root, attributes}] -> attributes
       [] -> %{}
     end
   end

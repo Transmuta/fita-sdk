@@ -159,8 +159,7 @@ defmodule FitaSh.ReportTest do
     FakeFita.wait(fake, "/api/1/envelope/", 2)
     assert FitaSh.flush(2000)
     Process.sleep(200)
-    assert [first, second] = errors(fake)
-    refute Map.has_key?(first, "user")
-    assert second["user"] == %{"id" => "u9"}
+    # the errors go at the same time: which one arrives first isn't promised
+    assert fake |> errors() |> Enum.map(& &1["user"]) |> Enum.sort() == [nil, %{"id" => "u9"}]
   end
 end

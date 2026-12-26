@@ -6,13 +6,15 @@ defmodule FitaSh.Tracing.Otlp do
   `error` 2) and the attributes with the type of each value.
 
   The span name, the attributes, the events and the status message go through the main package's
-  redaction before becoming OTLP: a `?token=` in the URL, a CPF in an error message, a credential in an
+  redaction before becoming OTLP. The address of a call the app makes also loses what can be a secret in its
+  path (`contract/breadcrumbs.json`), whoever made the span: a `?token=` in the URL, a CPF in an error message, a credential in an
   attribute with a secret's name go out as `[redacted]`, as in the logs.
   """
 
   import FitaSh.Tracing.SpanRecord,
     only: [span: 1, event: 1, scope: 1, status: 1]
 
+  alias FitaSh.Bridge
   alias FitaSh.Tracing.SpanRecord
 
   @kinds %{internal: 1, server: 2, client: 3, producer: 4, consumer: 5}
@@ -63,7 +65,8 @@ defmodule FitaSh.Tracing.Otlp do
       "kind" => Map.get(@kinds, kind, 1),
       "startTimeUnixNano" => nanos(start_time),
       "endTimeUnixNano" => nanos(end_time || start_time),
-      "attributes" => attributes(Map.merge(SpanRecord.attributes(attrs), extra), clean),
+      "attributes" =>
+        attrs |> SpanRecord.attributes() |> address(kind) |> Map.merge(extra) |> attributes(clean),
       "events" => Enum.map(SpanRecord.events(events), &event_json(&1, clean)),
       "status" => status_json(status, clean)
     }
@@ -87,6 +90,43 @@ defmodule FitaSh.Tracing.Otlp do
 
   defp status_json(status(code: code), _clean), do: %{"code" => Map.get(@status, code, 0)}
   defp status_json(_none, _clean), do: %{"code" => 0}
+
+  # ----- the address of an outgoing call -----
+
+  @full ["url.full", "http.url"]
+  @path ["url.path", "http.target"]
+  @host ["server.address", "net.peer.name", "http.host"]
+
+  defp address(attributes, :client) do
+    attributes = Map.new(attributes, fn {name, value} -> {text(name), value} end)
+    full = first(attributes, @full)
+    host = first(attributes, @host) || (full && URI.parse(full).host) || ""
+
+    attributes
+    |> clean_each(@full, &without_secret(&1, fn url -> Bridge.clean_url(url) end))
+    |> clean_each(@path, &without_secret(&1, fn path -> Bridge.clean_path(host, path) end))
+  end
+
+  defp address(attributes, _kind), do: attributes
+
+  defp first(attributes, names),
+    do: Enum.find_value(names, &if(is_binary(attributes[&1]), do: attributes[&1]))
+
+  defp clean_each(attributes, names, fun) do
+    Enum.reduce(names, attributes, fn name, attributes ->
+      if is_binary(attributes[name]),
+        do: Map.update!(attributes, name, fun),
+        else: attributes
+    end)
+  end
+
+  # the query stays, and the redaction hides the parameters with a secret's name
+  defp without_secret(address, clean) do
+    case address |> String.split("#", parts: 2) |> hd() |> String.split("?", parts: 2) do
+      [base, query] -> clean.(base) <> "?" <> query
+      [base] -> clean.(base)
+    end
+  end
 
   @doc "The attributes in OTLP's format, after the redaction."
   @spec attributes(map(), clean()) :: [map()]

@@ -39,17 +39,43 @@ defmodule FitaSh.Redact.Search do
 
   defp words do
     [
-      # in a field name: what is always hidden, and what can be allowed
-      always:
+      # in a field name: the credentials, and a piece of every name of personal data (`FitaSh.Redact.Names`)
+      credential:
         ~w(senha password passwd secret token apikey privatekey credential authorization cookie csrf xsrf),
-      by_default: ~w(cartao card cvv cpf cnpj),
+      personal: ~w(cartao cartoes card cvv cpf cnpj),
       # in the name of a URL parameter
       params: ~w(token key senha secret password passwd code signature sig auth),
       bearer: casings("bearer"),
       jwt: ["eyJ"],
+      token: ["eyJ" | casings("bearer")],
       equal: ["="],
       # between the name and the value of an object turned into text
       separator: ["=>", ":", "="],
+      # where the message of a database error starts to quote the row or the query (`FitaSh.Redact.Exceptions`)
+      row:
+        [
+          "Key (",
+          "Failing row contains (",
+          "Duplicate entry '",
+          "\n    query: ",
+          "detail: \"",
+          "}, connection_id: "
+        ] ++
+          [
+            "invalid input syntax for ",
+            "invalid input value for ",
+            "time field value out of range: ",
+            "malformed array literal: "
+          ] ++
+          [
+            "value \"",
+            "value \\\"",
+            "syntax error at or near ",
+            "Incorrect ",
+            "Postgrex expected ",
+            "value `"
+          ] ++
+          [" in query:\n", "\n\nApplied changes\n", "\n\nParams\n", " a stale struct:\n"],
       digit: ~w(0 1 2 3 4 5 6 7 8 9)
     ]
   end

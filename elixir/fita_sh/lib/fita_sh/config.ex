@@ -18,6 +18,8 @@ defmodule FitaSh.Config do
   | `:metrics` | `FITA_METRICS` | `:all`; `:app` sends only those from `FitaSh.metric/4`, and `:off`, none |
   | `:ignore_paths` | `FITA_IGNORE_PATHS` | the health probes and the metrics scrape (`FitaSh.Routine`); both add to it |
   | `:trace_routine` | `FITA_TRACE_ROUTINE` | `false`; `true` keeps the routine nobody is behind as traces and metrics |
+  | `:ignore_static_assets` | `FITA_IGNORE_STATIC_ASSETS` | `true`; `false` keeps the GETs to static files as traces and metrics |
+  | `:trace_propagation_targets` | `FITA_TRACE_PROPAGATION_TARGETS` | none: the addresses whose calls carry the `traceparent` (`FitaSh.Patterns`) |
 
   And the ones that only come from the code: `:redact`, `:before_send` (a function of arity 1 or
   `{module, function}`), `:batch` (`[interval: 1000, max_items: 500, max_bytes: 1_048_576]`, the
@@ -25,7 +27,10 @@ defmodule FitaSh.Config do
   `:logger` (sends what the app writes through the `Logger`, on), `:capture_crashes` (sends the error of
   a process that crashes and of the script, on), `:capture_user` (the logged-in user in Phoenix becomes
   the user of the request, by id only, on), `:flush_on_exit` (waits up to 2 s for the sends at the end,
-  on), `:buffer_bytes` (10 MB) and `:flags_interval` (30 s, in ms).
+  on), `:buffer_bytes` (10 MB), `:flags_interval` (30 s, in ms, from 1 s to 1 h), `:burst` (`[max: 10_000,
+  period: 5000]`, the logs that go out in each period, `false` for no cap), `:ignore_errors` (texts or expressions
+  that match the errors not to send), `:breadcrumbs` (the last steps before an error, on; `[full_paths: true]` keeps
+  the whole path of the addresses) and `:keep_properties` (the names of the user's properties Fita keeps).
 
   An unexpected value doesn't keep the SDK from starting: the default or the limit applies, with a
   warning.
@@ -34,11 +39,14 @@ defmodule FitaSh.Config do
   # outside a release, and only then
   @compile {:no_warn_undefined, Mix.Project}
 
-  alias FitaSh.{Keys, Metrics, Redact, Routine, Text}
+  alias FitaSh.{Burst, Keys, Metrics, Patterns, Redact, Routine, Text}
 
   @levels %{"debug" => 0, "info" => 1, "warn" => 2, "warning" => 2, "error" => 3}
 
   @regions ~w(br us de)
+  @buffer_bytes 10 * 1024 * 1024
+  @flags_interval 30_000
+  @flags_intervals {1000, 60 * 60_000}
   @batch [interval: 1000, max_items: 500, max_bytes: 1024 * 1024]
 
   # Not RELEASE_VSN: every Mix release has it, with the project's fixed version (0.1.0), which looks real and
@@ -67,7 +75,13 @@ defmodule FitaSh.Config do
           metrics: Metrics.mode(),
           metrics_interval: pos_integer(),
           trace_routine: boolean(),
-          ignore_paths: [String.t()]
+          ignore_paths: [String.t()],
+          ignore_static_assets: boolean(),
+          trace_propagation_targets: [Patterns.t()],
+          burst: Burst.limits() | Burst.t(),
+          ignore_errors: [Patterns.t()],
+          breadcrumbs: %{on: boolean(), full_paths: boolean()},
+          keep_properties: [String.t()]
         }
 
   @doc "The number of a level by name (`debug` 0 to `error` 3), or `nil`."
@@ -101,6 +115,18 @@ defmodule FitaSh.Config do
     {rate, rate_notes} = sample_rate(env("FITA_SAMPLE_RATE") || o[:sample_rate])
     {batch, batch_notes} = batch(o[:batch])
     {metrics, metrics_notes} = Metrics.mode(o[:metrics], env("FITA_METRICS"), public?)
+    {buffer, buffer_notes} = buffer_bytes(o[:buffer_bytes])
+    {flags_interval, flags_notes} = flags_interval(o[:flags_interval])
+    {burst, burst_notes} = Burst.limits(o[:burst])
+    {ignore_errors, ignore_notes} = Patterns.errors(o[:ignore_errors])
+    {crumbs, crumbs_notes} = breadcrumbs(o[:breadcrumbs])
+    {keep, keep_notes} = names(:keep_properties, o[:keep_properties])
+    {paths, paths_notes} = names(:ignore_paths, o[:ignore_paths])
+
+    {targets, targets_notes} =
+      Patterns.targets(env("FITA_TRACE_PROPAGATION_TARGETS") || o[:trace_propagation_targets])
+
+    trace_routine = switch("FITA_TRACE_ROUTINE", o[:trace_routine] == true)
 
     config = %{
       key: key,
@@ -118,13 +144,20 @@ defmodule FitaSh.Config do
       logger: o[:logger] != false,
       capture_crashes: o[:capture_crashes] != false,
       flush_on_exit: o[:flush_on_exit] != false,
-      buffer_bytes: positive(o[:buffer_bytes], 10 * 1024 * 1024),
-      flags_interval: positive(o[:flags_interval], 30_000),
+      buffer_bytes: buffer,
+      flags_interval: flags_interval,
       metrics: metrics,
       # only the tests change it: the contract is one point per minute
       metrics_interval: positive(o[:metrics_interval], Metrics.interval()),
-      trace_routine: routine?(o),
-      ignore_paths: Routine.paths(ignore_paths(o), routine?(o))
+      trace_routine: trace_routine,
+      ignore_paths:
+        Routine.paths(paths ++ Routine.read_list(env("FITA_IGNORE_PATHS")), trace_routine),
+      ignore_static_assets: switch("FITA_IGNORE_STATIC_ASSETS", o[:ignore_static_assets] != false),
+      trace_propagation_targets: targets,
+      burst: burst,
+      ignore_errors: ignore_errors,
+      breadcrumbs: crumbs,
+      keep_properties: keep
     }
 
     notes = [
@@ -136,8 +169,19 @@ defmodule FitaSh.Config do
       rate_notes,
       batch_notes,
       metrics_notes,
+      buffer_notes,
+      flags_notes,
+      burst_notes,
+      ignore_notes,
+      crumbs_notes,
+      keep_notes,
+      paths_notes,
+      targets_notes,
+      before_send_note(o[:before_send]),
+      redact_note(o[:redact]),
+      switches(o),
       public_key(public?),
-      refused(policy.refused)
+      released(policy.released)
     ]
 
     {:ok, config, Enum.concat(notes)}
@@ -151,13 +195,95 @@ defmodule FitaSh.Config do
     ]
   end
 
-  defp refused([]), do: []
+  defp released([]), do: []
 
-  defp refused(names) do
-    [
-      "redact allow can't let #{Enum.join(names, ", ")} through: passwords, tokens, keys, authorization and cookies never leave the app."
+  defp released(names),
+    do: [
+      "redact allow lets #{Enum.join(names, ", ")} through: the value goes to Fita in the clear."
     ]
+
+  # what turns a part on or off: anything else is read as the default, and the app may think it turned it off
+  @switches ~w(enabled logger capture_crashes capture_user flush_on_exit trace_routine ignore_static_assets)a
+
+  defp switches(o) do
+    for name <- @switches,
+        value = Map.get(o, name),
+        not is_boolean(value),
+        do: "#{name} #{Text.describe(value)} isn't true or false; using the default."
   end
+
+  defp before_send_note(option) do
+    if option != nil and before_send(option) == nil,
+      do: [
+        "before_send must be a function of one argument or {module, function}: nothing goes through it."
+      ],
+      else: []
+  end
+
+  defp redact_note(option) when is_nil(option) or is_list(option) or is_map(option), do: []
+
+  defp redact_note(_other),
+    do: [
+      "redact must be a list of fields or [fields: ..., allow: ..., patterns: ...]; only the default is hidden."
+    ]
+
+  defp buffer_bytes(nil), do: {@buffer_bytes, []}
+  defp buffer_bytes(n) when is_number(n) and n > 0, do: {trunc(n), []}
+
+  defp buffer_bytes(value),
+    do:
+      {@buffer_bytes,
+       ["buffer_bytes #{Text.describe(value)} isn't a number above 0; using #{@buffer_bytes}."]}
+
+  # from 1 s to 1 h: a clock with 0 would ask Fita without stopping
+  defp flags_interval(nil), do: {@flags_interval, []}
+
+  defp flags_interval(n) when is_number(n) do
+    {low, high} = @flags_intervals
+
+    case trunc(min(high, max(low, n))) do
+      ^n -> {n, []}
+      used when used == n -> {used, []}
+      used -> {used, ["flags_interval #{n} is outside #{low} to #{high}; using #{used}."]}
+    end
+  end
+
+  defp flags_interval(value),
+    do:
+      {@flags_interval,
+       ["flags_interval #{Text.describe(value)} isn't a number; using #{@flags_interval}."]}
+
+  defp breadcrumbs(option) when option in [nil, true], do: {%{on: true, full_paths: false}, []}
+  defp breadcrumbs(false), do: {%{on: false, full_paths: false}, []}
+
+  defp breadcrumbs(option) do
+    case if(is_map(option) or Keyword.keyword?(option), do: Map.new(option)) do
+      %{full_paths: full?} = o when is_boolean(full?) and map_size(o) == 1 ->
+        {%{on: true, full_paths: full?}, []}
+
+      _other ->
+        {%{on: true, full_paths: false},
+         ["breadcrumbs must be true, false or [full_paths: true]; using the default."]}
+    end
+  end
+
+  # a list of names, as text or atoms
+  defp names(_option, nil), do: {[], []}
+
+  defp names(option, list) when is_list(list) do
+    kept =
+      for name <- list,
+          is_binary(name) or (is_atom(name) and name not in [nil, true, false]),
+          text = name |> to_string() |> String.trim(),
+          text != "",
+          do: text
+
+    if length(kept) == length(list),
+      do: {kept, []},
+      else: {kept, ["#{option} takes texts: the other items are left out."]}
+  end
+
+  defp names(option, _other), do: {[], ["#{option} must be a list of texts: none counts."]}
 
   # The region comes from the key: data doesn't change region. The option only checks, and warns if it
   # disagrees.
@@ -376,17 +502,12 @@ defmodule FitaSh.Config do
 
   defp discover_release, do: Enum.find_value(@release_vars, &env/1)
 
-  # FITA_TRACE_ROUTINE (true or false) wins over the code
-  defp routine?(o) do
-    case env("FITA_TRACE_ROUTINE") && String.downcase(env("FITA_TRACE_ROUTINE")) do
+  # the variable (true or false) wins over the code
+  defp switch(variable, code) do
+    case env(variable) && String.downcase(env(variable)) do
       yes when yes in ~w(true 1 on yes) -> true
       no when no in ~w(false 0 off no) -> false
-      _none -> o[:trace_routine] == true
+      _none -> code
     end
-  end
-
-  defp ignore_paths(o) do
-    own = if is_list(o[:ignore_paths]), do: o[:ignore_paths], else: []
-    own ++ Routine.read_list(env("FITA_IGNORE_PATHS"))
   end
 end

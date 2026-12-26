@@ -12,6 +12,11 @@ defmodule FitaSh.Lane do
   arrive faster than this process receives them. The pusher counts the bytes on the way, and beyond a
   quarter of the queue limit (half, for errors) the new item doesn't even leave.
 
+  **Errors go up to 20 at once** (`:parallel`, `contract/sending.json`): Fita answers an error only once it is stored,
+  about a second later, and one at a time a burst would still be in the queue when the app ends. After a failure a
+  single request goes, to find out whether Fita is back, and the wait grows once per failure, not once per request
+  that failed with it.
+
   The request runs in a separate process, so the queue keeps accepting items while the network answers.
   That process is marked as the SDK's own, and the tracing package doesn't trace it.
   """
@@ -32,11 +37,14 @@ defmodule FitaSh.Lane do
     max_bytes: 1024 * 1024,
     max_buffer: 10 * 1024 * 1024,
     interval: 1000,
+    parallel: 1,
+    # what waits, and what is on the network: the count and the bytes are of both
     items: :queue.new(),
+    flying: %{},
     count: 0,
     bytes: 0,
-    next_id: 0,
-    sending: nil,
+    # one more on each failure: a request that left before it says nothing new about Fita
+    round: 0,
     backoff: 0,
     wake_at: nil,
     timer: nil,
@@ -53,7 +61,7 @@ defmodule FitaSh.Lane do
 
   @doc """
   Options: `:send` (takes the list of texts and returns `t:result/0`), `:on_refused` and
-  `:on_dropped`, `:max_items`, `:max_bytes`, `:max_buffer` and `:interval` (ms).
+  `:on_dropped`, `:max_items`, `:max_bytes`, `:max_buffer`, `:interval` (ms) and `:parallel` (requests at once).
   """
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -124,8 +132,7 @@ defmodule FitaSh.Lane do
 
     s = %{
       s
-      | items: :queue.in({s.next_id, text, priority}, s.items),
-        next_id: s.next_id + 1,
+      | items: :queue.in({text, priority}, s.items),
         count: s.count + 1,
         bytes: s.bytes + byte_size(text)
     }
@@ -145,7 +152,7 @@ defmodule FitaSh.Lane do
   @impl true
   def handle_call(:size, _from, s), do: {:reply, s.count, s}
 
-  def handle_call({:flush, _timeout}, _from, %{count: 0, sending: nil} = s), do: {:reply, true, s}
+  def handle_call({:flush, _timeout}, _from, %{count: 0} = s), do: {:reply, true, s}
 
   def handle_call({:flush, timeout}, from, s) do
     ref = make_ref()
@@ -168,35 +175,29 @@ defmodule FitaSh.Lane do
     end
   end
 
-  def handle_info({tag, result}, %{sending: {tag, monitor, batch}} = s) do
-    Process.demonitor(monitor, [:flush])
-    {:noreply, settle(%{s | sending: nil}, batch, result)}
-  end
-
-  def handle_info({:DOWN, monitor, :process, _pid, _reason}, %{sending: {_tag, monitor, batch}} = s) do
-    {:noreply, settle(%{s | sending: nil}, batch, {:retry, nil})}
+  def handle_info({:DOWN, tag, :process, _pid, reason}, s) when is_map_key(s.flying, tag) do
+    result = with {:sent, result} <- reason, do: result
+    {:noreply, settle(s, tag, if(result == reason, do: {:retry, nil}, else: result))}
   end
 
   def handle_info(_other, s), do: {:noreply, s}
 
   # Full: the lowest priority leaves, from the oldest to the newest, until it is at 90% of the limit.
-  # What is being sent right now stays.
+  # What is on the network stays.
   defp shed(s) do
     target = s.max_buffer * 0.9
-    busy = sending_ids(s)
-
-    {items, bytes} =
-      Enum.reduce(0..3, {:queue.to_list(s.items), s.bytes}, &shed(&1, &2, target, busy))
-
-    tell_dropped(s, s.count - length(items))
-    %{s | items: :queue.from_list(items), count: length(items), bytes: bytes}
+    waiting = :queue.to_list(s.items)
+    {items, bytes} = Enum.reduce(0..3, {waiting, s.bytes}, &shed(&1, &2, target))
+    dropped = length(waiting) - length(items)
+    tell_dropped(s, dropped)
+    %{s | items: :queue.from_list(items), count: s.count - dropped, bytes: bytes}
   end
 
-  defp shed(_priority, {items, bytes}, target, _busy) when bytes <= target, do: {items, bytes}
+  defp shed(_priority, {items, bytes}, target) when bytes <= target, do: {items, bytes}
 
-  defp shed(priority, {items, bytes}, target, busy) do
-    Enum.flat_map_reduce(items, bytes, fn {id, text, p} = item, bytes ->
-      if bytes > target and p == priority and not MapSet.member?(busy, id),
+  defp shed(priority, {items, bytes}, target) do
+    Enum.flat_map_reduce(items, bytes, fn {text, p} = item, bytes ->
+      if bytes > target and p == priority,
         do: {[], bytes - byte_size(text)},
         else: {[item], bytes}
     end)
@@ -205,9 +206,6 @@ defmodule FitaSh.Lane do
   defp tell_dropped(_s, 0), do: :ok
   defp tell_dropped(%{on_dropped: nil}, _n), do: :ok
   defp tell_dropped(s, n), do: Guard.safe(fn -> s.on_dropped.(n) end)
-
-  defp sending_ids(%{sending: {_tag, _monitor, batch}}), do: MapSet.new(batch)
-  defp sending_ids(_s), do: MapSet.new()
 
   defp schedule(s, ms) do
     now = now()
@@ -222,58 +220,68 @@ defmodule FitaSh.Lane do
     end
   end
 
-  defp drain(%{sending: nil, count: count} = s) when count > 0 do
-    {batch, texts} = take(s)
-    send_fun = s.send
-    parent = self()
-    tag = make_ref()
+  # as many requests as fit, or a single one while Fita hasn't answered well since a failure
+  defp drain(s) do
+    most = if s.backoff > 0, do: 1, else: s.parallel
 
-    {_pid, monitor} =
+    if :queue.is_empty(s.items) or map_size(s.flying) >= most,
+      do: wake_waiters(s),
+      else: s |> take_off() |> drain()
+  end
+
+  defp take_off(s) do
+    {batch, items} = take(s.items, s, [], 0, 0)
+    send_fun = s.send
+    texts = Enum.map(batch, &elem(&1, 0))
+
+    # the result is the reason it ends with: the monitor brings it, and also a process that died halfway
+    {_pid, tag} =
       spawn_monitor(fn ->
         # the SDK's own request: out of tracing and of any scope of the app
         Guard.quiet()
-
-        result =
-          try do
-            send_fun.(texts)
-          catch
-            _kind, _reason -> {:retry, nil}
-          end
-
-        send(parent, {tag, result})
+        # an error here would become a log of the emulator, in the app's name
+        result = Guard.safe(fn -> send_fun.(texts) end)
+        exit({:sent, result || {:retry, nil}})
       end)
 
-    %{s | sending: {tag, monitor, batch}}
+    %{s | items: items, flying: Map.put(s.flying, tag, {batch, s.round})}
   end
-
-  defp drain(s), do: wake_waiters(s)
 
   # only the batch, and not the whole queue: with Fita down, it has tens of thousands of items
-  defp take(s), do: take(:queue.out(s.items), s, [], [], 0, 0)
-
-  defp take({{:value, {id, text, _priority}}, rest}, s, ids, texts, count, size)
-       when count < s.max_items and (count == 0 or size + byte_size(text) <= s.max_bytes) do
-    take(:queue.out(rest), s, [id | ids], [text | texts], count + 1, size + byte_size(text))
+  defp take(items, s, batch, count, size) do
+    with true <- count < s.max_items,
+         {:value, {text, _priority} = item} <- :queue.peek(items),
+         true <- count == 0 or size + byte_size(text) <= s.max_bytes do
+      take(:queue.drop(items), s, [item | batch], count + 1, size + byte_size(text))
+    else
+      _enough -> {Enum.reverse(batch), items}
+    end
   end
 
-  defp take(_enough, _s, ids, texts, _count, _size), do: {Enum.reverse(ids), Enum.reverse(texts)}
+  defp settle(s, tag, {:retry, retry_after}) do
+    {{batch, round}, flying} = Map.pop!(s.flying, tag)
+    # back to the front, in the order they had
+    items = batch |> Enum.reverse() |> Enum.reduce(s.items, &:queue.in_r/2)
+    s = %{s | items: items, flying: flying}
 
-  defp settle(s, _batch, {:retry, retry_after}) do
-    backoff = min(@max_backoff, if(s.backoff > 0, do: s.backoff * 2, else: 1000))
-    wait = if is_integer(retry_after) and retry_after > 0, do: retry_after, else: backoff
-    schedule(%{s | backoff: backoff, wake_at: now() + wait}, 0)
+    if round == s.round do
+      backoff = min(@max_backoff, if(s.backoff > 0, do: s.backoff * 2, else: 1000))
+      wait = if is_integer(retry_after) and retry_after > 0, do: retry_after, else: backoff
+      schedule(%{s | backoff: backoff, wake_at: now() + wait, round: s.round + 1}, 0)
+    else
+      schedule(s, 0)
+    end
   end
 
-  defp settle(s, batch, result) do
-    # the batch stays at the front: what arrives goes behind, and a full queue doesn't drop what is on
-    # the network
-    {items, removed_bytes} = drop(s.items, batch, 0)
+  defp settle(s, tag, result) do
+    {{batch, _round}, flying} = Map.pop!(s.flying, tag)
+    bytes = Enum.reduce(batch, 0, fn {text, _priority}, sum -> sum + byte_size(text) end)
 
     s = %{
       s
-      | items: items,
+      | flying: flying,
         count: s.count - length(batch),
-        bytes: s.bytes - removed_bytes,
+        bytes: s.bytes - bytes,
         backoff: 0,
         wake_at: nil
     }
@@ -286,17 +294,10 @@ defmodule FitaSh.Lane do
         :ok
     end
 
-    if s.count > 0, do: drain(s), else: wake_waiters(s)
+    drain(s)
   end
 
-  defp drop(items, [], bytes), do: {items, bytes}
-
-  defp drop(items, [id | ids], bytes) do
-    {{:value, {^id, text, _priority}}, rest} = :queue.out(items)
-    drop(rest, ids, bytes + byte_size(text))
-  end
-
-  defp wake_waiters(%{count: 0, sending: nil, waiters: [_ | _] = waiters} = s) do
+  defp wake_waiters(%{count: 0, waiters: [_ | _] = waiters} = s) do
     for {_ref, from, timer} <- waiters do
       Process.cancel_timer(timer)
       GenServer.reply(from, true)

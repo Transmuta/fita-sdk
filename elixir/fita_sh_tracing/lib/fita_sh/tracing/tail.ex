@@ -2,8 +2,11 @@ defmodule FitaSh.Tracing.Tail do
   @moduledoc """
   The wait of a trace that wasn't sampled, until it is known whether it had an error.
 
-  The finished spans are kept until the root span ends. If any had an error, they all go (the ones
-  waiting and the ones that end later); if none had, they leave memory without being sent.
+  The finished spans are kept until the root span they are under ends (the request's or the job's). If any
+  had an error, they all go (the ones waiting and the ones that end later); if none had, they leave memory
+  without being sent. Each root decides for its own part of the trace: a request that went well doesn't take
+  with it the error of the job it queued, which runs after it. A span that starts after its root ended
+  follows the last decision of the trace.
 
   With limits, the same in every language: 1,000 spans per trace, 1,000 traces waiting, 50,000 spans
   kept in all and a 60 s wait, and the decision on the last 10,000 traces remembered, for a span that
@@ -16,7 +19,8 @@ defmodule FitaSh.Tracing.Tail do
   alias FitaSh.Guard
   alias FitaSh.Tracing.Delivery
 
-  @type trace_id :: non_neg_integer()
+  @typedoc "The trace and the root span in it, or `nil` for the spans whose root isn't known."
+  @type part :: {non_neg_integer(), non_neg_integer() | nil}
   @type item :: {tuple(), map()}
 
   @held :fita_sh_tracing_held
@@ -35,18 +39,18 @@ defmodule FitaSh.Tracing.Tail do
   An unsampled span that ended, in a trace without a decision. One with an error decides for the trace,
   and so does the root without an error; the others wait.
   """
-  @spec hold(trace_id(), item(), boolean(), boolean()) :: any()
-  def hold(trace_id, item, error?, root?)
+  @spec hold(part(), item(), boolean(), boolean()) :: any()
+  def hold(part, item, error?, root?)
 
-  def hold(trace_id, item, true, _root?) do
-    release(trace_id, :send)
+  def hold(part, item, true, _root?) do
+    release(part, :send)
     Delivery.deliver([item])
   end
 
-  def hold(trace_id, _item, false, true), do: release(trace_id, :drop)
+  def hold(part, _item, false, true), do: release(part, :drop)
 
-  def hold(trace_id, item, false, false) do
-    known = :ets.member(@traces, trace_id)
+  def hold(part, item, false, false) do
+    known = :ets.member(@traces, part)
 
     cond do
       not known and :ets.info(@traces, :size) >= limit(:traces) ->
@@ -55,7 +59,7 @@ defmodule FitaSh.Tracing.Tail do
           "more than #{limit(:traces)} unsampled traces waiting to end: the new ones aren't sent, and an error in them only brings what comes after it."
         )
 
-        release(trace_id, :drop)
+        release(part, :drop)
 
       :ets.info(@held, :size) >= limit(:held) ->
         warn_once(
@@ -63,15 +67,15 @@ defmodule FitaSh.Tracing.Tail do
           "more than #{limit(:held)} spans kept waiting for their traces to end: the trace that went over isn't sent (it wasn't sampled)."
         )
 
-        release(trace_id, :drop)
+        release(part, :drop)
 
       true ->
-        wait(trace_id, item)
+        wait(part, item)
     end
   end
 
-  defp wait(trace_id, item) do
-    count = :ets.update_counter(@traces, trace_id, {2, 1}, {trace_id, 0, mono()})
+  defp wait(part, item) do
+    count = :ets.update_counter(@traces, part, {2, 1}, {part, 0, mono()})
 
     if count > limit(:spans) do
       warn_once(
@@ -79,21 +83,22 @@ defmodule FitaSh.Tracing.Tail do
         "a trace went over #{limit(:spans)} spans waiting to end: it isn't sent (it wasn't sampled)."
       )
 
-      release(trace_id, :drop)
+      release(part, :drop)
     else
-      :ets.insert(@held, {{trace_id, System.unique_integer([:monotonic])}, item})
+      :ets.insert(@held, {{part, System.unique_integer([:monotonic])}, item})
 
       # whoever decided while this one was coming in has already taken the others: this one follows the
       # decision
-      if decision = decided(trace_id), do: release(trace_id, decision)
+      if decision = decided(part), do: release(part, decision)
     end
   end
 
-  defp release(trace_id, decision) do
-    items = :ets.select(@held, [{{{trace_id, :_}, :"$1"}, [], [:"$1"]}])
-    :ets.match_delete(@held, {{trace_id, :_}, :_})
-    :ets.delete(@traces, trace_id)
-    remember(trace_id, decision)
+  defp release(part, decision) do
+    items = :ets.select(@held, [{{{part, :_}, :"$1"}, [], [:"$1"]}])
+    :ets.match_delete(@held, {{part, :_}, :_})
+    :ets.delete(@traces, part)
+    remember(part, decision)
+    with {trace_id, root} when root != nil <- part, do: remember({trace_id, nil}, decision)
     if decision == :send and items != [], do: Delivery.deliver(items)
     :ok
   end
@@ -101,14 +106,15 @@ defmodule FitaSh.Tracing.Tail do
   # The decision on the latest traces, for a span that ends after it. Past the limit, it forgets the
   # oldest ones, one by one: never all at once, which would send to the wait (and out) the rest of a
   # trace that already had an error.
-  defp remember(trace_id, decision) do
+  defp remember(part, decision) do
     order = System.unique_integer([:monotonic])
 
-    if :ets.insert_new(@decided, {trace_id, decision, order}) do
-      :ets.insert(@decided_order, {order, trace_id})
-      forget(:ets.info(@decided, :size) - limit(:decided))
+    if :ets.insert_new(@decided, {part, decision, order}) do
+      :ets.insert(@decided_order, {order, part})
+      # two of each trace: the root's and the last one
+      forget(:ets.info(@decided, :size) - 2 * limit(:decided))
     else
-      :ets.update_element(@decided, trace_id, {2, decision})
+      :ets.update_element(@decided, part, {2, decision})
     end
   end
 
@@ -120,17 +126,17 @@ defmodule FitaSh.Tracing.Tail do
         :ok
 
       order ->
-        for {_, trace_id} <- :ets.take(@decided_order, order),
-            do: :ets.match_delete(@decided, {trace_id, :_, order})
+        for {_, part} <- :ets.take(@decided_order, order),
+            do: :ets.match_delete(@decided, {part, :_, order})
 
         forget(n - 1)
     end
   end
 
   @doc "What has already been decided about this trace: `:send`, `:drop` or `nil`."
-  @spec decided(trace_id()) :: :send | :drop | nil
-  def decided(trace_id) do
-    case :ets.lookup(@decided, trace_id) do
+  @spec decided(part()) :: :send | :drop | nil
+  def decided(part) do
+    case :ets.lookup(@decided, part) do
       [{_, decision, _order}] -> decision
       [] -> nil
     end

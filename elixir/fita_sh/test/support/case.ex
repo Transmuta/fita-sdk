@@ -52,10 +52,13 @@ defmodule FitaSh.Case do
   def reset do
     :ets.delete(:fita_sh_state, :closed)
     :ets.match_delete(:fita_sh_state, {{:warned, :_}, :_})
-    :ets.match_delete(:fita_sh_state, {{:exposure, :_, :_}, :_})
+    :ets.match_delete(:fita_sh_state, {{:exposure, :_, :_, :_}, :_})
     :ets.match_delete(:fita_sh_state, {{:cohort, :_}, :_, :_})
     :ets.delete_all_objects(:fita_sh_rules)
   end
+
+  @doc "Asks for the flag rules again now, without waiting for the interval (1 s at least)."
+  def refetch_rules, do: send(FitaSh.Rules, :fetch)
 
   @doc "The SDK warnings received so far."
   def warnings(wait \\ 50) do

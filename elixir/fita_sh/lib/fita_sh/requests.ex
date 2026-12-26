@@ -129,14 +129,6 @@ defmodule FitaSh.Requests do
 
   defp now, do: System.monotonic_time()
 
-  # the health probe and the metrics scrape aren't requests anybody made (`FitaSh.Routine`)
-  defp ignored do
-    case Client.config() do
-      %{ignore_paths: paths} -> paths
-      _off -> Routine.default_paths()
-    end
-  end
-
   # Bandit gives the stop's error when the connection dropped: nobody got the response
   defp status(:stop, %{error: _reason}), do: nil
   defp status(:stop, %{conn: conn}), do: conn.status
@@ -152,8 +144,9 @@ defmodule FitaSh.Requests do
   defp finish(_conn, _route, 101, _duration), do: :ok
 
   defp finish(conn, route, status, duration) do
+    # the health probe, the metrics scrape and the static files aren't requests to measure (`FitaSh.Routine`)
     with %{} = m <- Metrics.running(),
-         false <- Routine.ignored?(Map.get(conn, :request_path), ignored()) do
+         false <- Routine.left_out?(Client.config(), conn.method, Map.get(conn, :request_path)) do
       seconds = System.convert_time_unit(duration, :native, :nanosecond) / 1.0e9
       Metrics.record_request(m, method(conn.method), route, status, seconds)
     end

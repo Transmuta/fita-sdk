@@ -3,8 +3,8 @@
 {:ok, problems} = Agent.start_link(fn -> [] end)
 expect = &Scenario.expect(problems, &1, &2, &3)
 
-# starts the SDK without passing anything in code
-FitaSh.init()
+# starts the SDK passing in code only a count with a secret's name, which the project also lets in
+FitaSh.init(redact: [allow: ["token_count"]])
 
 expect.("flag before the rules", FitaSh.flag("new-checkout", false), false)
 expect.("ready", FitaSh.ready(5000), true)

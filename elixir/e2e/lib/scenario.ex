@@ -54,7 +54,13 @@ defmodule Scenario do
         FitaSh.info("charging order", %{
           order: 88_231,
           password: "must-not-leak",
-          cpf: "529.982.247-25"
+          cpf: "529.982.247-25",
+          # what can't be a secret stays (a count, a yes or no), and so does the name the config allows; a number in
+          # a credential's field doesn't
+          prompt_tokens: 812,
+          hasPassword: true,
+          token_count: 3,
+          reset_token: 482_913
         })
 
         Logger.info("order #{88_231} confirmed")

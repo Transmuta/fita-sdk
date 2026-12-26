@@ -9,7 +9,7 @@ defmodule FitaSh.Decisions do
   exposures. An app that is shutting down doesn't change behavior halfway.
   """
 
-  alias FitaSh.{Analytics, Bridge, Client, Cohorts, Fields, Flags, Scope}
+  alias FitaSh.{Analytics, Bridge, Client, Cohorts, Context, Flags, Guard, Person, Scope}
 
   @type t :: %{variant: String.t(), value: String.t(), kind: term()}
 
@@ -20,17 +20,59 @@ defmodule FitaSh.Decisions do
       # `nil` with the SDK off
       config = Client.config()
       scope = Scope.get()
-      context = context(scope)
-
-      decision =
-        (Flags.cites_cohort?(flag) && Cohorts.answer(config, flag["key"], context)) ||
-          Flags.evaluate(flag, context)
-
+      {decision, final?} = decide(config, flag, context(scope))
       Scope.put_flag(name, decision.variant)
       Bridge.call(:on_flag, [name, decision.variant])
-      if config && scope, do: Analytics.expose(config, name, decision.variant, scope.user.id)
+
+      # an answer that is about to change doesn't count: the experiment would keep the user in the wrong variant
+      if config && scope && final?,
+        do: Analytics.expose(config, name, decision.variant, scope.user.id)
+
       Map.put(decision, :kind, flag["kind"])
     end
+  end
+
+  # the decision, and whether it is the one that stays: not yet, while Fita hasn't said the user's cohorts
+  defp decide(config, flag, context) do
+    case if(Flags.cites_cohort?(flag),
+           do: Cohorts.answer(config, flag["key"], context),
+           else: {:known, nil}
+         ) do
+      {known, nil} -> {Flags.evaluate(flag, context), known == :known}
+      {:known, decision} -> {decision, true}
+    end
+  end
+
+  @doc """
+  Every flag decided for the user, without counting exposure. `:browser` keeps only those Fita marks for the browser
+  (`client_side`); a Fita that doesn't say which ones gives none.
+  """
+  @spec all(:all | :browser) :: %{String.t() => Flags.decision()}
+  def all(which) do
+    flags = for {_name, flag} <- rules(), do: flag
+
+    if which == :browser and flags != [] and not Enum.any?(flags, &is_map_key(&1, "client_side")) do
+      Guard.warn(
+        "browser_flags",
+        "this Fita doesn't say which flags the browser may see: get_browser_flags gives none, so that no flag meant for the server shows in the page."
+      )
+
+      %{}
+    else
+      config = Client.config()
+      context = context(Scope.get())
+
+      for flag <- flags, which == :all or flag["client_side"] == true, into: %{} do
+        {decision, _final?} = decide(config, flag, context)
+        {flag["key"], decision}
+      end
+    end
+  end
+
+  defp rules do
+    :ets.tab2list(:fita_sh_rules)
+  rescue
+    ArgumentError -> []
   end
 
   # the table belongs to the application: with it stopped, there are no rules at all
@@ -40,12 +82,5 @@ defmodule FitaSh.Decisions do
     ArgumentError -> nil
   end
 
-  # who the user is, for the rules: the names are the api's
-  defp context(nil), do: %{}
-
-  defp context(%{user: user}) do
-    %{"id" => user.id}
-    |> Fields.put_if("email", user[:email])
-    |> Fields.put_if("company", user[:company])
-  end
+  defp context(scope), do: Person.context(scope && scope.user, Context.device())
 end

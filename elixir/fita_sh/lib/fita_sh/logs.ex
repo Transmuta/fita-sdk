@@ -1,10 +1,14 @@
 defmodule FitaSh.Logs do
   @moduledoc """
   A log: the caller's fields with the SDK's on top (the service, the environment, the user, the flag
-  variants and the active span), so that no field from the app passes for one of them.
+  variants and the active span), so that no field from the app passes for one of them. It is also
+  a step of the request (`FitaSh.Context`), and counts for the burst cap (`FitaSh.Burst`).
   """
 
-  alias FitaSh.{Bridge, Client, Config, Fields, Outbox, Redact, Scope, Text}
+  alias FitaSh.{Bridge, Burst, Client, Config, Context, Fields, Guard, Outbox, Redact, Scope, Text}
+
+  @crumb_levels %{debug: "debug", info: "info", warn: "warning", warning: "warning", error: "error"}
+  @max_crumb 300
 
   @doc "Sends a log. `origin` is where it came from (`logger` for what the app wrote through the `Logger`)."
   @spec log(atom(), term(), term(), String.t() | nil) :: :ok
@@ -13,22 +17,64 @@ defmodule FitaSh.Logs do
          name = Atom.to_string(level),
          n when is_integer(n) <- Config.level(name),
          true <- n >= config.min_level do
-      data =
-        fields
-        |> Fields.new()
-        |> Map.merge(context(config))
-        |> Map.merge(%{
-          "dt" => Outbox.now(),
-          "level" => name,
-          "message" => text(message, config.policy)
-        })
-        |> Fields.put_if("logger", origin)
-
-      Outbox.push(config, :fita_sh_logs, :log, data, n, &Text.encode!/1)
+      message = text(message, config.policy)
+      context = Context.get()
+      if context && config.breadcrumbs.on, do: Context.add(crumb(level, message))
+      {keep?, dropped} = Burst.admit(config.burst, n >= 2)
+      if dropped > 0, do: say_dropped(config, dropped)
+      if keep?, do: send_log(config, name, n, message, fields(context, fields), origin)
     end
 
     :ok
   end
+
+  defp fields(nil, fields), do: Fields.of_log(fields)
+  defp fields(%{fields: around}, fields), do: Map.merge(around, Fields.of_log(fields))
+
+  defp send_log(config, level, priority, message, fields, origin) do
+    data =
+      fields
+      |> Map.merge(context(config))
+      |> Map.merge(%{"dt" => Outbox.now(), "level" => level, "message" => message})
+      |> Fields.put_if("logger", origin)
+
+    Outbox.push(config, :fita_sh_logs, :log, data, priority, &Text.encode!/1)
+  end
+
+  @doc "The SDK's own log with what the burst cap dropped, which doesn't count against it."
+  @spec say_dropped(Config.t(), pos_integer()) :: :ok
+  def say_dropped(config, n) do
+    Guard.warn(
+      "burst",
+      "#{Burst.message(n)} (the burst option). The ones over it don't reach Fita."
+    )
+
+    send_log(config, "warn", 2, Burst.message(n), %{"fita.dropped" => n}, nil)
+  end
+
+  # the step is the log's level and message, in one line and without its fields
+  defp crumb(level, message) do
+    %{"category" => "log", "level" => @crumb_levels[level], "message" => line(message)}
+  end
+
+  # one with no line break and that fits is already a line
+  defp line(message) when byte_size(message) <= @max_crumb do
+    message = Text.valid(message)
+
+    if :binary.match(message, ["\n", "\r", "\t", "  "]) == :nomatch,
+      do: String.trim(message),
+      else: joined(message)
+  end
+
+  defp line(message) do
+    line = message |> Text.valid() |> String.slice(0, 4 * @max_crumb) |> joined()
+
+    if String.length(line) > @max_crumb,
+      do: String.slice(line, 0, @max_crumb - 1) <> "…",
+      else: line
+  end
+
+  defp joined(text), do: text |> String.split() |> Enum.join(" ")
 
   # The message should be a text. A term in its place becomes text without the value of the fields with a
   # sensitive name: once written, the redaction wouldn't find the password inside it.

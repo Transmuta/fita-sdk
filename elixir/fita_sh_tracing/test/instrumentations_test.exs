@@ -8,9 +8,21 @@ defmodule FitaSh.Tracing.InstrumentationsTest do
 
   require OpenTelemetry.Tracer, as: Tracer
 
+  alias FitaSh.Tracing.Ecto, as: EctoSpans
+
   defmodule Repo do
     @moduledoc false
     def __adapter__, do: Ecto.Adapters.MyXQL
+  end
+
+  defmodule Lite do
+    @moduledoc false
+    def __adapter__, do: Ecto.Adapters.SQLite3
+  end
+
+  defmodule Tds do
+    @moduledoc false
+    def __adapter__, do: Ecto.Adapters.Tds
   end
 
   setup do
@@ -172,6 +184,24 @@ defmodule FitaSh.Tracing.InstrumentationsTest do
       assert ["SELECT", "query"] = spans |> Enum.map(& &1["name"]) |> Enum.sort()
     end
 
+    test "a text the app wrote inside the SQL doesn't go", %{fake: fake} do
+      emit([:ecto, :repo, :init], %{repo: Repo, opts: [telemetry_prefix: [:test, :repo]]})
+
+      spans =
+        inside(fake, fn ->
+          for query <- [
+                "SELECT 1 WHERE a = 'must''not' AND b = $1 AND c = 'must-not",
+                ~S"SELECT 2 WHERE a = E'it\'s must-not' AND b = 1"
+              ],
+              do: emit([:test, :repo, :query], %{repo: Repo, query: query})
+        end)
+
+      assert spans |> Enum.map(&attrs(&1)["db.query.text"]) |> Enum.sort() == [
+               "SELECT 1 WHERE a = '?''?' AND b = $1 AND c = '?'",
+               "SELECT 2 WHERE a = E'?'"
+             ]
+    end
+
     test "the query carries the times and the database; one that fails, the error; and the parameters, never",
          %{
            fake: fake
@@ -325,5 +355,19 @@ defmodule FitaSh.Tracing.InstrumentationsTest do
       {trace_id, span_id} = FitaSh.Tracing.current()
       assert Task.await(Task.async(read)) == {{trace_id, span_id}, {trace_id, span_id}}
     end
+  end
+
+  test "each database goes with OpenTelemetry's name for it, and a prefix that isn't one is left out",
+       %{fake: fake} do
+    emit([:ecto, :repo, :init], %{repo: Repo, opts: [telemetry_prefix: "not a list"]})
+
+    spans =
+      inside(fake, fn ->
+        for repo <- [Lite, Tds],
+            do: EctoSpans.handle([:x, :query], %{}, %{repo: repo, query: "select 1"}, nil)
+      end)
+
+    names = Enum.map(spans, &(attrs(&1)["db.system.name"] || attrs(&1)["db.system"]))
+    assert Enum.sort(names) == ["microsoft.sql_server", "sqlite"]
   end
 end

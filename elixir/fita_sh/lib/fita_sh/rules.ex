@@ -5,7 +5,8 @@ defmodule FitaSh.Rules do
   table; this process only keeps it current.
 
   Without an answer, it tries again in 1 s, 2 s, 4 s… up to 5 min, and the flags go on with the last rule
-  stored (or the `fallback`, before the first one). A rejected key (401, 403) warns and waits 5 min.
+  stored (or the `fallback`, before the first one). A rejected key (401, 403) warns and waits 5 min. Rules in a
+  shape this SDK doesn't know (`FitaSh.Flags.read/1`) aren't used: the last ones stay, with a warning.
   """
 
   use GenServer
@@ -111,14 +112,18 @@ defmodule FitaSh.Rules do
 
   defp parse(body, headers) do
     case JSON.decode(body) do
-      {:ok, %{"flags" => flags}} when is_list(flags) ->
-        etag = Enum.find_value(headers, fn {k, v} -> if String.downcase(k) == "etag", do: v end)
-        {:ok, for(flag <- flags, Flags.rules?(flag), do: {flag["key"], flag}), etag}
+      {:ok, body} ->
+        with {:ok, flags} <- Flags.read(body) do
+          {:ok, Enum.map(flags, &{&1["key"], &1}), etag(headers)}
+        end
 
-      _other ->
+      _not_json ->
         :error
     end
   end
+
+  defp etag(headers),
+    do: Enum.find_value(headers, fn {k, v} -> if String.downcase(k) == "etag", do: v end)
 
   defp settle(s, :not_modified), do: loaded(s) |> next(interval(s))
 
@@ -131,6 +136,16 @@ defmodule FitaSh.Rules do
         do: :ets.delete(:fita_sh_rules, key)
 
     loaded(%{s | etag: etag}) |> next(interval(s))
+  end
+
+  # without the ETag, so that the next answer comes whole, and not a 304 that keeps these out
+  defp settle(s, :refused) do
+    Guard.warn(
+      "flags:schema",
+      "flags: Fita sent the rules in a format this version of the SDK doesn't know, and they weren't used: the flags go on with the last ones it understood. Update the SDK."
+    )
+
+    next(s, interval(s))
   end
 
   defp settle(s, {:refused, status}) do

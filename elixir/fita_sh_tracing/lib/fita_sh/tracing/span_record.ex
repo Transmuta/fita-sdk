@@ -19,6 +19,12 @@ defmodule FitaSh.Tracing.SpanRecord do
     Record.extract(:instrumentation_scope, from_lib: @api)
   )
 
+  Record.defrecord(:span_ctx, Record.extract(:span_ctx, from_lib: @api))
+
+  @doc "Is the span with this context sampled?"
+  @spec sampled?(tuple()) :: boolean()
+  def sampled?(ctx), do: Bitwise.band(span_ctx(ctx, :trace_flags), 1) == 1
+
   @doc "The attributes in a map. What can't be read becomes an empty map: the span goes without them."
   @spec attributes(term()) :: map()
   def attributes(attributes) when is_map(attributes), do: attributes

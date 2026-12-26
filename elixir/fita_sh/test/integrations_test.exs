@@ -5,7 +5,7 @@ defmodule FitaSh.IntegrationsTest do
   """
   use FitaSh.Case, async: false
 
-  alias FitaSh.{Integrations, Scope}
+  alias FitaSh.{Context, Integrations, Scope}
 
   setup %{fake: fake} do
     start(fake)
@@ -58,7 +58,10 @@ defmodule FitaSh.IntegrationsTest do
     fail(%{job: %{}, reason: perform_error({:error, %ArgumentError{message: "bad"}})})
     fail(%{job: %{}, kind: :exit, reason: :timeout})
 
-    assert [bad, exited] = errors(fake)
+    # each error is a request of its own, and they go at the same time
+    assert [bad, exited] =
+             Enum.sort_by(errors(fake), &hd(&1["exception"]["values"])["type"])
+
     assert [%{"type" => "ArgumentError", "value" => "bad"}] = bad["exception"]["values"]
     assert [%{"type" => "ErlangError", "value" => value}] = exited["exception"]["values"]
     assert value =~ "timeout"
@@ -77,6 +80,19 @@ defmodule FitaSh.IntegrationsTest do
     assert Scope.get().user == %{id: "44"}
     event([:bandit, :request, :start], %{})
     assert Scope.get() == nil
+  end
+
+  test "with a server that isn't Bandit, the request starts at Phoenix's endpoint" do
+    agent = [{"accept", "*/*"}, {"user-agent", "Mozilla/5.0 (iPhone) Mobile"}]
+    Scope.put_auto("the one before")
+    event([:phoenix, :endpoint, :start], %{conn: %{method: "GET", req_headers: agent}})
+    assert Scope.get() == nil
+    assert Context.device() == "mobile"
+
+    event([:phoenix, :endpoint, :start], %{conn: %{method: "GET", req_headers: nil}})
+    assert Context.device() == nil
+  after
+    Context.close(nil)
   end
 
   test "an event with a strange shape doesn't raise in whoever emitted it" do

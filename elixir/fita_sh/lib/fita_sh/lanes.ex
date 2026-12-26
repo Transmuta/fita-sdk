@@ -29,11 +29,12 @@ defmodule FitaSh.Lanes do
         max_items: items,
         max_buffer: quarter
       ),
-      # one error per request, and right away: it is what people most want to see
+      # one error per request, right away and up to 20 at once: it is what people most want to see
       spec(config, :fita_sh_errors, "errors", envelope(config),
         max_items: 1,
         max_buffer: quarter,
-        interval: 0
+        interval: 0,
+        parallel: 20
       ),
       spec(config, :fita_sh_traces, "traces", traces,
         max_items: min(items, 100),

@@ -46,9 +46,12 @@ defmodule FitaSh.CohortTest do
   end
 
   defp age(id, ms) do
-    [{key, at, flags}] = :ets.lookup(:fita_sh_state, {:cohort, id})
+    [{key, at, flags}] = remembered(id)
     :ets.insert(:fita_sh_state, {key, at - ms, flags})
   end
+
+  # the answer is kept by the whole context: the id and a hash of it
+  defp remembered(id), do: :ets.match_object(:fita_sh_state, {{:cohort, {id, :_}}, :_, :_})
 
   test "decides without the cohort until the answer arrives, and with it afterwards, with a single question",
        %{
@@ -96,7 +99,7 @@ defmodule FitaSh.CohortTest do
     FakeFita.respond(fake, "/v1/flags", {503, [], ""})
     refute beta?("u1")
     settle()
-    assert :ets.lookup(:fita_sh_state, {:cohort, "u1"}) == []
+    assert remembered("u1") == []
 
     FakeFita.respond(fake, "/v1/flags", {200, [], "this is not JSON"})
     refute beta?("u1")
@@ -107,22 +110,45 @@ defmodule FitaSh.CohortTest do
     assert length(asked(fake)) == asked
   end
 
-  test "a trait that doesn't fit in JSON warns, and the user can still be asked about later" do
-    FitaSh.with_user("u1", fn ->
+  test "a trait that isn't a text or a number is left out of the question", %{fake: fake} do
+    FitaSh.with_user("u1", %{properties: %{plan: "pro", tags: ["a"]}}, fn ->
       FitaSh.identify("u1", %{email: {:not, :a, :text}})
       refute FitaSh.flag("beta", false)
+      settle()
+      assert FitaSh.flag("beta", false)
     end)
 
-    settle()
-    assert Enum.any?(warnings(), &(&1 =~ "when asking for the cohort"))
+    assert [request] = asked(fake)
+
+    assert JSON.decode!(request.body)["context"] == %{
+             "id" => "u1",
+             "properties" => %{"plan" => "pro"}
+           }
+  end
+
+  test "the same user in another context is another question", %{fake: fake} do
     beta?("u1")
     settle()
+    FitaSh.with_user("u1", %{company: "Shop Y"}, fn -> FitaSh.flag("beta", false) end)
+    settle()
+    assert length(asked(fake)) == 2
+  end
+
+  test "the exposure only counts once Fita has said the user's cohorts", %{fake: fake} do
+    beta?("u1")
+    settle()
+    assert FitaSh.flush(2000)
+    assert FakeFita.requests(fake, "/v1/events") == []
     assert beta?("u1")
+    assert FitaSh.flush(2000)
+
+    assert [%{"type" => "exposure", "flag" => "beta", "variant" => "on"}] =
+             items(FakeFita.requests(fake, "/v1/events"))
   end
 
   test "the remembered answers are capped" do
     now = System.monotonic_time(:millisecond)
-    for i <- 1..10_001, do: :ets.insert(:fita_sh_state, {{:cohort, "p#{i}"}, now, %{}})
+    for i <- 1..10_001, do: :ets.insert(:fita_sh_state, {{:cohort, {"p#{i}", 0}}, now, %{}})
     beta?("u1")
     settle()
     assert [[_at]] = :ets.match(:fita_sh_state, {{:cohort, :_}, :"$1", :_})

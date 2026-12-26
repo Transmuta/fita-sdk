@@ -11,13 +11,17 @@ defmodule FitaSh.Errors do
   Elixir has no cause of an error in the exception itself. The convention here is the `:cause` field of
   the exception (`defexception [:message, :cause]`): when it holds another exception, the chain follows
   it, and `exception.values` goes from the deepest cause to the error the app saw, which comes last, with
-  5 at most.
+  5 causes at most. An exception that gathers others in an `:errors` list (the classes of Ash and Splode)
+  brings them too, right before itself, with 10 errors at most in all. `Plug.Conn.WrapperError`, which only
+  says where the connection was, gives way to the error inside it.
   """
 
+  alias FitaSh.Errors.Details
   alias FitaSh.{Fields, Redact, Text}
 
   @max_frames 50
   @max_causes 5
+  @max_values 10
   @runtime_apps [
     :elixir,
     :stdlib,
@@ -41,37 +45,83 @@ defmodule FitaSh.Errors do
   """
   @spec exception_values(term(), Exception.stacktrace() | nil, Redact.t() | nil) ::
           [value()]
-  def exception_values(error, stacktrace \\ nil, policy \\ nil) do
+  def exception_values(error, stacktrace \\ nil, policy \\ nil)
+
+  # a blank error would say nothing in Fita
+  def exception_values(nil, _stacktrace, _policy),
+    do: [%{"type" => "Error", "value" => "No error was given (nil)"}]
+
+  def exception_values(error, stacktrace, policy) do
     policy = policy || Redact.policy()
 
     error
-    |> chain([])
+    |> chain()
     |> Enum.with_index()
     |> Enum.map(fn {exception, i} -> one(exception, if(i == 0, do: stacktrace), policy) end)
     |> Enum.reverse()
   end
 
-  defp chain(_error, acc) when length(acc) >= @max_causes, do: Enum.reverse(acc)
+  # the error, the ones inside it, its cause, the ones inside the cause…
+  defp chain(error), do: chain(normalize(error), 1, [])
 
-  defp chain(error, acc) do
-    exception = normalize(error)
-    acc = [exception | acc]
+  defp chain(exception, depth, acc) do
+    acc = Enum.reduce(inner(exception), [exception | acc], &if(&1 in &2, do: &2, else: [&1 | &2]))
+    cause = cause(exception)
 
-    case Map.get(exception, :cause) do
-      nil -> Enum.reverse(acc)
-      cause -> if cause in acc, do: Enum.reverse(acc), else: chain(cause, acc)
-    end
+    if cause == nil or depth >= @max_causes or cause in acc,
+      do: acc |> Enum.reverse() |> Enum.take(@max_values),
+      else: chain(cause, depth + 1, acc)
+  end
+
+  defp cause(exception),
+    do: with(cause when cause != nil <- Map.get(exception, :cause), do: normalize(cause))
+
+  # another library's `errors` can be a list of anything: only exceptions count
+  defp inner(%{errors: errors}) when is_list(errors),
+    do: errors |> Enum.take(@max_values) |> Enum.filter(&is_exception/1)
+
+  defp inner(_exception), do: []
+
+  @doc """
+  What the error and what caused it say besides the message (`FitaSh.Errors.Details`), as the fields of an event:
+  `error.code`, `error.constraint`. The closest to the error the app saw wins.
+  """
+  @spec details(term()) :: %{String.t() => String.t() | number()}
+  def details(nil), do: %{}
+
+  def details(error) do
+    error
+    |> chain()
+    |> Enum.reduce(%{}, &Map.merge(Details.own(&1), &2))
+    |> Map.new(fn {name, value} -> {"error." <> name, value} end)
+  end
+
+  @doc "An error as the field of a log: what it is, its details, what caused it and the errors inside."
+  @spec fields(Exception.t(), Redact.t()) :: map()
+  def fields(exception, policy) do
+    %{"type" => type(exception), "message" => message(exception, policy)}
+    |> Map.merge(Details.own(exception))
+    |> Fields.put_if("cause", cause(exception))
+    |> Fields.put_if("errors", if(inner(exception) != [], do: inner(exception)))
   end
 
   @doc "The error as an exception: a text becomes a `RuntimeError`, and the rest, what Erlang would give."
   @spec normalize(term()) :: Exception.t()
   def normalize(error) do
     cond do
+      match?(%{__struct__: Plug.Conn.WrapperError}, error) -> normalize(error.reason)
       is_exception(error) -> error
       is_binary(error) -> RuntimeError.exception(error)
       true -> Exception.normalize(:error, error, [])
     end
   end
+
+  @doc "The error and its stacktrace, which the wrapper of Plug keeps inside."
+  @spec unwrap(term(), Exception.stacktrace() | nil) :: {term(), Exception.stacktrace() | nil}
+  def unwrap(%{__struct__: Plug.Conn.WrapperError, reason: reason, stack: stack}, _stacktrace),
+    do: {reason, stack}
+
+  def unwrap(error, stacktrace), do: {error, stacktrace}
 
   @doc """
   The error and its stacktrace inside the reason a process went down with, as `:logger` and the monitor
@@ -89,13 +139,24 @@ defmodule FitaSh.Errors do
   defp one(exception, stacktrace, policy) do
     value = %{
       "type" => type(exception),
-      # without the value of the fields with a sensitive name: the `MatchError` of `%{senha: "..."}` goes
-      # out with `senha: "[redacted]"` in the text
-      "value" => Redact.exception_message(exception, policy)
+      "value" => message(exception, policy)
     }
 
     frames = frames(stacktrace)
     if frames == [], do: value, else: Map.put(value, "stacktrace", %{"frames" => frames})
+  end
+
+  # a group without a message of its own says the ones inside
+  defp message(exception, policy) do
+    with "" <- Redact.exception_message(exception, policy) do
+      exception
+      |> inner()
+      |> Enum.map(&Redact.exception_message(&1, policy))
+      |> Enum.uniq()
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.take(3)
+      |> Enum.join("; ")
+    end
   end
 
   defp type(%module{}), do: inspect(module)
