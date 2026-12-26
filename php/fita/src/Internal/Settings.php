@@ -32,6 +32,12 @@ final class Settings
      * @param int $bufferBytes the cap of the logs queue (the others get a quarter of it)
      * @param Batch $batch
      * @param string $metrics `all`, `app` or `off`
+     * @param array{max: int, period: float} $burst the burst cap on logs; `max` 0 turns it off
+     * @param bool $breadcrumbs the request's last steps go with its error
+     * @param bool $fullPaths the address of an outgoing call keeps its whole path
+     * @param list<string> $keepProperties the user's properties that `identify` also sends
+     * @param Routine $routine the requests that become neither a trace nor a metric
+     * @param mixed $propagationTargets who gets the `traceparent`, as the app wrote it: the tracing package reads it
      */
     public function __construct(
         public readonly \SensitiveParameterValue $key,
@@ -54,6 +60,13 @@ final class Settings
         public readonly int $bufferBytes,
         public readonly array $batch,
         public readonly string $metrics,
+        public readonly array $burst,
+        public readonly IgnoreErrors $ignoreErrors,
+        public readonly bool $breadcrumbs,
+        public readonly bool $fullPaths,
+        public readonly array $keepProperties,
+        public readonly Routine $routine,
+        public readonly mixed $propagationTargets,
     ) {
     }
 }

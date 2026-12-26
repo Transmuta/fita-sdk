@@ -37,7 +37,7 @@ trait FakeClient
             'mode' => $mode,
         ]);
         $client->init($options + [
-            'key' => 'fita_br_sec_test1234567890', 'host' => 'http://127.0.0.1:9', 'service' => 'shop', 'cache_dir' => $this->cacheDir,
+            'key' => 'fita_br_sec_test1234567890', 'host' => 'http://127.0.0.1:9', 'service' => 'shop', 'release' => 'abc123', 'cache_dir' => $this->cacheDir,
             'php_errors' => false, 'capture_uncaught' => false, 'flush_on_exit' => false,
         ]);
         $this->clients[] = $client;

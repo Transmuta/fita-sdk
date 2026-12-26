@@ -17,6 +17,8 @@ final class FlagRules
     /** The name in the `Store`, which is also that of the lock of whoever fetches. */
     private const NAME = 'rules';
 
+    private const SCHEMA = 1;
+
     /** Stored rules are good for a week: with Fita down, the last decision is better than the `fallback`. */
     private const KEPT = 7 * 86400;
 
@@ -38,7 +40,7 @@ final class FlagRules
      * @param float $interval how often they are refreshed, in seconds
      * @param bool $dryRun in `development`, nobody fetches them
      */
-    public function __construct(private readonly Store $store, private readonly Clock $clock, private readonly float $interval, private readonly bool $dryRun)
+    public function __construct(private readonly Store $store, private readonly Clock $clock, private readonly float $interval, private readonly bool $dryRun, private readonly Alerts $alerts)
     {
     }
 
@@ -52,6 +54,14 @@ final class FlagRules
         $this->read();
 
         return $this->rules[$name] ?? null;
+    }
+
+    /** @return array<string, Flag> */
+    public function all(): array
+    {
+        $this->read();
+
+        return $this->rules ?? [];
     }
 
     /** Reads the ones another request left, only once per process. */
@@ -139,9 +149,15 @@ final class FlagRules
         if ($status === 304 && $this->rules !== null) {
             $this->next = $now + $interval;
             $this->backoff = 0.0;
-        } elseif ($status >= 200 && $status < 300 && is_array($parsed = json_decode($res['body'], true))) {
-            $this->rules = self::valid($parsed['flags'] ?? null);
-            $this->etag = $res['headers']['etag'] ?? null;
+        } elseif ($status >= 200 && $status < 300 && json_decode($res['body']) !== null) {
+            $rules = self::fromAnswer($res['body']);
+            if ($rules === null) {
+                // the last rules stay with their own ETag: this answer's would turn the next one into a 304
+                $this->alerts->alert('flags:schema', 'the flag rules came in a shape this version does not know, and the last ones stay: update fita-sh/fita.');
+            } else {
+                $this->rules = $rules;
+                $this->etag = $res['headers']['etag'] ?? null;
+            }
             $this->next = $now + $interval;
             $this->backoff = 0.0;
         } elseif ($status === 401 || $status === 403) {
@@ -159,6 +175,22 @@ final class FlagRules
         ], self::KEPT);
 
         return $this->rules !== null;
+    }
+
+    /**
+     * The rules in Fita's answer, by name, or `null` in a shape this version does not know (`contract/flag_rules.json`):
+     * only `schema` 1, which a Fita from before the field does not say.
+     *
+     * @return array<string, Flag>|null
+     */
+    public static function fromAnswer(string $body): ?array
+    {
+        $parsed = json_decode($body);
+        if (!$parsed instanceof \stdClass || (property_exists($parsed, 'schema') && $parsed->schema !== self::SCHEMA)) {
+            return null;
+        }
+
+        return self::valid(((array) json_decode($body, true))['flags'] ?? null);
     }
 
     /** Puts what is stored into effect, if there is anything. */

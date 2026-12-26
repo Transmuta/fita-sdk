@@ -69,7 +69,8 @@ final class Flusher
     /**
      * On the command line (a long script, a queue, a worker), the ready batch goes out on the first call after
      * 1 s, 500 items or 1 MB, and the flag rules are refreshed on the first call after 30 s: this plays the role
-     * of the background thread in the other SDKs, with a 2 s timeout. On the web, nothing is sent in the middle
+     * of the background thread in the other SDKs, with a 2 s timeout for all of it: with Fita silent, the call waits
+     * for one answer, not for one of each kind. On the web, nothing is sent in the middle
      * of the request.
      */
     public function tick(): void
@@ -82,9 +83,22 @@ final class Flusher
         if ($this->delivery->due($now)) {
             $this->delivery->pump($this->api, $now + self::INLINE_WAIT, false, false);
         }
-        $this->flags->cohorts->ask($this->api, $this->clock->now() + self::INLINE_WAIT);
         // the flag rules are refreshed here, once every 30 s, and not in the middle of `flag`
-        $this->flags->rules->refresh($this->api, self::INLINE_WAIT);
+        $this->askFlags($now + self::INLINE_WAIT, true);
+    }
+
+    /** The user's cohorts and the rules, with what is left of the time, and only if somebody answers. */
+    private function askFlags(float $deadline, bool $rules): void
+    {
+        if ($this->spool->open($this->clock->now()) === []) {
+            // nobody answered just now: not worth waiting again
+            return;
+        }
+        $this->flags->cohorts->ask($this->api, $deadline);
+        $left = $deadline - $this->clock->now();
+        if ($rules && $left > Delivery::MARGIN) {
+            $this->flags->rules->refresh($this->api, $left);
+        }
     }
 
     /**
@@ -163,6 +177,8 @@ final class Flusher
                     self::deliverResponse();
                 }
             }
+            // before the send, which can take its 2 s: the user's next request must already see what this one counted
+            $this->store->persist();
             $this->drain();
             $this->store->persist();
         });
@@ -245,10 +261,7 @@ final class Flusher
                     }
                 }
             }
-            $this->flags->cohorts->ask($this->api, $this->clock->now() + self::INLINE_WAIT);
-            if ($this->ending) {
-                $this->flags->rules->refresh($this->api, $shared ? self::INLINE_WAIT : self::BLIND);
-            }
+            $this->askFlags($shared ? $deadline : min($deadline, $this->clock->now() + self::BLIND), $this->ending);
 
             return $done;
         } finally {

@@ -8,7 +8,15 @@ use FitaSh\Client;
 use FitaSh\Symfony\Routes;
 use FitaSh\Symfony\Subscriber;
 use FitaSh\Tests\Support\FakeHttp;
+use FitaSh\Symfony\TraceStamp;
+use FitaSh\Tracing\Tracing;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
+use Symfony\Component\Messenger\Exception\HandlerFailedException;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 
 /**
  * What the test app does not have: Messenger, a login in the middle of the request, a worker that serves several. The
@@ -138,6 +146,39 @@ final class SubscriberTest extends TestCase
 
         $this->subscriber(errors: false)->onMessageFailed(self::event(new \RuntimeException('the app does not want it')));
         self::assertCount(1, $this->http->to('/api/1/envelope/'));
+    }
+
+    public function testAMessageContinuesTheTraceItWasSentInWithItsErrorAndItsSpan(): void
+    {
+        Tracing::start();
+        try {
+            $subscriber = $this->subscriber();
+            $sent = new SendMessageToTransportsEvent(new Envelope(new \stdClass()), []);
+            $subscriber->onMessageSent($sent);
+            self::assertNull($sent->getEnvelope()->last(TraceStamp::class), 'outside a trace, nothing travels');
+
+            Tracing::request(['REQUEST_METHOD' => 'POST'], static fn () => $subscriber->onMessageSent($sent));
+            $envelope = (new PhpSerializer())->decode((new PhpSerializer())->encode($sent->getEnvelope()));
+            $subscriber->onMessageReceived(new WorkerMessageReceivedEvent($envelope, 'async'));
+            $this->client->info('in the message');
+            $subscriber->onMessageFailed(new WorkerMessageFailedEvent($envelope, 'async', new HandlerFailedException($envelope, [new \RuntimeException('broke in the message')])));
+        } finally {
+            Tracing::shutdown();
+        }
+        $this->client->flush();
+        $spans = [];
+        foreach ($this->http->to('/v1/traces') as $r) {
+            foreach (json_decode((string) $r['body'], true)['resourceSpans'] as $rs) {
+                $spans += array_column($rs['scopeSpans'][0]['spans'], null, 'name');
+            }
+        }
+        [$request, $message] = [$spans['POST'], $spans['stdClass']];
+        self::assertSame([$request['traceId'], $request['spanId'], 5, 2], [$message['traceId'], $message['parentSpanId'], $message['kind'], $message['status']['code']]);
+        self::assertSame($message['spanId'], $this->http->items('/v1/logs')[0]['span_id']);
+        $event = json_decode(explode("\n", (string) $this->http->to('/api/1/envelope/')[0]['body'])[2], true);
+        self::assertSame($message['spanId'], $event['contexts']['trace']['span_id']);
+        self::assertSame(['in the message'], array_column($event['breadcrumbs']['values'], 'message'));
+        self::assertContains('broke in the message', array_column($event['exception']['values'], 'value'));
     }
 
     public function testTheRoutesNeverBreakTheDeployNorTheRequest(): void

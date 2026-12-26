@@ -55,8 +55,11 @@ final class Tracing
     private ?ScopeInterface $requestScope = null;
     private ?int $requestStatus = null;
 
-    /** @var list<string|array{regex: string}> */
-    private array $targets = [];
+    /** @var list<string|array{regex: string}>|null who gets the `traceparent`, once `Fita::init` has said */
+    private ?array $targets = null;
+
+    /** What `start` was given. */
+    private mixed $ownTargets = null;
 
     private function __construct(
         private readonly TracerInterface $tracer,
@@ -71,7 +74,8 @@ final class Tracing
      * `FITA_SAMPLE_RATE` and the one from `Fita::init` win over it, and with none set it is 1. A request with an error is
      * always sent in full. `request => false` does not open the request span on the web (the framework integration
      * opens it). `trace_propagation_targets` are the hosts that receive the `traceparent` in outgoing calls (see
-     * `Guzzle`). Calling it again does nothing.
+     * `Guzzle`); `FITA_TRACE_PROPAGATION_TARGETS` and the ones from `Fita::init` win over it. Calling it again does
+     * nothing.
      *
      * @param array{sample_rate?: float|int|null, request?: bool, trace_propagation_targets?: string|array<array-key, mixed>|null} $options
      */
@@ -106,9 +110,9 @@ final class Tracing
                 $provider = $own;
             }
             $self = new self($provider->getTracer(self::SCOPE, self::VERSION), $processor, $scope, $own);
-            $self->targets = Targets::parse($options['trace_propagation_targets'] ?? []);
+            $self->ownTargets = $options['trace_propagation_targets'] ?? null;
             self::$started = $self;
-            Bridge::$tracing = new TracingBridge($processor, static function (bool $ending) use ($self): void {
+            Bridge::$tracing = new TracingBridge($processor, $self->tracer, static function (bool $ending) use ($self): void {
                 if ($ending) {
                     $self->endRequestSpan();
                     $self->detachGlobal();
@@ -243,7 +247,23 @@ final class Tracing
     {
         $self = self::$started;
 
-        return $self === null ? null : ['tracer' => $self->tracer, 'targets' => $self->targets];
+        return $self === null ? null : ['tracer' => $self->tracer, 'targets' => $self->targets()];
+    }
+
+    /** @return list<string|array{regex: string}> */
+    private function targets(): array
+    {
+        if ($this->targets !== null) {
+            return $this->targets;
+        }
+        $sink = Bridge::$sink;
+        $env = getenv('FITA_TRACE_PROPAGATION_TARGETS');
+        $targets = Targets::parse($sink?->propagationTargets() ?? (is_string($env) && trim($env) !== '' ? $env : $this->ownTargets));
+        if ($sink !== null) {
+            $this->targets = $targets;
+        }
+
+        return $targets;
     }
 
     private static function web(): bool

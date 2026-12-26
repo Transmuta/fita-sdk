@@ -61,6 +61,27 @@ Route::get('/orders/{id}', function (string $id) {
     return 'order ' . $id;
 });
 
+// The checkout that breaks: the calls, the steps, the job in the middle, and a failed insert with the row in its message.
+Route::get('/checkout/{id}', function (string $id) {
+    Auth::setUser(new GenericUser(['id' => 42]));
+    Fita::track('checkout.started');
+    Log::info('cart opened');
+    dispatch(function () {
+        Log::info('in the job of the checkout');
+    })->onConnection('sync');
+    $base = (string) getenv('TEST_ECHO');
+    Illuminate\Support\Facades\Http::post($base . '/orders/3f2b8c1e-9a4d-4c2b-8e1f-0a9b7c6d5e4f?token=must-not-leak');
+    Illuminate\Support\Facades\DB::statement('create table if not exists orders (email text unique)');
+    Illuminate\Support\Facades\DB::insert('insert into orders values (?)', ['ana@example.com']);
+    Illuminate\Support\Facades\DB::insert('insert into orders values (?)', ['ana@example.com']);
+});
+
+Route::get('/healthz', function () {
+    Log::info('health probed');
+
+    return response('down', 503);
+});
+
 Route::get('/dispatch', function () {
     dispatch(function () {
         Log::info('in the job dispatched by the request');

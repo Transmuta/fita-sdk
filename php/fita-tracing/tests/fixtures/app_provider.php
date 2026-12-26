@@ -1,7 +1,7 @@
 <?php
 
 // An app that already sets up its own OpenTelemetry and adds Fita's processor: start uses the app's, without
-// creating a second one. Prints what the test checks, in JSON.
+// creating a second one. The processor is there twice and start is called twice: each span still goes once. Prints what the test checks, in JSON.
 declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -16,12 +16,13 @@ use OpenTelemetry\SDK\Trace\SpanProcessor\SimpleSpanProcessor;
 use OpenTelemetry\SDK\Trace\TracerProvider;
 
 $exporter = new InMemoryExporter();
-$provider = new TracerProvider([new SimpleSpanProcessor($exporter), new SpanProcessor()]);
+$provider = new TracerProvider([new SimpleSpanProcessor($exporter), new SpanProcessor(), new SpanProcessor()]);
 $scope = Sdk::builder()->setTracerProvider($provider)->buildAndRegisterGlobal();
 
 Tracing::start();
+Tracing::start();
 $same = Globals::tracerProvider() === $provider;
-Fita::init(['cache_dir' => false, 'flush_on_exit' => false]);
+Fita::init(['release' => 'v1', 'cache_dir' => false, 'flush_on_exit' => false]);
 $span = $provider->getTracer('app')->spanBuilder('work')->startSpan();
 $inner = $span->activate();
 Fita::withUser('u1', static fn () => Fita::info('inside'));

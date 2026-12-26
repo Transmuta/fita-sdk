@@ -7,6 +7,7 @@ namespace FitaSh\Laravel;
 use FitaSh\Client;
 use FitaSh\Fita;
 use FitaSh\Internal\Env;
+use FitaSh\Internal\SettingsReader;
 use FitaSh\Monolog\Handler;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -26,10 +27,13 @@ use Illuminate\Support\ServiceProvider;
  * - attaches the authenticated user (the `Authenticated` event, with no extra query, id only) to the logs,
  *   errors and flags for the rest of the request; `'user' => false` turns it off, and the code's
  *   `Fita::withUser` wins over it;
+ * - an error carries its request's last steps (the logs and the `Http::` calls), the method and the route's
+ *   template, never the address;
  * - measures the duration of each request (`http.server.request.duration`), by route, method and status,
  *   with traces on or off;
  * - sends what was collected in Laravel's `terminating`, after the response has been delivered, and, on
- *   Octane and queues, after each request, task or job.
+ *   Octane, queues and the scheduler, after each request, task or job, which start without anything of the
+ *   previous one (user, fields, steps).
  *
  * This class extends Laravel's and is only loaded by it: the package does not depend on `illuminate/*`, and
  * outside Laravel nothing here is read.
@@ -39,7 +43,11 @@ final class FitaServiceProvider extends ServiceProvider
     private const FLUSH_WAIT = 2.0;
 
     /** The `Fita::init` options that the config passes along as they are. */
-    private const OPTIONS = ['key', 'host', 'region', 'service', 'env', 'release', 'log_level', 'sample_rate', 'batch', 'redact', 'cache_dir', 'metrics'];
+    private const OPTIONS = [
+        'key', 'host', 'region', 'service', 'env', 'release', 'log_level', 'sample_rate', 'batch', 'redact', 'cache_dir', 'metrics',
+        'flags_interval', 'burst', 'ignore_errors', 'breadcrumbs', 'keep_properties', 'ignore_paths', 'trace_routine',
+        'ignore_static_assets', 'trace_propagation_targets',
+    ];
 
     /** The status of the last response, for the request measurement. */
     private ?int $status = null;
@@ -86,6 +94,7 @@ final class FitaServiceProvider extends ServiceProvider
             self::followUser($events, $client);
         }
         $this->measureRequests($events, $client);
+        self::noteCalls($events, $client);
         if ($errors) {
             $this->reportJobErrors($events, $client);
         }
@@ -104,6 +113,12 @@ final class FitaServiceProvider extends ServiceProvider
         foreach (self::OPTIONS as $name) {
             if (!in_array($config[$name] ?? null, [null, '', []], true)) {
                 $options[$name] = $config[$name];
+            }
+        }
+        foreach (['trace_routine', 'ignore_static_assets'] as $name) {
+            // a "1" from .env comes as text
+            if (is_string($options[$name] ?? null)) {
+                $options[$name] = SettingsReader::on($options[$name]) ?? $options[$name];
             }
         }
         // The service: FITA_SERVICE (or the config), OTEL_SERVICE_NAME, and only then APP_NAME, if the app
@@ -171,19 +186,43 @@ final class FitaServiceProvider extends ServiceProvider
         $events->listen('Laravel\Octane\Events\RequestReceived', function (mixed $event) use ($client): void {
             $this->status = null;
             $request = $event->request ?? null;
-            $client->beginRequest(is_object($request) && method_exists($request, 'getMethod') ? $request->getMethod() : null);
+            $client->beginRequest(...($request instanceof \Illuminate\Http\Request
+                ? [$request->getMethod(), null, $request->getRequestUri(), $request->headers->get('User-Agent')]
+                : [null]));
         });
         $events->listen('Laravel\Octane\Events\RequestTerminated', $measured);
     }
 
+    /** Each `Http::` call is one of the last steps of an error in the same request. */
+    private static function noteCalls(Dispatcher $events, Client $client): void
+    {
+        $note = static function (mixed $event) use ($client): void {
+            try {
+                $request = $event->request ?? null;
+                if ($request instanceof \Illuminate\Http\Client\Request) {
+                    $response = $event->response ?? null;
+                    $note = $client->outgoing($request->method(), $request->url());
+                    if ($note !== null) {
+                        $note($response instanceof \Illuminate\Http\Client\Response ? $response->status() : null);
+                    }
+                }
+            } catch (\Throwable) {
+                // the app's call is already done
+            }
+        };
+        $events->listen(\Illuminate\Http\Client\Events\ResponseReceived::class, $note);
+        $events->listen(\Illuminate\Http\Client\Events\ConnectionFailed::class, $note);
+    }
+
     /**
      * A job's error is sent from inside the job (with its user and trace), through the same filter as the
-     * handler; when the worker or the request reports the same error, it is not sent again.
+     * handler; when the worker or the request reports the same error, it is not sent again. A task of the scheduler, the
+     * same way.
      */
     private function reportJobErrors(Dispatcher $events, Client $client): void
     {
         $app = $this->app;
-        $events->listen(\Illuminate\Queue\Events\JobExceptionOccurred::class, static function (mixed $event) use ($client, $app): void {
+        $report = static function (mixed $event) use ($client, $app): void {
             $error = $event->exception ?? null;
             if (!$error instanceof \Throwable) {
                 return;
@@ -198,32 +237,43 @@ final class FitaServiceProvider extends ServiceProvider
                 return;
             }
             $client->captureUnhandled($error, 'laravel');
-        });
+        };
+        $events->listen(\Illuminate\Queue\Events\JobExceptionOccurred::class, $report);
+        $events->listen(\Illuminate\Console\Events\ScheduledTaskFailed::class, $report);
     }
 
     /**
-     * Sending. On the web, Laravel calls `terminating` after delivering the response. Octane and queues live
-     * through many requests and jobs in the same process: each one starts without the previous one's user, and
-     * what it collected is sent at its end.
+     * Sending. On the web, Laravel calls `terminating` after delivering the response. Octane, queues and the scheduler
+     * live through many requests and jobs in the same process: each one starts from zero, and what it collected is
+     * sent at its end. A job on the `sync` queue runs in the middle of a request, which goes on after it.
      */
     private function sendAfterEachWork(Dispatcher $events, Client $client): void
     {
-        $begin = static fn () => $client->setRequestUser(null);
-        $end = static function () use ($client): void {
-            $client->endOfWork(self::FLUSH_WAIT);
-            $client->setRequestUser(null);
-        };
-        $this->app->terminating(function () use ($client, $end): void {
+        $send = static fn () => $client->endOfWork(self::FLUSH_WAIT);
+        $this->app->terminating(function () use ($client, $send): void {
             // a Laravel that does not announce it with the Terminating event
             $client->endRequest($this->status);
-            $end();
+            $send();
         });
-        foreach (['Laravel\Octane\Events\RequestReceived', 'Laravel\Octane\Events\TaskReceived', \Illuminate\Queue\Events\JobProcessing::class] as $name) {
+        $id = static function (mixed $event): ?int {
+            $work = $event->job ?? $event->task ?? null;
+
+            return is_object($work) ? spl_object_id($work) : null;
+        };
+        $begin = static fn (mixed $event) => $client->beginWork($id($event));
+        $end = static function (mixed $event) use ($client, $send, $id): void {
+            $send();
+            $client->endWork($id($event));
+        };
+        // a failed job says so before its exception does, and the error still needs its scope
+        $events->listen(\Illuminate\Queue\Events\JobFailed::class, $send);
+        foreach (['Laravel\Octane\Events\TaskReceived', \Illuminate\Queue\Events\JobProcessing::class, \Illuminate\Console\Events\ScheduledTaskStarting::class] as $name) {
             $events->listen($name, $begin);
         }
         foreach ([
             'Laravel\Octane\Events\RequestTerminated', 'Laravel\Octane\Events\TaskTerminated', 'Laravel\Octane\Events\TickTerminated',
-            \Illuminate\Queue\Events\JobProcessed::class, \Illuminate\Queue\Events\JobFailed::class,
+            \Illuminate\Queue\Events\JobProcessed::class, \Illuminate\Queue\Events\JobExceptionOccurred::class,
+            \Illuminate\Console\Events\ScheduledTaskFinished::class, \Illuminate\Console\Events\ScheduledTaskFailed::class,
         ] as $name) {
             $events->listen($name, $end);
         }

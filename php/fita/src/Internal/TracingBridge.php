@@ -24,6 +24,16 @@ interface TracingBridge
     /** The current user changed. */
     public function onUser(string $id): void;
 
+    /**
+     * Runs `$fn` once, inside a span of its own when there is a way, and returns what it returns.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @param array<string, string|int|float|bool> $attributes
+     * @return T
+     */
+    public function span(string $name, callable $fn, array $attributes): mixed;
+
     /** An error is going to Fita. */
     public function onError(mixed $error): void;
 

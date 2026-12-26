@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FitaSh\Tracing;
 
+use FitaSh\Internal\Address;
+use FitaSh\Internal\Redact;
 use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\StatusCode;
 use OpenTelemetry\SDK\Trace\SpanDataInterface;
@@ -83,11 +85,54 @@ final class Otlp
     }
 
     /**
-     * @param \Closure(array<string, mixed>): array<string, mixed> $clean
+     * The address of a call the app makes, without what can be a secret in its path, as in the steps of an error
+     * (`Address`): a Slack webhook or a Telegram bot has it there. The query stays, and goes through the redaction by
+     * name. The request the app receives keeps its own path: there the route is the app's.
+     *
+     * @param array<string, mixed> $attributes
      * @return array<string, mixed>
      */
-    public static function span(SpanDataInterface $s, \Closure $clean): array
+    private static function safeAddress(array $attributes): array
     {
+        $path = null;
+        foreach (['url.full', 'http.url'] as $name) {
+            $url = $attributes[$name] ?? null;
+            $clean = is_string($url) ? Address::cleanWithQuery($url, false) : '';
+            if ($clean !== '') {
+                $attributes[$name] = $clean;
+                $path = self::path($clean);
+            }
+        }
+        $host = $attributes['server.address'] ?? $attributes['net.peer.name'] ?? null;
+        foreach (['url.path', 'http.target'] as $name) {
+            $raw = $attributes[$name] ?? null;
+            if (is_string($raw)) {
+                $query = strpos($raw, '?');
+                $attributes[$name] = ($path ?? self::path(Address::clean('https://' . (is_string($host) && $host !== '' ? $host : 'x') . $raw)))
+                    . ($query === false ? '' : substr($raw, $query));
+            }
+        }
+
+        return $attributes;
+    }
+
+    /** The path of a clean address: what comes after the host. */
+    private static function path(string $url): string
+    {
+        return preg_match('#\A\w+://[^/]*(/[^?]*)#', $url, $m) === 1 ? $m[1] : '/' . Redact::REDACTED;
+    }
+
+    /**
+     * @param \Closure(array<string, mixed>): array<string, mixed> $clean
+     * @param bool $fullPaths keeps the whole path of the address of an outgoing call
+     * @return array<string, mixed>
+     */
+    public static function span(SpanDataInterface $s, \Closure $clean, bool $fullPaths = false): array
+    {
+        $attributes = $s->getAttributes()->toArray();
+        if ($s->getKind() === SpanKind::KIND_CLIENT && !$fullPaths) {
+            $attributes = self::safeAddress($attributes);
+        }
         $status = $s->getStatus();
         $events = [];
         foreach ($s->getEvents() as $e) {
@@ -104,7 +149,7 @@ final class Otlp
             'kind' => self::KINDS[$s->getKind()] ?? 1,
             'startTimeUnixNano' => (string) $s->getStartEpochNanos(),
             'endTimeUnixNano' => (string) ($s->getEndEpochNanos() ?: $s->getStartEpochNanos()),
-            'attributes' => self::attributes($s->getAttributes()->toArray(), $clean),
+            'attributes' => self::attributes($attributes, $clean),
             'events' => $events,
             'status' => ['code' => self::STATUS[$status->getCode()] ?? 0],
         ];
@@ -124,9 +169,10 @@ final class Otlp
      * @param list<SpanDataInterface> $spans
      * @param array<string, mixed> $resource
      * @param \Closure(array<string, mixed>): array<string, mixed> $clean
+     * @param bool $fullPaths see `span`
      * @return array<string, mixed>
      */
-    public static function resourceSpans(array $spans, array $resource, \Closure $clean): array
+    public static function resourceSpans(array $spans, array $resource, \Closure $clean, bool $fullPaths = false): array
     {
         $scopes = [];
         foreach ($spans as $s) {
@@ -137,7 +183,7 @@ final class Otlp
             if (!isset($scopes[$key])) {
                 $scopes[$key] = ['scope' => $version !== null && $version !== '' ? ['name' => $name, 'version' => $version] : ['name' => $name], 'spans' => []];
             }
-            $scopes[$key]['spans'][] = self::span($s, $clean);
+            $scopes[$key]['spans'][] = self::span($s, $clean, $fullPaths);
         }
 
         return ['resource' => ['attributes' => self::attributes($resource, $clean)], 'scopeSpans' => array_values($scopes)];

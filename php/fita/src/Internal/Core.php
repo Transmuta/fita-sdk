@@ -47,11 +47,13 @@ final class Core
             new Shipper($spool, $clock),
             new Meter($settings, $mode, $clock, $alerts, $guard),
             new FlagDecider(
-                new FlagRules($store, $clock, $settings->flagsInterval, $settings->dryRun),
+                new FlagRules($store, $clock, $settings->flagsInterval, $settings->dryRun, $alerts),
                 new Cohorts($store, $clock),
                 $scopes,
                 $this->recorder->event(...),
                 $store,
+                $clock,
+                $alerts,
             ),
         );
         $this->hooks = new ProcessHooks($guard);

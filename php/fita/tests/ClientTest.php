@@ -118,7 +118,7 @@ final class ClientTest extends TestCase
         self::assertStringNotContainsString('must-not-leak', (string) $requests[0]['body']);
     }
 
-    public function testRedactionRunsAfterBeforeSendAndCredentialNeverLeaves(): void
+    public function testRedactionRunsAfterBeforeSendAndAllowWarnsOfACredential(): void
     {
         $c = $this->client([
             'before_send' => static function (array $item): ?array {
@@ -137,9 +137,9 @@ final class ClientTest extends TestCase
         $items = $this->http->items('/v1/logs');
         self::assertCount(1, $items);
         self::assertSame('[redacted]', $items[0]['token']);
-        self::assertSame('[redacted]', $items[0]['password']);
+        self::assertSame('x', $items[0]['password']);
         self::assertSame('1', $items[0]['cpf']);
-        self::assertStringContainsString('does not let through password', implode("\n", $this->warnings));
+        self::assertStringContainsString('redact.allow lets password through', implode("\n", $this->warnings));
     }
 
     public function testErrorGoesAsSentryEnvelopeWithChainAndNoArguments(): void

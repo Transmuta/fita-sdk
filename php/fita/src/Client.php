@@ -4,22 +4,30 @@ declare(strict_types=1);
 
 namespace FitaSh;
 
+use FitaSh\Internal\Address;
 use FitaSh\Internal\Alerts;
 use FitaSh\Internal\Api;
 use FitaSh\Internal\Bridge;
 use FitaSh\Internal\ClientSink;
 use FitaSh\Internal\Clock;
 use FitaSh\Internal\Core;
+use FitaSh\Internal\Device;
+use FitaSh\Internal\Env;
 use FitaSh\Internal\Errors;
 use FitaSh\Internal\Guard;
+use FitaSh\Internal\HtmlJson;
 use FitaSh\Internal\Http;
+use FitaSh\Internal\Person;
+use FitaSh\Internal\Promises;
 use FitaSh\Internal\Recorder;
 use FitaSh\Internal\Redact;
+use FitaSh\Internal\Routine;
 use FitaSh\Internal\Scopes;
 use FitaSh\Internal\Settings;
 use FitaSh\Internal\SettingsReader;
 use FitaSh\Internal\Text;
 use FitaSh\Internal\TracingBridge;
+use FitaSh\Internal\UserScope;
 
 /**
  * The Fita SDK for PHP (https://fita.sh/docs/sdk): logs, errors, metrics, Analytics, Flags and the user
@@ -61,6 +69,9 @@ final class Client
     private ?Core $core = null;
     private bool $closed = false;
 
+    /** `init` was called, even if it left the SDK off: from there on, silence is what the app chose or was warned about. */
+    private bool $asked = false;
+
     /**
      * @param array{writer?: callable(string): void, http?: Http, now?: callable(): float, sleep?: callable(float): void, mode?: 'web'|'cli'} $internals
      *        what the tests replace; the app passes nothing
@@ -84,6 +95,19 @@ final class Client
         return $this->closed ? null : $this->core;
     }
 
+    /** The same, for a public call: one before `init` warns, once, because what it gave Fita is lost. */
+    private function on(string $what): ?Core
+    {
+        if (!$this->asked && !$this->closed) {
+            $this->asked = true;
+            if (strtolower(Env::get('FITA_ENABLED') ?? '') !== 'false') {
+                $this->alerts->alert('early', 'Fita::' . $what . ' was used before Fita::init: until it runs, nothing is sent and flags answer the fallback. Call Fita::init first, when the app starts.');
+            }
+        }
+
+        return $this->core();
+    }
+
     /**
      * Starts the SDK. The environment variables (`FITA_KEY`, `FITA_HOST`, `FITA_SERVICE`, `FITA_ENV`,
      * `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_METRICS`, `FITA_ENABLED`) win over the code.
@@ -103,79 +127,92 @@ final class Client
 
             return;
         }
+        $this->asked = true;
         $settings = (new SettingsReader($this->alerts, $this->http))->read($options);
         if ($settings === null) {
             return;
         }
         $this->core = new Core($settings, $this->http, $this->clock, $this->alerts, $this->guard, $this->scopes, $this->mode);
         Bridge::$sink = new ClientSink($this);
+        if ($this->mode === 'web') {
+            // the process is the request
+            $this->scopes->beginWork(Device::of($_SERVER['HTTP_USER_AGENT'] ?? null), null, self::method($_SERVER['REQUEST_METHOD'] ?? null));
+        }
         $this->core->hooks->install($settings, $this->mode, $this->core->recorder, $this->core->flusher);
     }
 
     /**
      * A debug log: in `production`, it is only sent when `log_level` is `debug`.
      *
-     * @param array<array-key, mixed> $fields
+     * @param array<array-key, mixed>|\Throwable $fields
      */
-    public function debug(string|\Stringable $message, array $fields = []): void
+    public function debug(string|\Stringable $message, array|\Throwable $fields = []): void
     {
-        $this->guard->run('debug', null, fn () => $this->core()?->recorder->log('debug', (string) $message, $fields));
+        $this->guard->run('debug', null, fn () => $this->on('debug')?->recorder->log('debug', (string) $message, self::fields($fields)));
     }
 
     /**
      * A log of something that happened.
      *
-     * @param array<array-key, mixed> $fields
+     * @param array<array-key, mixed>|\Throwable $fields
      */
-    public function info(string|\Stringable $message, array $fields = []): void
+    public function info(string|\Stringable $message, array|\Throwable $fields = []): void
     {
-        $this->guard->run('info', null, fn () => $this->core()?->recorder->log('info', (string) $message, $fields));
+        $this->guard->run('info', null, fn () => $this->on('info')?->recorder->log('info', (string) $message, self::fields($fields)));
     }
 
     /**
      * A log of something that deserves attention but did not break.
      *
-     * @param array<array-key, mixed> $fields
+     * @param array<array-key, mixed>|\Throwable $fields
      */
-    public function warn(string|\Stringable $message, array $fields = []): void
+    public function warn(string|\Stringable $message, array|\Throwable $fields = []): void
     {
-        $this->guard->run('warn', null, fn () => $this->core()?->recorder->log('warn', (string) $message, $fields));
+        $this->guard->run('warn', null, fn () => $this->on('warn')?->recorder->log('warn', (string) $message, self::fields($fields)));
     }
 
     /**
-     * An error log. For an error with its stack, grouped in Fita, use `captureError`.
+     * An error log. For an error grouped in Fita's Errors, use `captureError`; an error in place of the fields
+     * (`Fita::error('payment failed', $e)`) goes in the log's `error`, with its stack and its cause.
      *
-     * @param array<array-key, mixed> $fields
+     * @param array<array-key, mixed>|\Throwable $fields
      */
-    public function error(string|\Stringable $message, array $fields = []): void
+    public function error(string|\Stringable $message, array|\Throwable $fields = []): void
     {
-        $this->guard->run('error', null, fn () => $this->core()?->recorder->log('error', (string) $message, $fields));
+        $this->guard->run('error', null, fn () => $this->on('error')?->recorder->log('error', (string) $message, self::fields($fields)));
+    }
+
+    /**
+     * The fields of a log: an error in their place goes in `error`.
+     *
+     * @param array<array-key, mixed>|\Throwable $fields
+     * @return array<array-key, mixed>
+     */
+    private static function fields(array|\Throwable $fields): array
+    {
+        return $fields instanceof \Throwable ? ['error' => $fields] : $fields;
     }
 
     /**
      * A log with the given level and origin (the `logger`): this is what the PSR-3 adapter uses. An unknown
-     * level becomes `info`.
+     * level becomes `info`, and a message that is a whole JSON object becomes its own message, level and fields.
      *
      * @param array<array-key, mixed> $fields
      */
     public function logAs(string $level, string|\Stringable $message, array $fields = [], ?string $origin = null): void
     {
         $level = isset(Settings::LEVELS[$level]) ? $level : 'info';
-        $this->guard->run('log', null, fn () => $this->core()?->recorder->log($level, (string) $message, $fields, $origin));
+        $this->guard->run('log', null, fn () => $this->on('info')?->recorder->line($level, (string) $message, $fields, $origin));
     }
 
     /**
-     * Sends an error. Returns the event id (the same one Fita shows), or `null`.
+     * Sends an error. Returns the event id (the same one Fita shows), or `null` for one that is not sent.
      *
      * @param array<array-key, mixed> $fields
      */
     public function captureError(mixed $error, array $fields = []): ?string
     {
-        if ($error === null) {
-            return null;
-        }
-
-        return $this->guard->run('captureError', null, fn () => $this->core()?->recorder->capture($error, $fields, true));
+        return $this->guard->run('captureError', null, fn () => $this->on('captureError')?->recorder->capture($error, $fields, true));
     }
 
     /**
@@ -190,40 +227,52 @@ final class Client
     }
 
     /**
-     * Says who the user is (`email`, `name` and `company` in `$traits`). Inside `withUser` for the same
-     * user, the email and company also count for flags.
+     * Says who the user is: `email`, `name` and `company`, and the `properties` and `device` that flag rules read.
+     * Inside `withUser` for the same user, all of it also counts for the flags. The name stays in the app, and of the
+     * properties only the ones in `keep_properties` are sent.
      *
-     * @param array{email?: string, name?: string, company?: string} $traits
+     * @param array{email?: string, name?: string, company?: string, properties?: array<string, string|int|float|bool>, device?: string} $traits
      */
-    public function identify(string|int $id, array $traits = []): void
+    public function identify(string|int|null $id, array $traits = []): void
     {
         $this->guard->run('identify', null, function () use ($id, $traits): void {
-            $person = (string) $id;
-            $core = $this->core();
-            if ($person === '' || $core === null) {
+            $core = $this->on('identify');
+            $person = Person::id($id);
+            if ($person === '') {
+                $this->alerts->alert('identify', 'identify needs the user\'s id: nothing was sent.');
+
                 return;
             }
-            $this->scopes->identify($person, $traits);
-            // the name stays in the app: only the email and company are sent
-            $sent = array_filter(['email' => $traits['email'] ?? null, 'company' => $traits['company'] ?? null], static fn (mixed $v): bool => $v !== null);
-            $core->recorder->event(['type' => 'identify', 'traits' => (object) $sent] + Recorder::person($person));
+            $known = Person::traits($traits);
+            $user = $this->scopes->current();
+            if ($user?->id === $person) {
+                $user->learn($known);
+            }
+            if ($core !== null) {
+                $sent = Person::kept($known, $core->settings->keepProperties);
+                $core->recorder->event(['type' => 'identify', 'traits' => (object) $sent] + Recorder::person($person));
+            }
         });
     }
 
     /**
-     * A custom event. The `revenue` property, in Brazilian reais, becomes revenue.
+     * A custom event. The `revenue` property, in Brazilian reais, becomes revenue. Inside a request, its page is the
+     * route's template (`/orders/{id}`), never the address.
      *
      * @param array<array-key, mixed> $properties
      */
     public function track(string $event, array $properties = []): void
     {
         $this->guard->run('track', null, function () use ($event, $properties): void {
+            $core = $this->on('track');
             if ($event === '') {
                 return;
             }
-            $scope = $this->scopes->current();
-            $who = $scope !== null ? Recorder::person($scope['user']['id']) : ['visitor_id' => 'server', 'session_id' => 'server'];
-            $this->core()?->recorder->event(['type' => 'event', 'name' => Text::cut($event, 200), 'properties' => (object) $properties] + $who);
+            $user = $this->scopes->current();
+            $route = $this->scopes->context()?->route;
+            $core?->recorder->event(['type' => 'event', 'name' => Text::cut($event, 200), 'properties' => (object) $properties]
+                + ($route !== null ? ['path' => $route] : [])
+                + ($user !== null ? Recorder::person($user->id) : ['visitor_id' => 'server', 'session_id' => 'server']));
         });
     }
 
@@ -247,7 +296,7 @@ final class Client
     public function metric(mixed $name, mixed $value, mixed $labels = [], mixed $type = null, mixed $unit = null): void
     {
         $this->guard->run('metric', null, function () use ($name, $value, $labels, $type, $unit): void {
-            $core = $this->core();
+            $core = $this->on('metric');
             $core?->flusher->meter->record($name, $value, $labels, $type, $unit);
             $core?->flusher->tick();
         });
@@ -260,6 +309,7 @@ final class Client
     public function flag(string $name, bool $fallback): bool
     {
         return $this->guard->run('flag', $fallback, function () use ($name, $fallback): bool {
+            $this->on('flag');
             $decision = $this->core?->flusher->flags->decide($name);
 
             return $decision !== null ? $decision['variant'] === 'on' : $fallback;
@@ -272,6 +322,7 @@ final class Client
     public function variant(string $name, string $fallback): string
     {
         return $this->guard->run('variant', $fallback, function () use ($name, $fallback): string {
+            $this->on('variant');
             $decision = $this->core?->flusher->flags->decide($name);
             if ($decision === null) {
                 return $fallback;
@@ -279,6 +330,45 @@ final class Client
 
             return $decision['kind'] === 'config' ? $decision['value'] : $decision['variant'];
         });
+    }
+
+    /**
+     * Every flag decided for the current user, by name, without counting an exposure. For the server's own use: for the
+     * page, `getBrowserFlags`.
+     *
+     * @return array<string, array{variant: string, value: string}>
+     */
+    public function getAllFlags(): array
+    {
+        return $this->guard->run('getAllFlags', [], function (): array {
+            $this->on('getAllFlags');
+
+            return $this->core?->flusher->flags->decideAll(false) ?? [];
+        });
+    }
+
+    /**
+     * The flags the browser may see, for a page made on the server to show the right variant at once: they go to the
+     * browser SDK's `bootstrap`, written with `toHtmlJson`. Only the ones Fita marks for the browser.
+     *
+     * @return array<string, array{variant: string, value: string}>
+     */
+    public function getBrowserFlags(): array
+    {
+        return $this->guard->run('getBrowserFlags', [], function (): array {
+            $this->on('getBrowserFlags');
+
+            return $this->core?->flusher->flags->decideAll(true) ?? [];
+        });
+    }
+
+    /**
+     * A value as JSON that is safe inside the page's `<script>`: nothing in it can close the tag. An empty array of
+     * flags is written as `{}`.
+     */
+    public function toHtmlJson(mixed $value): string
+    {
+        return HtmlJson::of($value === [] ? new \stdClass() : $value);
     }
 
     /**
@@ -291,7 +381,7 @@ final class Client
     public function setRequestUser(string|int|null $id): void
     {
         $this->guard->run('setRequestUser', null, function () use ($id): void {
-            $user = (string) $id;
+            $user = Person::id($id);
             $this->scopes->setRequest($user);
             if ($user !== '') {
                 Bridge::tell(static fn (TracingBridge $t) => $t->onUser($user));
@@ -300,27 +390,85 @@ final class Client
     }
 
     /**
-     * Runs `$fn` as the user `$id`: the flags, logs, errors and events inside it carry the user. Returns
-     * whatever `$fn` returns; an error from `$fn` belongs to the app, and reaches it.
+     * Runs `$fn` as the user `$id`: the flags, logs, errors and events inside it carry the user. `$traits` (`email`,
+     * `company`, `properties`, `device`) decide the flags, for as long as `$fn` runs, and are not sent. With nobody
+     * signed in (`null`), `$fn` runs with no user. Returns whatever `$fn` returns; an error from `$fn` belongs to the
+     * app, and reaches it.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @param array{email?: string, name?: string, company?: string, properties?: array<string, string|int|float|bool>, device?: string} $traits
+     * @return T
+     */
+    public function withUser(string|int|null $id, callable $fn, array $traits = []): mixed
+    {
+        $user = Person::id($id);
+
+        return $user === '' ? $fn() : $this->scopes->run(new UserScope($user, Person::traits($traits)), [], $fn);
+    }
+
+    /**
+     * Runs `$fn` with `$fields` in every log and error inside it; the call's own fields win, and so do the inner ones.
+     * Returns whatever `$fn` returns.
+     *
+     * @template T
+     * @param array<array-key, mixed> $fields
+     * @param callable(): T $fn
+     * @return T
+     */
+    public function withFields(array $fields, callable $fn): mixed
+    {
+        return $this->scopes->run(null, $fields, $fn);
+    }
+
+    /**
+     * Runs `$fn` inside a span of the current trace, with `fita-sh/fita-tracing`; without it, `$fn` only runs. Returns
+     * whatever `$fn` returns, and an error from it marks the span. A promise is followed until it settles.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @param array<string, string|int|float|bool> $attributes
+     * @return T
+     */
+    public function span(string $name, callable $fn, array $attributes = []): mixed
+    {
+        $tracing = Bridge::$tracing;
+
+        return $tracing === null || $name === '' ? $fn() : $tracing->span(Text::cut($name, 200), $fn, $attributes);
+    }
+
+    /**
+     * Says that a job ran (`ok`) or failed (`error`), for the heartbeat with this slug in Monitors, with the project-key
+     * option on. `$duration` in seconds.
+     */
+    public function heartbeat(string $slug, string $status = 'ok', ?float $duration = null): void
+    {
+        $this->guard->run('heartbeat', null, fn () => $this->on('heartbeat')?->recorder->heartbeat($slug, $status, $duration));
+    }
+
+    /**
+     * Runs `$fn` and says how it went, with how long it took: `error` if it throws, and the error reaches the app. A
+     * promise is followed until it settles. Returns whatever `$fn` returns.
      *
      * @template T
      * @param callable(): T $fn
      * @return T
      */
-    public function withUser(string|int|null $id, callable $fn): mixed
+    public function withHeartbeat(string $slug, callable $fn): mixed
     {
-        $user = (string) $id;
-        if ($user === '') {
-            return $fn();
-        }
-        $this->scopes->enter($user);
+        $start = hrtime(true);
+        $say = fn (string $status) => $this->heartbeat($slug, $status, (hrtime(true) - $start) / 1e9);
         try {
-            Bridge::tell(static fn (TracingBridge $t) => $t->onUser($user));
+            $result = $fn();
+        } catch (\Throwable $error) {
+            $say('error');
 
-            return $fn();
-        } finally {
-            $this->scopes->leave();
+            throw $error;
         }
+
+        Promises::follow($result, static fn () => $say('ok'), static fn () => $say('error'));
+
+        return $result;
     }
 
     /**
@@ -329,7 +477,7 @@ final class Client
      */
     public function ready(float $timeout = 1.0): bool
     {
-        return $this->guard->run('ready', false, fn (): bool => $this->core()?->flusher->waitForRules($timeout) ?? false);
+        return $this->guard->run('ready', false, fn (): bool => $this->on('ready')?->flusher->waitForRules($timeout) ?? false);
     }
 
     /**
@@ -340,7 +488,7 @@ final class Client
     public function flush(float $timeout = 2.0): bool
     {
         // with the SDK not running, there is nothing to send
-        return $this->guard->run('flush', false, fn (): bool => $this->core()?->flusher->flush($timeout, true) ?? true);
+        return $this->guard->run('flush', false, fn (): bool => $this->send($timeout, true));
     }
 
     /**
@@ -351,7 +499,15 @@ final class Client
      */
     public function endOfWork(float $timeout = 2.0): bool
     {
-        return $this->guard->run('flush', false, fn (): bool => $this->core()?->flusher->flush($timeout, false) ?? true);
+        return $this->guard->run('flush', false, fn (): bool => $this->send($timeout, false));
+    }
+
+    private function send(float $timeout, bool $closing): bool
+    {
+        $core = $this->core();
+        $core?->recorder->sayBurst();
+
+        return $core?->flusher->flush($timeout, $closing) ?? true;
     }
 
     /** `flush`, then turns off: after it, calls do nothing, and flags are decided with the last rules. */
@@ -362,6 +518,7 @@ final class Client
         }
         // the end: the request span (if any) ends, and enters the queue before the last send
         Bridge::tell(static fn (TracingBridge $t) => $t->flush(true));
+        $this->guard->run('close', null, fn () => $this->core?->recorder->sayBurst());
         $done = $this->core !== null ? $this->core->flusher->close($timeout) : $this->flush($timeout);
         $this->closed = true;
         $this->core?->hooks->remove();
@@ -383,25 +540,74 @@ final class Client
     // ----- for the framework integrations -----
 
     /**
-     * Starts measuring a request. On the web, `init` already starts its own, from the moment PHP received
-     * it; a framework integration calls this again, for a worker that serves many.
+     * A request starts: it is measured, and nothing of the previous one (user, fields, steps) reaches it. On the web,
+     * `init` already starts its own, from the moment PHP received it; a framework integration calls this again, for a
+     * worker that serves many.
      *
      * @internal for the framework integrations
      */
-    public function beginRequest(mixed $method, mixed $start = null): void
+    public function beginRequest(mixed $method, mixed $start = null, mixed $path = null, mixed $userAgent = null): void
     {
-        $this->core()?->flusher->meter->beginRequest($method, $start);
+        $this->guard->run('beginRequest', null, fn () => $this->scopes->beginWork(Device::of($userAgent), null, self::method($method)));
+        $this->core()?->flusher->meter->beginRequest($method, $start, $path);
     }
 
     /**
-     * The route template the framework matched (`/orders/{id}`), for the request measurement. Never the
-     * actual URL.
+     * A piece of work (a job, a message, a task) starts, from zero. `$inside` identifies a job that runs in the middle
+     * of a request, which waits for it.
+     *
+     * @internal for the framework integrations
+     */
+    public function beginWork(?int $inside = null): void
+    {
+        $this->guard->run('beginWork', null, fn () => $this->scopes->beginWork(null, $inside));
+    }
+
+    private static function method(mixed $method): ?string
+    {
+        return is_string($method) && $method !== '' ? Text::cut(strtoupper($method), 16) : null;
+    }
+
+    /**
+     * It ended, and what was sent with it is done.
+     *
+     * @internal for the framework integrations
+     */
+    public function endWork(?int $inside = null): void
+    {
+        $this->guard->run('endWork', null, fn () => $this->scopes->endWork($inside));
+    }
+
+    /**
+     * The route template the framework matched (`/orders/{id}`), for the request measurement and the page of an event.
+     * Never the actual URL.
      *
      * @internal for the framework integrations
      */
     public function requestRoute(string $template): void
     {
         $this->core()?->flusher->meter->route($template);
+        $this->scopes->route($template);
+    }
+
+    /**
+     * A request the app starts to make: returns what to call when it ends, with its status, or `null` with nobody to
+     * tell. It becomes a step of the request that made it.
+     *
+     * @internal for the framework integrations and the tracing package
+     *
+     * @return (\Closure(?int): void)|null
+     */
+    public function outgoing(string $method, string $url): ?\Closure
+    {
+        $settings = $this->core()?->settings;
+        $trail = $this->scopes->context()?->trail;
+        if ($settings === null || !$settings->breadcrumbs || $trail === null || $this->guard->inside()) {
+            return null;
+        }
+        $clean = Address::clean($url, $settings->fullPaths);
+
+        return fn (?int $status) => $trail->http($this->clock->now(), strtoupper($method) ?: 'GET', $clean, $status);
     }
 
     /**
@@ -484,6 +690,36 @@ final class Client
             'release' => $settings?->release,
             'sample_rate' => $settings?->sampleRate,
         ];
+    }
+
+    /**
+     * The requests that do not become a trace.
+     *
+     * @internal for the tracing package
+     */
+    public function routine(): Routine
+    {
+        return $this->core->settings->routine ?? new Routine();
+    }
+
+    /**
+     * Does the address of an outgoing call keep its whole path?
+     *
+     * @internal for the tracing package
+     */
+    public function fullPaths(): bool
+    {
+        return $this->core->settings->fullPaths ?? false;
+    }
+
+    /**
+     * Who gets the `traceparent`, as the app wrote it; `null` when it did not say.
+     *
+     * @internal for the tracing package
+     */
+    public function propagationTargets(): mixed
+    {
+        return $this->core?->settings->propagationTargets;
     }
 
     /** The configured redaction, or the default one without `init`. */

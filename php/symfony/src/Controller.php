@@ -34,6 +34,21 @@ final class Controller
         throw new \RuntimeException('broke on Symfony');
     }
 
+    public function refund(string $id): Response
+    {
+        Fita::track('refund.asked');
+        $this->logger->warning('about to break');
+
+        throw new \RuntimeException('the refund broke');
+    }
+
+    public function healthz(): Response
+    {
+        $this->logger->info('health probed');
+
+        return new Response('down', 503);
+    }
+
     public function handled(): Response
     {
         $error = new \RuntimeException('sent and rethrown');

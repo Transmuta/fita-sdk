@@ -8,24 +8,14 @@ use FitaSh\Internal\Errors;
 use FitaSh\Internal\Flags;
 use FitaSh\Internal\Keys;
 use FitaSh\Internal\Redact;
+use FitaSh\Tests\Support\Contract;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/**
- * The contract shared by all the SDKs (`contract/` at the root of the repository): the test reads the files, not a
- * copy. `FITA_CONTRACT_DIR` points to another directory (the mirror's CI, for example).
- */
+/** The rules every SDK follows (`contract/`): flags, redaction, keys and errors. The others are in `RulesContractTest`. */
 final class ContractTest extends TestCase
 {
-    /** @return array<string, mixed> */
-    private static function load(string $name): array
-    {
-        $dir = getenv('FITA_CONTRACT_DIR') ?: dirname(__DIR__, 3) . '/contract';
-        $raw = file_get_contents($dir . '/' . $name);
-        self::assertIsString($raw, 'could not find ' . $dir . '/' . $name);
-
-        return json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-    }
+    use Contract;
 
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function flagCases(): iterable
@@ -60,27 +50,41 @@ final class ContractTest extends TestCase
         self::assertSame('', Flags::text(null));
     }
 
+    /**
+     * The cases of version 2 of the redaction rule: the first version's, without the ones it replaces, and its own.
+     *
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    private static function redactCases(string $kind): iterable
+    {
+        $contract = self::load('redact.json');
+        foreach ($contract[$kind] as $case) {
+            if (!in_array($case['name'], $contract['v2']['replaces'], true)) {
+                yield $case['name'] => [$case];
+            }
+        }
+        foreach ($contract['v2'][$kind] as $case) {
+            yield 'v2: ' . $case['name'] => [$case];
+        }
+    }
+
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function textCases(): iterable
     {
-        foreach (self::load('redact.json')['text'] as $case) {
-            yield $case['name'] => [$case];
-        }
+        return self::redactCases('text');
     }
 
     /** @param array<string, mixed> $case */
     #[DataProvider('textCases')]
     public function testRedactText(array $case): void
     {
-        self::assertSame($case['expected'], (new Redact(['patterns' => $case['patterns']]))->text($case['input']));
+        self::assertSame($case['expected'], (new Redact(self::options($case['options'] ?? ['patterns' => $case['patterns'] ?? true])))->text($case['input']));
     }
 
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function objectCases(): iterable
     {
-        foreach (self::load('redact.json')['objects'] as $case) {
-            yield $case['name'] => [$case];
-        }
+        return self::redactCases('objects');
     }
 
     /**
@@ -107,10 +111,7 @@ final class ContractTest extends TestCase
     private static function options(array $options): array
     {
         if (isset($options['fields'])) {
-            $options['fields'] = array_map(
-                static fn ($f) => is_array($f) ? ['regex' => '/' . str_replace('/', '\/', $f['regex']) . '/'] : $f,
-                $options['fields'],
-            );
+            $options['fields'] = self::patterns($options['fields']);
         }
 
         return $options;
@@ -157,9 +158,7 @@ final class ContractTest extends TestCase
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function fieldCases(): iterable
     {
-        foreach (self::load('redact.json')['fields'] as $case) {
-            yield $case['name'] => [$case];
-        }
+        return self::redactCases('fields');
     }
 
     /** @param array<string, mixed> $case */
@@ -172,7 +171,7 @@ final class ContractTest extends TestCase
             json_encode(json_decode(json_encode($case['expected']), false), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION),
             self::asJson($policy->clean($raw)),
         );
-        self::assertSame($case['refused'], $policy->refused);
+        self::assertSame($case['released'] ?? [], $policy->released);
         // the same data as a PHP array, which is how the app usually passes it
         self::assertEquals(json_decode(json_encode($case['expected'])), json_decode(self::asJson($policy->cleanFields($case['input']))));
     }

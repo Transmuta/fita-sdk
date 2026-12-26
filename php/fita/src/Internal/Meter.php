@@ -44,6 +44,7 @@ final class Meter
     private ?array $request = null;
 
     private readonly Redact $policy;
+    private readonly Routine $routine;
     private readonly bool $dryRun;
 
     /** Does it measure requests? In `app`, only the ones from `Fita::metric` are sent. */
@@ -64,6 +65,7 @@ final class Meter
         private readonly Guard $guard,
     ) {
         $this->policy = $settings->policy;
+        $this->routine = $settings->routine;
         $this->dryRun = $settings->dryRun;
         $this->measuresRequests = $settings->metrics === 'all';
         $this->resource = self::resource($settings);
@@ -79,7 +81,7 @@ final class Meter
             $this->sum = new Metrics($alerts->alert(...), $this->start);
         } elseif (isset($_SERVER['REQUEST_METHOD'])) {
             // on the web, the request has already started: it counts from the moment PHP received it
-            $this->beginRequest($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_TIME_FLOAT'] ?? null);
+            $this->beginRequest($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_TIME_FLOAT'] ?? null, $_SERVER['REQUEST_URI'] ?? null);
         }
     }
 
@@ -169,10 +171,14 @@ final class Meter
         );
     }
 
-    /** Starts measuring a request, with the `$start` the server gave it, if that is usable. */
-    public function beginRequest(mixed $method, mixed $start): void
+    /**
+     * Starts measuring a request, with the `$start` the server gave it, if that is usable. The health probe and a static
+     * file (`Routine`) are not measured.
+     */
+    public function beginRequest(mixed $method, mixed $start, mixed $path): void
     {
-        if (!$this->measuresRequests) {
+        $this->request = null;
+        if (!$this->measuresRequests || $this->routine->covers($method, $path)) {
             return;
         }
         $now = $this->clock->now();

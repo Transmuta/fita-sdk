@@ -26,10 +26,10 @@ final class Cohorts
     private const MAX_ASKED = 10;
     private const MAX_KEPT = 1000;
 
-    /** @var array<string, array{0: float, 1: array<mixed>}> by user: when it arrived, and the answer for each flag */
+    /** @var array<string, array{0: float, 1: array<mixed>}> by context: when it arrived, and the answer for each flag */
     private array $answers = [];
 
-    /** @var array<string, array<string, mixed>> by user: the context to ask about */
+    /** @var array<string, array<string, mixed>> the contexts to ask about */
     private array $pending = [];
     private bool $wasRead = false;
 
@@ -41,6 +41,26 @@ final class Cohorts
     public function isPending(): bool
     {
         return $this->pending !== [];
+    }
+
+    /**
+     * The answer is for the whole context: the same user on another plan or device may be in other cohorts.
+     *
+     * @param array<string, mixed> $context
+     */
+    private static function slot(array $context): string
+    {
+        return hash('sha256', Errors::json($context));
+    }
+
+    /**
+     * Is what `answer` says the last word: Fita has already answered about this user, or nobody is signed in?
+     *
+     * @param array<string, mixed> $context
+     */
+    public function knows(array $context): bool
+    {
+        return !isset($context['id']) || isset($this->answers[self::slot($context)]);
     }
 
     /**
@@ -57,7 +77,7 @@ final class Cohorts
             return null;
         }
         $this->read();
-        $slot = hash('sha256', $id);
+        $slot = self::slot($context);
         $cached = $this->answers[$slot] ?? null;
         if (($cached === null || $cached[0] <= $this->clock->now() - self::TTL) && count($this->pending) < self::MAX_PENDING) {
             $this->pending[$slot] = $context;

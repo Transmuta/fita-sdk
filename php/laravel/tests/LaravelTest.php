@@ -346,6 +346,7 @@ final class LaravelTest extends TestCase
         self::assertCount(1, $errors);
         self::assertSame('broke in the job', end($errors[0]['exception']['values'])['value']);
         self::assertContains('inside the failing job', array_column($this->logs(), 'message'));
+        self::assertSame(['inside the failing job'], array_column($errors[0]['breadcrumbs']['values'], 'message'));
     }
 
     public function testAJobContinuesTheTraceOfTheRequestThatDispatchedIt(): void
@@ -369,6 +370,57 @@ final class LaravelTest extends TestCase
         $logs = array_values(array_filter($this->logs(), static fn ($l) => str_starts_with($l['message'], 'at /orders')));
         self::assertSame([['at /orders/1', '42'], ['at /orders/2', null]], array_map(static fn ($l) => [$l['message'], $l['user_id'] ?? null], $logs), 'the user does not carry over to the next one');
         self::assertSame(['PUT /orders/{id} 202' => 2], Points::requests(array_column($this->ingest->requests('/v1/metrics'), 'body')));
+    }
+
+    public function testTheErrorOfARequestCarriesItsStepsItsRouteAndNoValueOfTheRow(): void
+    {
+        self::assertSame(500, $this->get('/checkout/88231?token=must-not-leak')['status']);
+        self::assertCount(1, $this->errors());
+        [$event] = $this->errors();
+        self::assertSame(['method' => 'GET', 'url' => '/checkout/{id}'], $event['request']);
+        self::assertSame('42', $event['user']['id']);
+        $steps = array_map(static fn (array $c): string => $c['message'] ?? $c['data']['method'] . ' ' . $c['data']['url'] . ' ' . $c['data']['status_code'], $event['breadcrumbs']['values']);
+        self::assertSame(['cart opened', 'POST ' . $this->ingest->url . '/orders/[redacted] 202'], $steps, 'the job has its own steps, and the call goes once');
+        self::assertSame(['23000', 'orders', 'email'], [$event['extra']['error.sqlState'], $event['extra']['error.table'], $event['extra']['error.column']]);
+        $value = end($event['exception']['values']);
+        self::assertStringContainsString('insert into orders values (?)', $value['value']);
+        $track = json_decode($this->ingest->requests('/v1/events')[0]['body'], true)[0];
+        self::assertSame(['checkout.started', '/checkout/{id}'], [$track['name'], $track['path']]);
+        $job = array_values(array_filter($this->logs(), static fn ($l) => $l['message'] === 'in the job of the checkout'))[0];
+        self::assertArrayNotHasKey('user_id', $job, 'the job starts from zero');
+        $fita = array_filter($this->ingest->requests(), static fn (array $r): bool => !str_starts_with($r['path'], '/orders/'));
+        $sent = implode("\n", array_column($fita, 'body'));
+        self::assertStringNotContainsString('ana@example.com', $sent);
+        self::assertStringNotContainsString('must-not-leak', $sent);
+    }
+
+    public function testTheHealthProbeIsNotATraceAndItsLogStillGoes(): void
+    {
+        self::assertSame(503, $this->get('/healthz')['status']);
+        self::assertSame([], $this->spans());
+        self::assertArrayHasKey('trace_id', array_values(array_filter($this->logs(), static fn ($l) => $l['message'] === 'health probed'))[0] ?? []);
+
+        $this->tearDown();
+        $this->server = null;
+        $this->setUp();
+        $this->extra = ['FITA_TRACE_ROUTINE' => '1'];
+        $this->get('/healthz');
+        self::assertSame(['GET /healthz'], array_column($this->spans(), 'name'));
+    }
+
+    public function testEachTaskOfTheSchedulerStartsFromZeroAndIsASpan(): void
+    {
+        $r = $this->artisan('fita:schedule');
+        self::assertSame(0, $r['code'], $r['err'] . $r['out']);
+        $logs = array_column($this->logs(), null, 'message');
+        self::assertSame('42', $logs['in the first task']['user_id']);
+        self::assertArrayNotHasKey('user_id', $logs['in the second task']);
+        $spans = array_column($this->spans(), null, 'name');
+        self::assertSame([0, 2], [$spans['first']['status']['code'], $spans['second']['status']['code']]);
+        self::assertNotSame($spans['first']['traceId'], $spans['second']['traceId']);
+        self::assertCount(1, $this->errors());
+        self::assertSame($spans['second']['traceId'], $this->errors()[0]['contexts']['trace']['trace_id']);
+        self::assertSame(['in the second task'], array_column($this->errors()[0]['breadcrumbs']['values'], 'message'));
     }
 
     public function testAJobErrorTheAppDoesNotReportIsNotSent(): void

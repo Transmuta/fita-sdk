@@ -14,6 +14,11 @@ namespace FitaSh\Internal;
  */
 final class Recorder
 {
+    /** The text of the SDK's own log that says what the burst cap dropped. */
+    private const DROPPED = 'fita: %d logs dropped by the burst cap';
+
+    private readonly Burst $burst;
+
     /** @var \WeakMap<object, string> the errors already sent, so the same error is not sent twice */
     private \WeakMap $captured;
 
@@ -26,6 +31,7 @@ final class Recorder
         private readonly \Closure $queue,
     ) {
         $this->captured = new \WeakMap();
+        $this->burst = new Burst($settings->burst['max'], $settings->burst['period']);
     }
 
     /**
@@ -40,16 +46,29 @@ final class Recorder
         if ($priority < $this->settings->minLevel) {
             return;
         }
-        $data = [];
-        foreach ($fields as $k => $v) {
-            $data[(string) $k] = $v;
-        }
-        $data = array_merge($data, $this->base());
-        $data['dt'] = Clock::iso($this->clock->now());
-        $data['level'] = $level;
         // a message built from a template ("login {password}") carries the field's raw value: the part that came
         // from a field with a secret name is sent redacted, like the field itself
-        $data['message'] = $this->settings->policy->scrubMessage($message, $fields);
+        $message = $this->settings->policy->scrubMessage($message, $fields);
+        // a framework, or the app, logs the error's own message, with the values a database driver wrote in it
+        $message = ($fields['error'] ?? null) instanceof \Throwable ? DriverMessage::scrub($message, $fields['error']) : DriverMessage::text($message);
+        $fields = DriverMessage::fields($fields);
+        $now = $this->clock->now();
+        $context = $this->scopes->context();
+        if ($this->settings->breadcrumbs) {
+            $context?->trail->log($now, $level, $message);
+        }
+        ['keep' => $keep, 'dropped' => $dropped] = $this->burst->admit($now, $priority >= Settings::LEVELS['warn']);
+        $this->sayDropped($dropped);
+        if (!$keep) {
+            return;
+        }
+        $data = [];
+        foreach ([$context->fields ?? [], $fields] as $group) {
+            foreach ($group as $k => $v) {
+                $data[(string) $k] = $v;
+            }
+        }
+        $data = array_merge($data, $this->base(), ['dt' => Clock::iso($now), 'level' => $level, 'message' => $message]);
         if ($origin !== null) {
             $data['logger'] = $origin;
         }
@@ -57,31 +76,85 @@ final class Recorder
     }
 
     /**
-     * An error, in Sentry's format. Returns the event id; the same error again (sent by the app, and then by the
+     * A log that came as text from a logger or from PHP: a line the app wrote as JSON becomes its message, its level and
+     * its fields (`LogLine`).
+     *
+     * @param array<array-key, mixed> $fields
+     */
+    public function line(string $level, string $text, array $fields, ?string $origin): void
+    {
+        $line = LogLine::read($text, $level);
+        if ($line === null) {
+            $this->log($level, $text, $fields, $origin);
+        } else {
+            $this->log($line['level'], $line['message'], array_replace($line['fields'], $fields), $origin);
+        }
+    }
+
+    /** Says what the burst cap dropped and nobody said yet, before a send. */
+    public function sayBurst(): void
+    {
+        $this->sayDropped($this->burst->drain());
+    }
+
+    /** The SDK's own warn log with how many logs the burst cap dropped, which does not count against it. */
+    private function sayDropped(int $dropped): void
+    {
+        if ($dropped === 0) {
+            return;
+        }
+        $message = sprintf(self::DROPPED, $dropped);
+        $this->alerts->alert('burst', $message . ' (burst option). The ones over it do not reach Fita.');
+        $data = $this->base() + ['dt' => Clock::iso($this->clock->now()), 'level' => 'warn', 'message' => $message, 'fita.dropped' => $dropped];
+        $this->enqueue('logs', 'log', $data, Settings::LEVELS['warn'], Errors::json(...));
+    }
+
+    /**
+     * A heartbeat of Monitors, in the errors queue. A slug that will not do sends nothing, with a warning.
+     *
+     * @param float|null $duration in seconds
+     */
+    public function heartbeat(string $slug, string $status, ?float $duration): void
+    {
+        $body = Heartbeat::body($slug, $status, $duration, $this->settings->env, $this->settings->release);
+        if ($body === null) {
+            $this->alerts->alert('heartbeat', 'heartbeat needs the heartbeat\'s slug, with up to ' . Heartbeat::MAX_SLUG . ' characters: nothing was sent.');
+        } elseif ($this->settings->dryRun) {
+            $this->alerts->print('(development, not sent) check-in ' . $body['monitor_slug'] . ' ' . $body['status']);
+        } else {
+            ($this->queue)('errors', Heartbeat::envelope($body, $this->clock->now()), Settings::LEVELS['error']);
+        }
+    }
+
+    /**
+     * An error, in Sentry's format. Returns the event id, or `null` for one the app chose to ignore (`ignore_errors`); the same error again (sent by the app, and then by the
      * framework's handler) returns the id from the first time, and is not sent.
      *
      * @param array<array-key, mixed> $fields
      * @param bool $handled did the app handle it?
      * @param string $mechanism who caught it
-     * @param list<array<string, mixed>>|null $values the chain already built (the fatal error, which is not an object)
+     * @param non-empty-list<array<string, mixed>>|null $values the chain already built (the fatal error, which is not an object)
      */
-    public function capture(mixed $error, array $fields, bool $handled, string $mechanism = 'generic', ?array $values = null): string
+    public function capture(mixed $error, array $fields, bool $handled, string $mechanism = 'generic', ?array $values = null): ?string
     {
         if (is_object($error) && isset($this->captured[$error])) {
             return $this->captured[$error];
+        }
+        // an array or object the app passed in place of the error becomes JSON: its fields are redacted first
+        $structure = is_array($error) || (is_object($error) && !$error instanceof \Throwable && !$error instanceof \Stringable && !$error instanceof \Closure);
+        $values ??= Errors::exceptionValues($structure ? $this->settings->policy->clean($error) ?? 'null' : $error);
+        $last = array_key_last($values);
+        $seen = $values[$last]['value'] ?? '';
+        if ($this->settings->ignoreErrors->matches((string) ($values[$last]['type'] ?? ''), (string) $seen)) {
+            return null;
         }
         $id = Errors::eventId();
         if (is_object($error)) {
             $this->captured[$error] = $id;
         }
-        // an array or object the app passed in place of the error becomes JSON: its fields are redacted first
-        $structure = is_array($error) || (is_object($error) && !$error instanceof \Throwable && !$error instanceof \Stringable && !$error instanceof \Closure);
-        $values ??= Errors::exceptionValues($structure ? $this->settings->policy->clean($error) ?? 'null' : $error);
-        if ($values !== []) {
-            $values[count($values) - 1]['mechanism'] = ['type' => $mechanism, 'handled' => $handled];
-        }
-        $event = $this->errorEvent($id, $values, $fields, $handled);
-        Bridge::tell(static fn (TracingBridge $t) => $t->onError($error ?? ($values[count($values) - 1]['value'] ?? 'error')));
+        $values[$last]['mechanism'] = ['type' => $mechanism, 'handled' => $handled];
+        $event = $this->errorEvent($id, $values, $error, $fields, $handled);
+        Bridge::tell(static fn (TracingBridge $t) => $t->onError($error ?? $seen));
         $this->enqueue('errors', 'error', $event, Settings::LEVELS['error'], fn (\stdClass $d): string => Errors::envelope($d, $id, Settings::SDK, $this->clock->now()));
 
         return $id;
@@ -122,8 +195,8 @@ final class Recorder
         }
         $scope = $this->scopes->current();
         if ($scope !== null) {
-            $data['user_id'] = $scope['user']['id'];
-            $data += self::flagFields($scope['flags']);
+            $data['user_id'] = $scope->id;
+            $data += self::flagFields($scope->flags);
         }
         $span = Bridge::tell(static fn (TracingBridge $t) => $t->current());
         if ($span !== null) {
@@ -137,12 +210,21 @@ final class Recorder
      * Sentry's error event.
      *
      * @param list<array<string, mixed>> $values
+     * @param mixed $error what `$values` came from
      * @param array<array-key, mixed> $fields
      * @return array<string, mixed>
      */
-    private function errorEvent(string $id, array $values, array $fields, bool $handled): array
+    private function errorEvent(string $id, array $values, mixed $error, array $fields, bool $handled): array
     {
-        $scope = $this->scopes->current();
+        // a framework's error handler runs outside `withUser`: there, what was around the error when it left is used.
+        // The context is the one it left, the closest to where it happened
+        $around = $this->scopes->around($error);
+        $scope = $this->scopes->current() ?? $around['user'] ?? null;
+        $context = $around['context'] ?? $this->scopes->context();
+        $details = [];
+        foreach (ErrorDetails::of($error) as $name => $value) {
+            $details['error.' . $name] = $value;
+        }
         $event = [
             'event_id' => $id,
             'timestamp' => $this->clock->now(),
@@ -151,8 +233,8 @@ final class Recorder
             'environment' => $this->settings->env,
             'server_name' => $this->settings->serverName,
             'exception' => ['values' => $values],
-            'tags' => ['service' => $this->settings->service] + self::flagFields($scope['flags'] ?? []),
-            'extra' => (object) $fields,
+            'tags' => ['service' => $this->settings->service] + self::flagFields($scope->flags ?? []),
+            'extra' => (object) array_replace($context->fields ?? [], $details, DriverMessage::fields($fields)),
             'contexts' => [
                 'runtime' => ['name' => 'php', 'version' => PHP_VERSION, 'sapi' => PHP_SAPI],
                 'os' => ['name' => PHP_OS_FAMILY],
@@ -162,15 +244,22 @@ final class Recorder
         if ($this->settings->release !== null) {
             $event['release'] = $this->settings->release;
         }
-        $span = Bridge::tell(static fn (TracingBridge $t) => $t->current());
+        // an error the framework caught says which request it broke: the route's template, never the address, where a
+        // segment can carry a token or an email
+        $request = $handled ? [] : array_filter(['method' => $context?->method, 'url' => $context?->route]);
+        if ($request !== []) {
+            $event['request'] = $request;
+        }
+        $crumbs = $this->settings->breadcrumbs ? $context?->trail->values() ?? [] : [];
+        if ($crumbs !== []) {
+            $event['breadcrumbs'] = ['values' => $crumbs];
+        }
+        $span = Bridge::tell(static fn (TracingBridge $t) => $t->current()) ?? $around['span'] ?? null;
         if ($span !== null) {
             $event['contexts']['trace'] = ['trace_id' => $span[0], 'span_id' => $span[1]];
         }
         if ($scope !== null) {
-            $event['user'] = ['id' => $scope['user']['id']];
-            if (isset($scope['user']['email'])) {
-                $event['user']['email'] = $scope['user']['email'];
-            }
+            $event['user'] = ['id' => $scope->id] + array_intersect_key($scope->traits, ['email' => true]);
         }
 
         return $event;

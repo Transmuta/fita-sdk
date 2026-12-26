@@ -22,6 +22,12 @@ final class Lane
 {
     public const MAX_BACKOFF = 300.0;
 
+    /**
+     * How many errors go at once, each in a request of its own: Fita answers one only after storing it, and one by one
+     * a burst would still be here when the process ends (`contract/sending.json`).
+     */
+    public const ERRORS_AT_ONCE = 20;
+
     /** @var list<array{0: string, 1: int}> the item, already in JSON, and the priority (0 debug … 3 error) */
     private array $items = [];
     private int $bytes = 0;
@@ -29,7 +35,11 @@ final class Lane
     private float $backoff = 0.0;
     private float $wakeAt = 0.0;
 
+    /** When this queue last sent. */
+    private float $sentAt = 0.0;
+
     /**
+     * @param bool $together the items of a burst go at the same time, each in its request (`ERRORS_AT_ONCE`)
      * @param \Closure(list<string>): string $wrap joins the items of a batch into the request body
      */
     public function __construct(
@@ -38,6 +48,7 @@ final class Lane
         private readonly int $maxBuffer,
         private readonly float $interval,
         private readonly \Closure $wrap,
+        public readonly bool $together = false,
     ) {
     }
 
@@ -56,7 +67,7 @@ final class Lane
         return [
             'logs' => new self($items, $bytes, $buffer, $interval, $list),
             // an error goes out alone and right away: it is the one that matters most to deliver
-            'errors' => new self(1, 1024 * 1024, $quarter, 0.0, static fn (array $items): string => $items[0] ?? ''),
+            'errors' => new self(1, 1024 * 1024, $quarter, $interval, static fn (array $items): string => $items[0] ?? '', true),
             'events' => new self($items, $bytes, $quarter, $interval, $list),
             'traces' => new self(min(100, $items), $bytes, $quarter, $interval, static fn (array $items): string => '{"resourceSpans":' . $list($items) . '}'),
             'metrics' => new self(min(20, $items), $bytes, $quarter, $interval, static fn (array $items): string => '{"resourceMetrics":' . $list($items) . '}'),
@@ -91,6 +102,11 @@ final class Lane
         if ($this->items === [] || $now < $this->wakeAt) {
             return false;
         }
+        if ($this->together) {
+            // the first error goes right away, and the ones right behind it wait to go together: one by one, a burst
+            // would hold the command for as long as Fita takes to answer each
+            return count($this->items) >= self::ERRORS_AT_ONCE || $now - $this->sentAt >= $this->interval;
+        }
 
         return count($this->items) >= $this->maxItems
             || $this->bytes >= $this->maxBytes
@@ -110,29 +126,38 @@ final class Lane
     }
 
     /**
-     * The next batch: the request body and how many items it carries.
+     * The next batches, up to `$most`: the body of each request and how many items it carries.
      *
-     * @return array{0: string, 1: int}|null
+     * @return list<array{0: string, 1: int}>
      */
-    public function take(): ?array
+    public function take(int $most): array
     {
-        if ($this->items === []) {
-            return null;
+        $next = array_column(array_slice($this->items, 0, $this->maxItems * $most), 0);
+        $batches = [];
+        while ($next !== [] && count($batches) < $most) {
+            [$body, $batch] = $this->batch($next);
+            $batches[] = [$body, count($batch)];
         }
-        $next = array_column(array_slice($this->items, 0, $this->maxItems), 0);
-        [$body, $batch] = $this->batch($next);
 
-        return [$body, count($batch)];
+        return $batches;
     }
 
-    /** The batch of `$count` items went out (or was rejected, and does not come back): remove it from the queue. */
-    public function settled(int $count, float $now): void
+    /**
+     * The `$count` items from `$from` on went out (or were rejected, and do not come back): removes them from the queue.
+     */
+    public function remove(int $from, int $count): void
     {
-        foreach (array_splice($this->items, 0, $count) as [$data]) {
+        foreach (array_splice($this->items, $from, $count) as [$data]) {
             $this->bytes -= strlen($data);
         }
+    }
+
+    /** Fita answered everything that was sent. */
+    public function settled(float $now): void
+    {
         $this->backoff = 0.0;
         $this->wakeAt = 0.0;
+        $this->sentAt = $now;
         // the rest goes out right away, without waiting for the interval
         $this->firstAt = $this->items === [] ? null : $now - $this->interval;
     }

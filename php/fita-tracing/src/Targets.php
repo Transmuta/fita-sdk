@@ -9,10 +9,10 @@ namespace FitaSh\Tracing;
  * call becomes a span all the same, but goes out without the header: the trace id does not leak to another
  * company's service.
  *
- * Each target is an exact host (`api.example.com`, case-insensitive), the subdomains of one (`*.example.com`), the
- * beginning of a URL (`https://api.example.com/v2`, which matches `/v2/orders`, but not `/v2x` or
+ * Each target is an exact host (`api.example.com`, case-insensitive, with any port, or `api.example.com:8080` with
+ * only that one), the subdomains of one (`*.example.com`), `*` (every address), the beginning of a URL (`https://api.example.com/v2`, which matches `/v2/orders`, but not `/v2x` or
  * `api.example.com.other.site`) or a PCRE regular expression over the whole URL
- * (`['regex' => '#^https://[a-z]+\.internal/#']`).
+ * (`['regex' => '#^https://[a-z]+\.internal/#']`). The rules are in `contract/targets.json`.
  *
  * @internal
  */
@@ -28,8 +28,10 @@ final class Targets
         if (is_string($option)) {
             $option = array_filter(array_map('trim', explode(',', $option)));
         }
+        $option ??= [];
         if (!is_array($option)) {
-            return [];
+            // the warning below
+            $option = [$option];
         }
         $out = [];
         foreach ($option as $target) {
@@ -38,7 +40,7 @@ final class Targets
             } elseif (is_array($target) && is_string($target['regex'] ?? null) && @preg_match($target['regex'], '') !== false) {
                 $out[] = ['regex' => $target['regex']];
             } else {
-                error_log('[fita] traceparent target ignored: use a host, *.domain, the beginning of a URL or [\'regex\' => ...].');
+                error_log('[fita] traceparent target ignored (trace_propagation_targets): use a host, *.domain, the beginning of a URL or [\'regex\' => ...].');
             }
         }
 
@@ -52,7 +54,12 @@ final class Targets
             return false;
         }
         $parts = parse_url($url);
-        $host = is_array($parts) && is_string($parts['host'] ?? null) ? strtolower(trim($parts['host'], '[]')) : '';
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+            // not a URL: nobody to trust
+            return false;
+        }
+        $host = strtolower(trim($parts['host'], '[]'));
+        $port = $parts['port'] ?? ['http' => 80, 'https' => 443][strtolower($parts['scheme'])] ?? null;
         $lower = strtolower($url);
         foreach ($targets as $target) {
             if (is_array($target)) {
@@ -70,15 +77,15 @@ final class Targets
                 }
                 continue;
             }
-            if ($host === '') {
-                continue;
+            if ($target === '*') {
+                return true;
             }
             if (str_starts_with($target, '*.')) {
                 $suffix = substr($target, 1);
                 if (str_ends_with($host, $suffix) && strlen($host) > strlen($suffix)) {
                     return true;
                 }
-            } elseif ($host === $target) {
+            } elseif ($host === $target || $host . ':' . $port === $target) {
                 return true;
             }
         }

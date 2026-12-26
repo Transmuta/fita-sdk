@@ -22,8 +22,14 @@ final class SettingsReader
     private const OPTIONS = [
         'key', 'service', 'env', 'release', 'host', 'region', 'log_level', 'php_errors',
         'capture_uncaught', 'flush_on_exit', 'finish_request', 'redact', 'before_send', 'enabled',
-        'buffer_bytes', 'batch', 'sample_rate', 'flags_interval', 'cache_dir', 'metrics',
+        'buffer_bytes', 'batch', 'sample_rate', 'flags_interval', 'cache_dir', 'metrics', 'burst',
+        'ignore_errors', 'breadcrumbs', 'keep_properties', 'ignore_paths', 'trace_routine',
+        'ignore_static_assets', 'trace_propagation_targets',
     ];
+
+    /** The options that are only a text, or only on or off: with anything else, the default is used, with a warning. */
+    private const TEXTS = ['service', 'env', 'release', 'host', 'log_level'];
+    private const SWITCHES = ['enabled', 'php_errors', 'capture_uncaught', 'flush_on_exit', 'finish_request', 'trace_routine', 'ignore_static_assets'];
 
     private const REGIONS = ['br', 'us', 'de'];
 
@@ -34,7 +40,16 @@ final class SettingsReader
     private const BATCH_INTERVAL = [0.1, 60.0];
 
     private const BUFFER_BYTES = 10 * 1024 * 1024;
+
+    /** The rules are refreshed every 30 s, and the app may choose from 1 s to 1 h. */
     private const FLAGS_INTERVAL = 30.0;
+    private const FLAGS_INTERVAL_RANGE = [1.0, 3600.0];
+
+    /** Up to 10,000 logs every 5 s, with warnings and errors apart. */
+    private const BURST = ['max' => 10000, 'period' => 5.0];
+
+    /** Warnings about something the app may have chosen: once a day, and not once a minute. */
+    private const DAY = 86400;
 
     /**
      * The package names that do not say which service it is: the framework's skeleton, which every app created from
@@ -62,11 +77,8 @@ final class SettingsReader
      */
     public function read(#[\SensitiveParameter] array $o): ?Settings
     {
-        $unknown = array_diff(array_keys($o), self::OPTIONS);
-        if ($unknown !== []) {
-            sort($unknown);
-            $this->alerts->alert('init:unknown', 'unknown option in Fita::init, ignored: ' . implode(', ', $unknown));
-        }
+        $wrong = self::wrong($o);
+        $o = array_diff_key($o, $wrong);
         $cacheDir = $o['cache_dir'] ?? null;
         $cacheDir = is_string($cacheDir) || $cacheDir === false ? $cacheDir : null;
         if (($o['enabled'] ?? null) === false || strtolower(Env::get('FITA_ENABLED') ?? '') === 'false') {
@@ -83,6 +95,14 @@ final class SettingsReader
         }
         $env = Env::get('FITA_ENV') ?? self::filled($o['env'] ?? null) ?? 'production';
         $store = $this->alerts->store = new Store($key['value'] . '|' . $host . '|' . $env, $cacheDir);
+        $unknown = array_diff(array_keys($o), self::OPTIONS);
+        if ($unknown !== []) {
+            sort($unknown);
+            $this->alerts->alert('init:unknown', 'unknown option in Fita::init, ignored: ' . implode(', ', $unknown));
+        }
+        foreach ($wrong as $name => $wanted) {
+            $this->alerts->alert('init:type:' . $name, $name . ' must be ' . $wanted . ': using the default.');
+        }
         $this->checkRegion(Env::get('FITA_REGION') ?? ($o['region'] ?? null), $key['region']);
         if ($store->problem !== null) {
             $this->alerts->alert('init:cache', $store->problem . ': the SDK carries on without keeping anything between requests (flag rules are fetched again, what is not sent in time is not stored, and metrics from pages are not sent). Use the cache_dir option.');
@@ -94,8 +114,11 @@ final class SettingsReader
             $this->alerts->alert('init:public', 'on the server, use the secret key (fita_…_sec_…): the public one only sends events and reads flags, and logs and errors will be rejected.');
         }
         $hostname = @gethostname();
-        $interval = $o['flags_interval'] ?? null;
-        $buffer = $o['buffer_bytes'] ?? null;
+        $crumbs = $o['breadcrumbs'] ?? true;
+        $release = self::release($o['release'] ?? null);
+        if ($release === null && $env !== 'development') {
+            $this->alerts->alert('init:release', 'no release: set FITA_RELEASE to this deploy\'s commit (or `release` in Fita::init), so Fita can tell which deploy an error started in: https://fita.sh/docs/sdk#release', self::DAY);
+        }
 
         // the order of the arguments is the order of the warnings they give
         return new Settings(
@@ -105,21 +128,157 @@ final class SettingsReader
             env: $env,
             minLevel: $this->minLevel($o['log_level'] ?? null, $env),
             policy: $this->policy($o['redact'] ?? null),
-            release: self::release($o['release'] ?? null),
+            release: $release,
             service: self::service($o['service'] ?? null),
             sampleRate: $this->sampleRate($o['sample_rate'] ?? null),
             dryRun: $env === 'development',
-            beforeSend: is_callable($o['before_send'] ?? null) ? \Closure::fromCallable($o['before_send']) : null,
-            flagsInterval: (is_int($interval) || is_float($interval)) && $interval > 0 ? (float) $interval : self::FLAGS_INTERVAL,
+            beforeSend: isset($o['before_send']) ? \Closure::fromCallable($o['before_send']) : null,
+            flagsInterval: $this->flagsInterval($o['flags_interval'] ?? null),
             serverName: is_string($hostname) ? $hostname : '',
             finishRequest: ($o['finish_request'] ?? true) !== false,
             phpErrors: ($o['php_errors'] ?? true) !== false,
             captureUncaught: ($o['capture_uncaught'] ?? true) !== false,
             flushOnExit: ($o['flush_on_exit'] ?? true) !== false,
-            bufferBytes: is_int($buffer) && $buffer > 0 ? $buffer : self::BUFFER_BYTES,
+            bufferBytes: $o['buffer_bytes'] ?? self::BUFFER_BYTES,
             batch: $this->batch($o['batch'] ?? null),
             metrics: Metrics::mode($o['metrics'] ?? null, Env::get('FITA_METRICS'), $key['kind'] === 'public', fn (string $m) => $this->alerts->alert('init:metrics', $m)),
+            burst: $this->burst($o['burst'] ?? null),
+            ignoreErrors: new IgnoreErrors($o['ignore_errors'] ?? null, fn (string $m) => $this->alerts->alert('init:ignore_errors', $m)),
+            breadcrumbs: $crumbs !== false,
+            fullPaths: is_array($crumbs) && ($crumbs['full_paths'] ?? false) === true,
+            keepProperties: $this->names($o['keep_properties'] ?? null),
+            routine: $this->routine($o),
+            propagationTargets: Env::get('FITA_TRACE_PROPAGATION_TARGETS') ?? $o['trace_propagation_targets'] ?? null,
         );
+    }
+
+    /**
+     * The options of the wrong type, and what each one takes.
+     *
+     * @param array<string, mixed> $o
+     * @return array<string, string>
+     */
+    private static function wrong(#[\SensitiveParameter] array $o): array
+    {
+        $wrong = [];
+        foreach (self::TEXTS as $name) {
+            if (isset($o[$name]) && !is_string($o[$name])) {
+                $wrong[$name] = 'a text';
+            }
+        }
+        foreach (self::SWITCHES as $name) {
+            if (isset($o[$name]) && !is_bool($o[$name])) {
+                $wrong[$name] = 'true or false';
+            }
+        }
+        if (isset($o['before_send']) && !is_callable($o['before_send'])) {
+            $wrong['before_send'] = 'a function';
+        }
+        if (isset($o['buffer_bytes']) && (!is_int($o['buffer_bytes']) || $o['buffer_bytes'] < 1)) {
+            $wrong['buffer_bytes'] = 'a whole number of bytes above 0';
+        }
+        if (isset($o['cache_dir']) && !is_string($o['cache_dir']) && $o['cache_dir'] !== false) {
+            $wrong['cache_dir'] = 'a directory or false';
+        }
+        if (isset($o['redact']) && !is_array($o['redact'])) {
+            $wrong['redact'] = 'a list of names, or an array with fields, allow and patterns';
+        }
+        if (isset($o['breadcrumbs']) && !is_bool($o['breadcrumbs']) && !is_array($o['breadcrumbs'])) {
+            $wrong['breadcrumbs'] = 'true, false or [\'full_paths\' => true]';
+        }
+        if (isset($o['ignore_paths']) && !is_array($o['ignore_paths'])) {
+            $wrong['ignore_paths'] = 'a list of paths';
+        }
+
+        return $wrong;
+    }
+
+    /** From 1 s to 1 h: close to 0, each call would ask Fita for the rules. */
+    private function flagsInterval(mixed $option): float
+    {
+        if ($option === null) {
+            return self::FLAGS_INTERVAL;
+        }
+        if ((!is_int($option) && !is_float($option)) || is_nan((float) $option)) {
+            $this->alerts->alert('init:flags_interval', 'flags_interval must be a number of seconds: using the default, ' . self::FLAGS_INTERVAL . '.');
+
+            return self::FLAGS_INTERVAL;
+        }
+        [$low, $high] = self::FLAGS_INTERVAL_RANGE;
+        $value = min($high, max($low, (float) $option));
+        if ($value !== (float) $option) {
+            $this->alerts->alert('init:flags_interval', 'flags_interval goes from ' . $low . ' to ' . $high . ' seconds: using ' . $value . '.');
+        }
+
+        return $value;
+    }
+
+    /**
+     * The `burst` option: `false` turns the cap off, and what cannot be read is the default.
+     *
+     * @return array{max: int, period: float}
+     */
+    private function burst(mixed $option): array
+    {
+        if ($option === null) {
+            return self::BURST;
+        }
+        if ($option === false) {
+            return ['max' => 0] + self::BURST;
+        }
+        if (is_array($option) && array_diff_key($option, self::BURST) === []) {
+            ['max' => $max, 'period' => $period] = $option + self::BURST;
+            if (is_int($max) && $max >= 0 && (is_int($period) || is_float($period)) && $period > 0 && is_finite((float) $period)) {
+                return ['max' => $max, 'period' => (float) $period];
+            }
+        }
+        $this->alerts->alert('init:burst', 'burst must be false or [\'max\' => logs, \'period\' => seconds]: using ' . self::BURST['max'] . ' logs per ' . self::BURST['period'] . ' s.');
+
+        return self::BURST;
+    }
+
+    /**
+     * The `keep_properties` option.
+     *
+     * @return list<string>
+     */
+    private function names(mixed $option): array
+    {
+        if ($option === null) {
+            return [];
+        }
+        $names = is_array($option) ? array_filter($option, 'is_string') : [];
+        if (!is_array($option) || count($names) !== count($option)) {
+            $this->alerts->alert('init:keep_properties', 'keep_properties must be a list of property names: what is not one is left out.');
+        }
+
+        return array_values(array_filter(array_map('trim', $names), static fn (string $n): bool => $n !== ''));
+    }
+
+    /**
+     * The requests left out of traces and metrics: the default list with the app's (`ignore_paths` and
+     * `FITA_IGNORE_PATHS`), none with `trace_routine`; and the static files. The variables win over the code.
+     *
+     * @param array<string, mixed> $o
+     */
+    private function routine(#[\SensitiveParameter] array $o): Routine
+    {
+        $keeps = self::on(Env::get('FITA_TRACE_ROUTINE')) ?? ($o['trace_routine'] ?? false);
+
+        return new Routine(
+            $keeps ? [] : Routine::paths([...array_values($o['ignore_paths'] ?? []), ...explode(',', Env::get('FITA_IGNORE_PATHS') ?? '')]),
+            self::on(Env::get('FITA_IGNORE_STATIC_ASSETS')) ?? ($o['ignore_static_assets'] ?? true),
+        );
+    }
+
+    /** What a variable that turns something on or off says; `null` when it says neither. */
+    public static function on(?string $value): ?bool
+    {
+        return match (strtolower($value ?? '')) {
+            'true', '1', 'on', 'yes' => true,
+            'false', '0', 'off', 'no' => false,
+            default => null,
+        };
     }
 
     /** The SDK does not start: warns, and remembers the warning so the next request does not repeat it. */
@@ -157,8 +316,8 @@ final class SettingsReader
     private function policy(mixed $option): Redact
     {
         $policy = new Redact($option);
-        if ($policy->refused !== []) {
-            $this->alerts->alert('init:allow', 'redact.allow does not let through ' . implode(', ', $policy->refused) . ': passwords, tokens, keys, authorization and cookies never leave the app.');
+        if ($policy->released !== []) {
+            $this->alerts->alert('init:allow', 'redact.allow lets ' . implode(', ', $policy->released) . ' through: the value goes to Fita in the clear.', self::DAY);
         }
 
         return $policy;

@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace FitaSh\Tests;
 
 use FitaSh\Client;
+use FitaSh\Internal\FlagRules;
 use FitaSh\Internal\Flags;
 use FitaSh\Internal\Store;
+use FitaSh\Tests\Support\Contract;
 use FitaSh\Tests\Support\FakeClient;
 use FitaSh\Tests\Support\FakeHttp;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -17,6 +19,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class FlagRulesTest extends TestCase
 {
+    use Contract;
     use FakeClient;
 
     /** @param array<string, mixed> $flag */
@@ -36,9 +39,107 @@ final class FlagRulesTest extends TestCase
         return ['status' => 200, 'body' => (string) json_encode(['flags' => ['vip' => ['variant' => $variant, 'value' => 'x']]])];
     }
 
-    private function flagOf(Client $c, string $person): bool
+    /** @param array<string, mixed> $traits */
+    private function flagOf(Client $c, string $person, array $traits = []): bool
     {
-        return $c->withUser($person, static fn (): bool => $c->flag('vip', false));
+        return $c->withUser($person, static fn (): bool => $c->flag('vip', false), $traits);
+    }
+
+    public function testTheAnswersFitaGivesAreAcceptedOrRefusedAsTheContractSays(): void
+    {
+        foreach (self::load('flag_rules.json')['cases'] as $case) {
+            // as text: an empty list and an empty object are not the same body
+            $rules = FlagRules::fromAnswer((string) json_encode($case['body']));
+            self::assertSame($case['expected']['keys'], $rules === null ? null : array_keys($rules), $case['name']);
+        }
+    }
+
+    public function testRulesInAnUnknownShapeKeepTheLastOnesAndWarnOnce(): void
+    {
+        $this->http = new FakeHttp();
+        $c = $this->client();
+        self::assertTrue($c->ready());
+        $this->http->plan['/v1/flags/rules'] = array_fill(0, 3, ['status' => 200, 'headers' => ['etag' => '"new"'], 'body' => '{"schema":2,"flags":[]}']);
+        for ($i = 0; $i < 3; $i++) {
+            $this->clock += 40;
+            $c->endOfWork();
+            $c->info('a call, on which the rules are refreshed');
+        }
+        self::assertTrue($c->flag('new-checkout', false), 'the last rules it understood');
+        self::assertCount(1, array_filter($this->warnings, static fn (string $w): bool => str_contains($w, 'update fita-sh/fita')));
+        $asked = $this->http->to('/v1/flags/rules');
+        self::assertCount(4, $asked, 'at the normal interval');
+        self::assertSame('"r1"', $asked[3]['headers']['if-none-match'], 'never the ETag of the refused answer');
+    }
+
+    public function testTheCohortIsAskedForTheWholePerson(): void
+    {
+        $this->cohortFlag();
+        $this->http->plan['/v1/flags'] = [self::answer('off'), self::answer('on')];
+        $c = $this->client();
+        $c->ready();
+        $this->flagOf($c, 'u1', ['properties' => ['plan' => 'free']]);
+        $this->flagOf($c, 'u1', ['properties' => ['plan' => 'pro']]);
+        $c->flush();
+        self::assertFalse($this->flagOf($c, 'u1', ['properties' => ['plan' => 'free']]));
+        self::assertTrue($this->flagOf($c, 'u1', ['properties' => ['plan' => 'pro']]));
+    }
+
+    public function testACohortRuleCountsTheExposureOnlyAfterFitaAnswers(): void
+    {
+        $this->cohortFlag();
+        $this->http->plan['/v1/flags'] = [self::answer('on')];
+        $c = $this->client();
+        $c->ready();
+        self::assertFalse($this->flagOf($c, 'u1'));
+        $c->flush();
+        self::assertSame([], $this->http->to('/v1/events'), 'the answer was about to change');
+        self::assertTrue($this->flagOf($c, 'u1'));
+        $c->flush();
+        self::assertSame(['on'], array_column($this->http->items('/v1/events'), 'variant'));
+    }
+
+    public function testTheSamePersonInAnotherVariantCountsAgain(): void
+    {
+        $this->rules([]);
+        $c = $this->client();
+        $c->ready();
+        $this->flagOf($c, 'u1');
+        $this->flagOf($c, 'u1');
+        $this->http->plan['/v1/flags/rules'] = [['status' => 200, 'body' => (string) json_encode(['flags' => [FakeHttp::flag('vip', false)]])]];
+        $this->clock += 40;
+        $c->flush();
+        $c->info('refreshes the rules');
+        $this->flagOf($c, 'u1');
+        $c->flush();
+        self::assertSame(['on', 'off'], array_column($this->http->items('/v1/events'), 'variant'));
+    }
+
+    public function testAllFlagsAndTheOnesForTheBrowserWithoutExposure(): void
+    {
+        $this->http = new FakeHttp();
+        $body = ['flags' => [['client_side' => true] + FakeHttp::flag('open'), ['client_side' => false] + FakeHttp::flag('secret', false), FakeHttp::flag('unsaid')]];
+        $this->http->plan['/v1/flags/rules'] = [['status' => 200, 'body' => (string) json_encode($body)]];
+        $c = $this->client();
+        self::assertSame([], $c->getAllFlags(), 'before the rules');
+        $c->ready();
+        [$all, $browser] = $c->withUser('u1', static fn (): array => [$c->getAllFlags(), $c->getBrowserFlags()]);
+        self::assertSame(['open' => ['variant' => 'on', 'value' => 'true'], 'secret' => ['variant' => 'off', 'value' => 'false'], 'unsaid' => ['variant' => 'on', 'value' => 'true']], $all);
+        self::assertSame(['open' => ['variant' => 'on', 'value' => 'true']], $browser);
+        $c->flush();
+        self::assertSame([], $this->http->to('/v1/events'));
+        self::assertSame([], $this->warnings);
+        self::assertSame('{}', $c->toHtmlJson([]));
+        self::assertSame('{"a":"\\u003C/script\\u003E"}', $c->toHtmlJson(['a' => '</script>']));
+    }
+
+    public function testAFitaThatDoesNotSayWhichFlagsTheBrowserSeesGivesNone(): void
+    {
+        $c = $this->client();
+        $c->ready();
+        self::assertSame([], $c->getBrowserFlags());
+        self::assertTrue($this->warned('getBrowserFlags() gives none'));
+        self::assertNotSame([], $c->getAllFlags());
     }
 
     public function testReadyTriesAgainUntilTheRulesArrive(): void
@@ -152,8 +253,9 @@ final class FlagRulesTest extends TestCase
         self::assertSame(['env' => 'production', 'context' => ['id' => 'u1', 'email' => 'ana@example.com']], json_decode((string) $asked[0]['body'], true));
 
         // the next page, in another process: the answer came from disk, and is good for 60 s
+        $ana = ['email' => 'ana@example.com', 'name' => 'Ana'];
         $next = $this->client([], 'web');
-        self::assertTrue($this->flagOf($next, 'u1'));
+        self::assertTrue($this->flagOf($next, 'u1', $ana));
         $next->flush();
         self::assertCount(1, $this->http->to('/v1/flags'));
 
@@ -161,10 +263,10 @@ final class FlagRulesTest extends TestCase
         $this->clock += 61;
         $this->http->plan['/v1/flags'] = [self::answer('off')];
         $late = $this->client([], 'web');
-        self::assertTrue($this->flagOf($late, 'u1'));
+        self::assertTrue($this->flagOf($late, 'u1', $ana));
         $late->flush();
         self::assertCount(2, $this->http->to('/v1/flags'));
-        self::assertFalse($this->flagOf($late, 'u1'));
+        self::assertFalse($this->flagOf($late, 'u1', $ana));
     }
 
     public function testWithFitaDownTheCohortWaitsMoreEachTime(): void

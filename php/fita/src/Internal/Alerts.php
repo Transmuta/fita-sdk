@@ -35,17 +35,17 @@ final class Alerts
             };
     }
 
-    /** Warns, if this subject has not warned in the last minute. */
-    public function alert(string $topic, string $message): void
+    /** Warns, if this subject has not warned in the last `$every` seconds. */
+    public function alert(string $topic, string $message, int $every = 60): void
     {
         try {
             $now = $this->clock->now();
             $last = $this->warned[$topic] ?? null;
-            if ($last !== null && $last > $now - 60.0) {
+            if ($last !== null && $last > $now - $every) {
                 return;
             }
             $this->warned[$topic] = $now;
-            if ($this->store !== null && !$this->store->once('warn:' . $topic, 60)) {
+            if ($this->store !== null && !$this->store->once('warn:' . $topic, $every)) {
                 return;
             }
             $this->print($message);

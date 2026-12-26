@@ -8,13 +8,10 @@ use FitaSh\Fita;
 use FitaSh\Tracing\Guzzle;
 use FitaSh\Tracing\Tracing;
 use FitaSh\Tracing\TracingBridge;
+use FitaSh\Tracing\Work;
 use Illuminate\Support\ServiceProvider;
-use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
 use OpenTelemetry\API\Trace\Span;
-use OpenTelemetry\API\Trace\SpanInterface;
 use OpenTelemetry\API\Trace\SpanKind;
-use OpenTelemetry\Context\Context;
-use OpenTelemetry\Context\ScopeInterface;
 
 /**
  * Traces on Laravel, registered automatically by package discovery when `fita-sh/fita-tracing` is installed: not a
@@ -23,7 +20,7 @@ use OpenTelemetry\Context\ScopeInterface;
  * - the request becomes the root span, from the moment it arrived (`REQUEST_TIME_FLOAT`), named after the route
  *   (`GET /orders/{id}`) and with the response code; on Octane, one per request;
  * - each queued job becomes a span, continuing the trace of whoever dispatched it (the `traceparent` goes in the
- *   job's payload), with an error when the job fails;
+ *   job's payload), with an error when the job fails; and so does each task of the scheduler;
  * - each database query (Eloquent, query builder) becomes a child span, with the SQL with placeholders (`?`),
  *   never the values;
  * - `Http::` gets the Guzzle middleware: each call becomes a client span, and the `traceparent` is only sent to
@@ -39,8 +36,8 @@ final class TracingServiceProvider extends ServiceProvider
     /** How many characters of a query go in the span. */
     private const MAX_SQL = 4000;
 
-    /** @var array<int, array{span: SpanInterface, scope: ScopeInterface}> the jobs in progress, by the job object */
-    private static array $jobs = [];
+    /** @var array<int, Work> the jobs and tasks in progress, by their object */
+    private static array $works = [];
 
     /** Turns traces on, if the config allows it, and listens to what Laravel reports. */
     public function boot(): void
@@ -60,7 +57,7 @@ final class TracingServiceProvider extends ServiceProvider
                 return;
             }
             $this->requests();
-            $this->jobs();
+            $this->works();
             $this->queries();
             $this->http();
         } catch (\Throwable $error) {
@@ -105,59 +102,44 @@ final class TracingServiceProvider extends ServiceProvider
         return is_object($response) && method_exists($response, 'getStatusCode') ? (int) $response->getStatusCode() : null;
     }
 
-    /** Each job becomes a span, which continues the trace of whoever dispatched it. */
-    private function jobs(): void
+    /** Each job becomes a span, which continues the trace of whoever dispatched it, and each scheduled task, one too. */
+    private function works(): void
     {
         // whoever dispatches puts the trace in the payload, and the job continues the same trace
-        \Illuminate\Queue\Queue::createPayloadUsing(static fn (): array => self::payload());
+        \Illuminate\Queue\Queue::createPayloadUsing(static fn (): array => array_filter([self::PAYLOAD_KEY => Work::traceparent()]));
         $events = $this->app->make('events');
         $events->listen(\Illuminate\Queue\Events\JobProcessing::class, static fn (mixed $event) => self::startJob($event));
-        // The job ends when it finishes (JobProcessed) or on the exception (JobExceptionOccurred, which
-        // comes after the failure in a worker and before it in the sync queue). Fita has already sent the
-        // error, linked to this span, in a listener of the same event that runs before this one.
-        $events->listen(\Illuminate\Queue\Events\JobProcessed::class, static fn (mixed $event) => self::endJob($event));
-        $events->listen(\Illuminate\Queue\Events\JobExceptionOccurred::class, static fn (mixed $event) => self::endJob($event));
+        $events->listen(\Illuminate\Console\Events\ScheduledTaskStarting::class, static fn (mixed $event) => self::startTask($event));
+        // A job ends when it finishes (JobProcessed) or on the exception (JobExceptionOccurred, which comes after the
+        // failure in a worker and before it in the sync queue). Fita has already sent the error, linked to this span,
+        // in a listener of the same event that runs before this one.
+        foreach ([
+            \Illuminate\Queue\Events\JobProcessed::class, \Illuminate\Queue\Events\JobExceptionOccurred::class,
+            \Illuminate\Console\Events\ScheduledTaskFinished::class, \Illuminate\Console\Events\ScheduledTaskFailed::class,
+        ] as $name) {
+            $events->listen($name, static fn (mixed $event) => self::endWork($event));
+        }
         $events->listen(\Illuminate\Queue\Events\JobFailed::class, static function (mixed $event): void {
-            $job = is_object($event->job ?? null) ? (self::$jobs[spl_object_id($event->job)] ?? null) : null;
-            if ($job !== null) {
-                self::failJob($job['span'], $event->exception ?? null);
-            }
+            (self::$works[self::id($event)] ?? null)?->fail($event->exception ?? null);
         });
     }
 
-    /**
-     * What goes as an extra in the payload of the job being dispatched.
-     *
-     * @return array<string, string>
-     */
-    private static function payload(): array
+    /** The job or the task of the event, `0` without one. */
+    private static function id(mixed $event): int
     {
-        try {
-            if (!Span::getCurrent()->getContext()->isValid()) {
-                return [];
-            }
-            $carrier = [];
-            TraceContextPropagator::getInstance()->inject($carrier);
+        $work = $event->job ?? $event->task ?? null;
 
-            return isset($carrier['traceparent']) ? [self::PAYLOAD_KEY => $carrier['traceparent']] : [];
-        } catch (\Throwable) {
-            return [];
-        }
+        return is_object($work) ? spl_object_id($work) : 0;
     }
 
     private static function startJob(mixed $event): void
     {
-        $state = Tracing::state();
         $job = $event->job ?? null;
-        if ($state === null || !is_object($job)) {
+        if (!is_object($job)) {
             return;
         }
         try {
             $payload = method_exists($job, 'payload') ? $job->payload() : [];
-            $parent = is_string($payload[self::PAYLOAD_KEY] ?? null)
-                ? TraceContextPropagator::getInstance()->extract(['traceparent' => $payload[self::PAYLOAD_KEY]])
-                : Context::getCurrent();
-            $name = method_exists($job, 'resolveName') ? (string) $job->resolveName() : 'job';
             $attributes = ['messaging.system' => 'laravel', 'messaging.operation.type' => 'process'];
             if (method_exists($job, 'getQueue') && is_string($q = $job->getQueue()) && $q !== '') {
                 $attributes['messaging.destination.name'] = $q;
@@ -168,42 +150,47 @@ final class TracingServiceProvider extends ServiceProvider
             if (method_exists($job, 'attempts')) {
                 $attributes['laravel.queue.attempts'] = (int) $job->attempts();
             }
-            $span = $state['tracer']->spanBuilder($name !== '' ? $name : 'job')
-                ->setParent($parent)
-                ->setSpanKind(SpanKind::KIND_CONSUMER)
-                ->setAttributes($attributes)
-                ->startSpan();
-            self::$jobs[spl_object_id($job)] = ['span' => $span, 'scope' => $span->activate()];
+            $name = method_exists($job, 'resolveName') ? (string) $job->resolveName() : 'job';
+            self::open($job, Work::start($name, SpanKind::KIND_CONSUMER, $attributes, $payload[self::PAYLOAD_KEY] ?? null));
         } catch (\Throwable) {
             // the job runs without the span
         }
     }
 
-    private static function endJob(mixed $event): void
+    private static function startTask(mixed $event): void
     {
-        $id = is_object($event->job ?? null) ? spl_object_id($event->job) : null;
-        $job = $id !== null ? (self::$jobs[$id] ?? null) : null;
-        if ($job === null) {
+        $task = $event->task ?? null;
+        if (!is_object($task)) {
             return;
         }
-        unset(self::$jobs[$id]);
-        try {
-            self::failJob($job['span'], $event->exception ?? null);
-            $job['scope']->detach();
-            $job['span']->end();
-        } catch (\Throwable) {
-            // the job is already over, and a span that did not close is not its problem
+        // the description, or the name of the artisan command without its arguments, which can carry anything
+        $name = $task->description ?? null;
+        if (!is_string($name) || $name === '') {
+            $command = $task->command ?? null;
+            $name = is_string($command) && preg_match('/artisan[\'"]?\s+([\w:.-]+)/', $command, $m) === 1 ? $m[1] : 'scheduled task';
         }
-        // the job's span goes out together with the rest of what the job collected
-        Fita::flush();
+        self::open($task, Work::start($name, SpanKind::KIND_INTERNAL, []));
     }
 
-    private static function failJob(SpanInterface $span, mixed $error): void
+    private static function open(object $of, ?Work $work): void
     {
-        if ($error instanceof \Throwable) {
-            $span->setAttribute('error.type', get_class($error));
-            TracingBridge::fail($span, $error);
+        if ($work !== null) {
+            self::$works[spl_object_id($of)] = $work;
         }
+    }
+
+    private static function endWork(mixed $event): void
+    {
+        $id = self::id($event);
+        $work = self::$works[$id] ?? null;
+        if ($work === null) {
+            return;
+        }
+        unset(self::$works[$id]);
+        $work->fail($event->exception ?? null);
+        $work->end();
+        // its span goes out together with the rest of what it collected
+        Fita::client()->endOfWork();
     }
 
     /** Each database query becomes a child span, which is created already ended: the event comes after it. */
@@ -248,7 +235,8 @@ final class TracingServiceProvider extends ServiceProvider
     {
         $factory = $this->app->make(\Illuminate\Http\Client\Factory::class);
         if (is_object($factory) && method_exists($factory, 'globalMiddleware')) {
-            $factory->globalMiddleware(Guzzle::middleware());
+            // the steps come from Laravel's own events, in the main package
+            $factory->globalMiddleware(Guzzle::middleware(steps: false));
         }
     }
 

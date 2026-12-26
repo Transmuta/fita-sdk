@@ -129,8 +129,8 @@ final class ValuesTest extends TestCase
         $policy = new Redact(['fields' => ['--', ['regex' => '/(/'], 7, 'nickname'], 'allow' => [7, '', 'cpf', 'senha']]);
         self::assertTrue($policy->isSecretName('Nickname'));
         self::assertFalse($policy->isSecretName('cpf'));
-        self::assertTrue($policy->isSecretName('senha'));
-        self::assertSame(['senha'], $policy->refused);
+        self::assertFalse($policy->isSecretName('senha'));
+        self::assertSame(['senha'], $policy->released);
         self::assertFalse($policy->isSecretName('name'));
     }
 

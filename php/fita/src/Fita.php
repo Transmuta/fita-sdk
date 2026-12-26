@@ -24,17 +24,24 @@ namespace FitaSh;
  * `fita-sh/fita-tracing` package.
  *
  * @method static void init(array<string, mixed> $options = [])
- * @method static void debug(string|\Stringable $message, array<array-key, mixed> $fields = [])
- * @method static void info(string|\Stringable $message, array<array-key, mixed> $fields = [])
- * @method static void warn(string|\Stringable $message, array<array-key, mixed> $fields = [])
- * @method static void error(string|\Stringable $message, array<array-key, mixed> $fields = [])
+ * @method static void debug(string|\Stringable $message, array<array-key, mixed>|\Throwable $fields = [])
+ * @method static void info(string|\Stringable $message, array<array-key, mixed>|\Throwable $fields = [])
+ * @method static void warn(string|\Stringable $message, array<array-key, mixed>|\Throwable $fields = [])
+ * @method static void error(string|\Stringable $message, array<array-key, mixed>|\Throwable $fields = [])
  * @method static string|null captureError(mixed $error, array<array-key, mixed> $fields = [])
- * @method static void identify(string|int $id, array{email?: string, name?: string, company?: string} $traits = [])
+ * @method static void identify(string|int|null $id, array{email?: string, name?: string, company?: string, properties?: array<string, string|int|float|bool>, device?: string} $traits = [])
  * @method static void track(string $event, array<array-key, mixed> $properties = [])
  * @method static void metric(string $name, int|float $value, array<string, string|int|float|bool> $labels = [], string|null $type = null, string|null $unit = null)
  * @method static bool flag(string $name, bool $fallback)
  * @method static string variant(string $name, string $fallback)
- * @method static mixed withUser(string|int|null $id, callable $fn)
+ * @method static array<string, array{variant: string, value: string}> getAllFlags()
+ * @method static array<string, array{variant: string, value: string}> getBrowserFlags()
+ * @method static string toHtmlJson(mixed $value)
+ * @method static mixed withUser(string|int|null $id, callable $fn, array{email?: string, name?: string, company?: string, properties?: array<string, string|int|float|bool>, device?: string} $traits = [])
+ * @method static mixed withFields(array<array-key, mixed> $fields, callable $fn)
+ * @method static mixed span(string $name, callable $fn, array<string, string|int|float|bool> $attributes = [])
+ * @method static void heartbeat(string $slug, string $status = 'ok', float|null $duration = null)
+ * @method static mixed withHeartbeat(string $slug, callable $fn)
  * @method static bool ready(float $timeout = 1.0)
  * @method static bool flush(float $timeout = 2.0)
  * @method static bool close(float $timeout = 2.0)
@@ -67,13 +74,14 @@ final class Fita
             return null;
         }
 
-        // @phpstan-ignore argument.templateType (the name is dynamic: the `T` of withUser only exists at the call site)
+        // @phpstan-ignore argument.templateType, argument.templateType, argument.templateType, argument.templateType (the name is dynamic: each `T` only exists at the call site)
         return $client->{$name}(...$arguments);
     }
 
     /** The calls that exist here: the other ones on `Client` belong to the integrations. */
     private const CALLS = [
         'init', 'debug', 'info', 'warn', 'error', 'captureError', 'identify', 'track', 'metric', 'flag',
-        'variant', 'withUser', 'ready', 'flush', 'close',
+        'variant', 'getAllFlags', 'getBrowserFlags', 'toHtmlJson', 'withUser', 'withFields', 'span', 'heartbeat',
+        'withHeartbeat', 'ready', 'flush', 'close',
     ];
 }

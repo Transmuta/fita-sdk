@@ -7,6 +7,7 @@ namespace FitaSh\Tests;
 use FitaSh\Internal\FakeApcu;
 use FitaSh\Internal\Store;
 use FitaSh\Tests\Support\FakeClient;
+use FitaSh\Tests\Support\Php;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -68,6 +69,27 @@ final class StoreTest extends TestCase
         self::assertTrue($store->once('exp:b', 60));
         $store->persist();
         self::assertSame($way === 'memory', $this->store($way)->once('exp:a', 60));
+    }
+
+    public function testNoRequestErasesTheMarkOfAnother(): void
+    {
+        $code = 'require $argv[1]; for ($i = 0; $i < 20; $i++) { $s = new FitaSh\\Internal\\Store("x", $argv[2], false); $s->once("exp:" . $argv[3] . "-" . $i, 60); $s->persist(); }';
+        $running = [];
+        for ($p = 0; $p < 6; $p++) {
+            $running[] = proc_open([...Php::command(), '-r', $code, __DIR__ . '/../vendor/autoload.php', $this->cacheDir, (string) $p], [], $pipes);
+        }
+        foreach ($running as $process) {
+            self::assertIsResource($process);
+            proc_close($process);
+        }
+        $store = $this->store('file');
+        $repeated = 0;
+        for ($p = 0; $p < 6; $p++) {
+            for ($i = 0; $i < 20; $i++) {
+                $repeated += (int) $store->once('exp:' . $p . '-' . $i, 60);
+            }
+        }
+        self::assertSame(0, $repeated);
     }
 
     #[DataProvider('ways')]

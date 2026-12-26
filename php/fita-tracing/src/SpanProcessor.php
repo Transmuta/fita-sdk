@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FitaSh\Tracing;
 
 use FitaSh\Internal\Bridge;
+use FitaSh\Internal\Routine;
 use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\StatusCode;
 use OpenTelemetry\Context\ContextInterface;
@@ -31,6 +32,10 @@ use OpenTelemetry\SDK\Trace\SpanProcessorInterface;
  * request), to put the user and the variant on it. Spans created while the SDK itself is sending (an automatic curl
  * instrumentation, for example) are left out: the SDK's own sending does not become a span.
  *
+ * The routine nobody is behind (the health probe, a static file: `ignore_paths`, `ignore_static_assets`) is left out
+ * too, with everything it starts. The decision is taken when the request's span starts, and follows its descendants
+ * by span id, never by the trace id: a later request that brings the same one from outside is traced as usual.
+ *
  * A sampled trace goes out span by span. One that was not sampled (Fita's `Sampler` records everything and only
  * removes the `sampled` flag) waits here until the root span of this process ends, and is sent in full if any span had
  * an error; with no error, it is not sent. An error is the `ERROR` status, the `error.type` attribute, the `exception`
@@ -51,16 +56,20 @@ final class SpanProcessor implements SpanProcessorInterface
     public const HELD_TOTAL = 50000;
     public const HELD_SECONDS = 60.0;
     private const DECIDED = 10000;
+    private const MAX_IGNORED = 10000;
 
     /** The processor that the app (or `Tracing::start`) created last. */
     public static ?SpanProcessor $instance = null;
 
     public bool $enabled = true;
 
+    /** @var \WeakMap<object, SpanProcessor>|null whose each span is, by its context: with this processor added twice, it goes once */
+    private static ?\WeakMap $owners = null;
+
     /** @var array<string, ReadWriteSpanInterface> */
     private array $roots = [];
 
-    /** @var array<string, true> the spans created while the SDK was sending */
+    /** @var array<string, true> the spans left out: the SDK's own sending, the routine, and what each one started */
     private array $ignored = [];
 
     /** @var list<SpanDataInterface> */
@@ -107,14 +116,20 @@ final class SpanProcessor implements SpanProcessorInterface
             return;
         }
         try {
+            self::$owners ??= new \WeakMap();
+            self::$owners[$span->getContext()] = $this;
             $ctx = $span->getContext();
-            if (TracingBridge::$suppressing > 0) {
+            $parent = $span->getParentContext();
+            $local = !$parent->isValid() || $parent->isRemote();
+            if (TracingBridge::$suppressing > 0 || isset($this->ignored[$parent->getSpanId()]) || ($local && self::isRoutine($span))) {
+                // kept after it ends: what it started may still start others
                 $this->ignored[$ctx->getSpanId()] = true;
+                if (count($this->ignored) > self::MAX_IGNORED) {
+                    unset($this->ignored[array_key_first($this->ignored)]);
+                }
 
                 return;
             }
-            $parent = $span->getParentContext();
-            $local = !$parent->isValid() || $parent->isRemote();
             if (!$local && $span->getKind() !== SpanKind::KIND_SERVER) {
                 return;
             }
@@ -139,13 +154,14 @@ final class SpanProcessor implements SpanProcessorInterface
         try {
             $ctx = $span->getContext();
             if (isset($this->ignored[$ctx->getSpanId()])) {
-                unset($this->ignored[$ctx->getSpanId()]);
-
                 return;
             }
             $root = $this->roots[$ctx->getTraceId()] ?? null;
             if ($root !== null && $root->getContext()->getSpanId() === $ctx->getSpanId()) {
                 unset($this->roots[$ctx->getTraceId()]);
+            }
+            if ((self::$owners[$ctx] ?? $this) !== $this) {
+                return;
             }
             $data = $span->toSpanData();
             if ($ctx->isSampled()) {
@@ -160,6 +176,15 @@ final class SpanProcessor implements SpanProcessorInterface
         } catch (\Throwable) {
             // tracing never takes the app down: a span that could not be converted is left out
         }
+    }
+
+    /** Is it a request to the health probe, to the metrics or to a static file? */
+    private static function isRoutine(ReadWriteSpanInterface $span): bool
+    {
+        return $span->getKind() === SpanKind::KIND_SERVER && (Bridge::$sink?->routine() ?? new Routine())->covers(
+            $span->getAttribute('http.request.method') ?? $span->getAttribute('http.method'),
+            $span->getAttribute('url.path') ?? $span->getAttribute('http.target'),
+        );
     }
 
     /**
@@ -300,7 +325,7 @@ final class SpanProcessor implements SpanProcessorInterface
                 $resource['service.version'] = $r['release'];
             }
             $clean = \Closure::fromCallable([$sink, 'clean']);
-            $sink->sendSpans(Otlp::resourceSpans($batch, $resource, $clean));
+            $sink->sendSpans(Otlp::resourceSpans($batch, $resource, $clean, $sink->fullPaths()));
         } catch (\Throwable) {
             // the spans that could not be converted are lost, and the app carries on
         }
@@ -328,6 +353,7 @@ final class SpanProcessor implements SpanProcessorInterface
         $this->held = [];
         $this->heldCount = 0;
         $this->decided = [];
+        $this->ignored = [];
 
         return true;
     }

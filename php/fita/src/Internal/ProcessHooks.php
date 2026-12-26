@@ -53,9 +53,9 @@ final class ProcessHooks
             $this->memoryReserve = str_repeat('x', 32768);
         }
         if ($settings->flushOnExit) {
-            $this->hookShutdown($flusher, $settings->captureUncaught ? $recorder : null);
+            $this->hookShutdown($flusher, $recorder, $settings->captureUncaught);
             if ($mode === 'cli') {
-                $this->hookSigterm($flusher);
+                $this->hookSigterm($flusher, $recorder);
             }
         }
     }
@@ -90,7 +90,7 @@ final class ProcessHooks
                 return true;
             }
             if (!$silenced && !$this->removed) {
-                $this->guard->run('php', null, static fn () => $recorder->log(
+                $this->guard->run('php', null, static fn () => $recorder->line(
                     self::levelOf($errno),
                     $errstr,
                     ['file' => $errfile, 'line' => $errline, 'php_error' => self::errorName($errno)],
@@ -167,18 +167,19 @@ final class ProcessHooks
         };
     }
 
-    /** @param Recorder|null $recorder who sends the fatal error, if the app wants it */
-    private function hookShutdown(Flusher $flusher, ?Recorder $recorder): void
+    /** @param bool $fatal does the app want the fatal error sent? */
+    private function hookShutdown(Flusher $flusher, Recorder $recorder, bool $fatal): void
     {
-        $end = function () use ($flusher, $recorder): void {
+        $end = function () use ($flusher, $recorder, $fatal): void {
             if ($this->removed) {
                 return;
             }
             $this->memoryReserve = null;
-            $flusher->atShutdown(function () use ($recorder): void {
-                if ($recorder !== null) {
+            $flusher->atShutdown(function () use ($recorder, $fatal): void {
+                if ($fatal) {
                     $this->captureFatal($recorder);
                 }
+                $recorder->sayBurst();
             });
         };
         // A shutdown function registered from inside another goes to the end of the line: that way the send runs
@@ -195,7 +196,7 @@ final class ProcessHooks
      * raises the signal again with the default action, so that the process ends the way it would without the SDK.
      * With a handler from the app, that handler decides.
      */
-    private function hookSigterm(Flusher $flusher): void
+    private function hookSigterm(Flusher $flusher, Recorder $recorder): void
     {
         if (!function_exists('pcntl_signal') || !function_exists('pcntl_signal_get_handler')
             || !function_exists('pcntl_async_signals') || !function_exists('posix_kill') || !defined('SIGTERM')) {
@@ -206,7 +207,7 @@ final class ProcessHooks
                 return;
             }
             $async = pcntl_async_signals(true);
-            $handler = fn () => $this->guard->soon(static fn () => self::onTerm($flusher));
+            $handler = fn () => $this->guard->soon(static fn () => self::onTerm($flusher, $recorder));
             pcntl_signal(SIGTERM, $handler);
             $this->undo[] = static function () use ($handler, $async): void {
                 if (pcntl_signal_get_handler(SIGTERM) === $handler) {
@@ -219,10 +220,11 @@ final class ProcessHooks
         }
     }
 
-    private static function onTerm(Flusher $flusher): void
+    private static function onTerm(Flusher $flusher, Recorder $recorder): void
     {
         try {
             pcntl_signal(SIGTERM, SIG_DFL);
+            $recorder->sayBurst();
             $flusher->atSignal();
         } catch (\Throwable) {
             // the process dies from the signal anyway

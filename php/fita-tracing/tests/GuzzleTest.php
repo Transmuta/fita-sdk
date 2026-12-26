@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FitaSh\Tracing\Tests;
 
 use FitaSh\Client;
+use FitaSh\Tests\Support\Contract;
 use FitaSh\Tests\Support\FakeHttp;
 use FitaSh\Tracing\Guzzle;
 use FitaSh\Tracing\Targets;
@@ -18,12 +19,15 @@ use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use OpenTelemetry\API\Globals;
+use OpenTelemetry\API\Trace\SpanKind;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 
 /** The Guzzle middleware, against the real Guzzle (the one from require-dev), with MockHandler. */
 final class GuzzleTest extends TestCase
 {
+    use Contract;
+
     private const KEY = 'fita_br_sec_test1234567890';
 
     private FakeHttp $http;
@@ -35,8 +39,14 @@ final class GuzzleTest extends TestCase
     protected function setUp(): void
     {
         $this->http = new FakeHttp();
+        $this->start([]);
+    }
+
+    /** @param array<string, mixed> $options */
+    private function start(array $options): void
+    {
         $this->client = new Client(['http' => $this->http, 'mode' => 'cli', 'writer' => static fn () => null]);
-        $this->client->init(['key' => self::KEY, 'host' => 'http://127.0.0.1:9', 'cache_dir' => false, 'flush_on_exit' => false, 'php_errors' => false, 'capture_uncaught' => false]);
+        $this->client->init($options + ['key' => self::KEY, 'host' => 'http://127.0.0.1:9', 'cache_dir' => false, 'flush_on_exit' => false, 'php_errors' => false, 'capture_uncaught' => false]);
     }
 
     protected function tearDown(): void
@@ -181,6 +191,108 @@ final class GuzzleTest extends TestCase
         self::assertSame(200, $http->get('https://api.example.com/a')->getStatusCode());
         self::assertFalse($this->seen[0]->hasHeader('traceparent'));
         self::assertSame([], $this->spans());
+    }
+
+    public function testTheTargetsFollowTheContract(): void
+    {
+        $contract = self::load('targets.json');
+        foreach ($contract['cases'] as $case) {
+            self::assertSame($case['expected'], Targets::match(Targets::parse(self::patterns($case['targets'])), $case['url']), $case['name']);
+        }
+        self::assertTrue(Targets::match(['api.example.com:443'], 'https://api.example.com/'), 'the port of the scheme');
+    }
+
+    public function testWhereTheTargetsComeFromFollowsTheContract(): void
+    {
+        $log = (string) tempnam(sys_get_temp_dir(), 'fita');
+        $before = ini_set('error_log', $log);
+        try {
+            foreach (self::load('targets.json')['env'] as $case) {
+                file_put_contents($log, '');
+                putenv($case['env'] === null ? 'FITA_TRACE_PROPAGATION_TARGETS' : 'FITA_TRACE_PROPAGATION_TARGETS=' . $case['env']);
+                Tracing::shutdown();
+                $this->client->close();
+                Tracing::start(['trace_propagation_targets' => ['only.if.init.says.nothing']]);
+                $this->start($case['code'] === null ? ['trace_propagation_targets' => []] : ['trace_propagation_targets' => $case['code']]);
+                self::assertSame($case['expected'], Tracing::state()['targets'] ?? null, $case['name']);
+                self::assertSame($case['warns'] ?? false, str_contains((string) file_get_contents($log), 'traceparent target ignored'), $case['name']);
+            }
+            putenv('FITA_TRACE_PROPAGATION_TARGETS');
+            Tracing::shutdown();
+            $this->client->close();
+            Tracing::start(['trace_propagation_targets' => ['from.start']]);
+            self::assertSame(['from.start'], Tracing::state()['targets'] ?? null, 'before init');
+            $this->start([]);
+            self::assertSame(['from.start'], Tracing::state()['targets'] ?? null);
+        } finally {
+            putenv('FITA_TRACE_PROPAGATION_TARGETS');
+            ini_set('error_log', (string) $before);
+            unlink($log);
+        }
+    }
+
+    public function testTheAddressOfACallHidesWhatCanBeASecretInTheSpanAndInTheStep(): void
+    {
+        Tracing::start();
+        $http = $this->guzzle([new Response(200), new Response(201)]);
+        $this->client->withUser('u1', function () use ($http): void {
+            $http->post('https://hooks.slack.com/services/T0/B0/abc?token=abc&page=2');
+            $http->get('https://api.example.com/orders/7/3f2b8c1e-9a4d-4c2b-8e1f-0a9b7c6d5e4f');
+            $this->client->captureError(new \RuntimeException('broke'));
+        });
+        [$slack, $orders] = $this->spans();
+        self::assertSame('https://hooks.slack.com/[redacted]?token=[redacted]&page=2', $slack['attrs']['url.full']);
+        self::assertSame('https://api.example.com/orders/7/[redacted]', $orders['attrs']['url.full']);
+        self::assertSame([
+            ['method' => 'POST', 'url' => 'https://hooks.slack.com/[redacted]', 'status_code' => 200],
+            ['method' => 'GET', 'url' => 'https://api.example.com/orders/7/[redacted]', 'status_code' => 201],
+        ], $this->steps());
+    }
+
+    public function testTheWholePathWhenTheAppAsksAndTheOlderNames(): void
+    {
+        $path = '/bot123456:AAHsecret/sendMessage';
+        $call = static function () use ($path): void {
+            Globals::tracerProvider()->getTracer('curl')->spanBuilder('POST')->setSpanKind(SpanKind::KIND_CLIENT)
+                ->setAttributes(['http.url' => 'https://api.telegram.org' . $path, 'http.target' => $path . '?a=1', 'net.peer.name' => 'api.telegram.org'])->startSpan()->end();
+            Globals::tracerProvider()->getTracer('curl')->spanBuilder('GET')->setSpanKind(SpanKind::KIND_CLIENT)
+                ->setAttributes(['url.path' => $path, 'server.address' => 'api.telegram.org'])->startSpan()->end();
+        };
+        Tracing::start();
+        $call();
+        [$old, $new] = array_column($this->spans(), 'attrs');
+        self::assertSame(['https://api.telegram.org/[redacted]', '/[redacted]?a=1', '/[redacted]'], [$old['http.url'], $old['http.target'], $new['url.path']]);
+        $this->http->requests = [];
+        $this->start(['breadcrumbs' => ['full_paths' => true]]);
+        $call();
+        self::assertSame($path, $this->spans()[1]['attrs']['url.path']);
+    }
+
+    public function testWithoutTracingTheCallIsStillAStep(): void
+    {
+        $http = $this->guzzle([new Response(204), new ConnectException('down', new Request('GET', '/'))]);
+        $this->client->withUser('u1', function () use ($http): void {
+            $http->get('https://api.example.com/a?b=1');
+            try {
+                $http->get('https://api.example.com/b');
+                self::fail('the error belongs to the app');
+            } catch (ConnectException) {
+            }
+            $this->client->captureError(new \RuntimeException('broke'));
+        });
+        self::assertSame([], $this->spans());
+        self::assertSame([
+            ['method' => 'GET', 'url' => 'https://api.example.com/a', 'status_code' => 204],
+            ['method' => 'GET', 'url' => 'https://api.example.com/b'],
+        ], $this->steps());
+    }
+
+    /** @return list<array<string, mixed>> the calls among the last steps of the error that was sent */
+    private function steps(): array
+    {
+        $event = json_decode(explode("\n", (string) $this->http->to('/api/1/envelope/')[0]['body'])[2], true);
+
+        return array_column($event['breadcrumbs']['values'], 'data');
     }
 
     public function testTargetsMatchHostsSubdomainsPrefixesAndRegex(): void

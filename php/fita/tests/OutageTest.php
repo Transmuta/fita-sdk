@@ -73,6 +73,22 @@ final class OutageTest extends TestCase
         yield 'answers 429' => [429];
     }
 
+    public function testWithFitaSilentACallOfAWorkerWaitsForOneAnswerOnly(): void
+    {
+        $http = new FakeHttp();
+        $http->onRequest = function (): void {
+            $this->clock += 2.0;
+        };
+        $http->plan = ['/v1/logs' => array_fill(0, 9, ['status' => 0]), '/v1/flags/rules' => array_fill(0, 9, ['status' => 0])];
+        $client = new Client(['http' => $http, 'now' => fn (): float => $this->clock, 'mode' => 'cli', 'writer' => static fn () => null]);
+        $client->init(['key' => 'fita_br_sec_test1234567890', 'host' => 'http://127.0.0.1:9', 'release' => 'r1', 'cache_dir' => false, 'flush_on_exit' => false, 'php_errors' => false, 'capture_uncaught' => false, 'flags_interval' => 1]);
+        $client->info('one');
+        $this->clock += 1.5;
+        $before = count($http->requests);
+        $client->info('two');
+        self::assertSame(['/v1/logs'], array_map(static fn (array $r): mixed => parse_url($r['url'], PHP_URL_PATH), array_slice($http->requests, $before)));
+    }
+
     #[DataProvider('failures')]
     public function testOnlyOneRequestInEachWaitTouchesTheNetwork(int $status): void
     {

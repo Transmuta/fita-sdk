@@ -32,11 +32,14 @@ use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
  *   Messenger;
  * - attaches the authenticated user (the `getId()` of the token's user, never the identifier, which is
  *   usually the email) to the logs, errors and flags for the rest of the request;
+ * - an error carries its request's last steps, the method and the route's path with the `{parameters}`, never the
+ *   address;
  * - sends what was collected on `kernel.terminate`, after the response has been delivered, and at the end of
  *   each command and each Messenger message;
  * - measures the duration of each request (`http.server.request.duration`), by route (the path with the
  *   `{parameters}`, read from the router once, into the kernel's cache), method and status;
- * - with `fita-sh/fita-tracing`, the request becomes a trace, from the moment it arrived.
+ * - with `fita-sh/fita-tracing`, the request becomes a trace, from the moment it arrived, and a Messenger message
+ *   continues the trace of whoever sent it.
  *
  * This class extends Symfony's and is only loaded by it: the package does not depend on `symfony/*`, and
  * outside Symfony nothing here is read.
@@ -44,7 +47,11 @@ use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
 final class FitaBundle extends AbstractBundle
 {
     /** The `Fita::init` options that the config accepts. */
-    private const OPTIONS = ['key', 'host', 'region', 'service', 'env', 'release', 'log_level', 'sample_rate', 'batch', 'redact', 'cache_dir', 'metrics'];
+    private const OPTIONS = [
+        'key', 'host', 'region', 'service', 'env', 'release', 'log_level', 'sample_rate', 'batch', 'redact', 'cache_dir', 'metrics',
+        'flags_interval', 'burst', 'ignore_errors', 'breadcrumbs', 'keep_properties', 'ignore_paths', 'trace_routine',
+        'ignore_static_assets', 'trace_propagation_targets',
+    ];
 
     protected string $extensionAlias = 'fita';
 
@@ -67,11 +74,19 @@ final class FitaBundle extends AbstractBundle
                 ->variableNode('redact')->defaultNull()->end()
                 ->variableNode('cache_dir')->defaultNull()->end()
                 ->scalarNode('metrics')->defaultNull()->info('all (the default), app (only the ones from Fita::metric) or off')->end()
+                ->scalarNode('flags_interval')->defaultNull()->info('how often the flag rules are refreshed, in seconds: 30, from 1 to 3600')->end()
+                ->variableNode('burst')->defaultNull()->info('the cap on logs: { max: 10000, period: 5 }, or false')->end()
+                ->variableNode('ignore_errors')->defaultNull()->info('a list of pieces of the text, or { regex: "#...#" }')->end()
+                ->variableNode('breadcrumbs')->defaultNull()->info('the last steps in an error: true, false or { full_paths: true }')->end()
+                ->variableNode('keep_properties')->defaultNull()->info('the user properties that Fita::identify also sends')->end()
+                ->variableNode('ignore_paths')->defaultNull()->info('more paths, besides the health probe and the metrics scrape, out of traces and metrics')->end()
+                ->booleanNode('trace_routine')->defaultNull()->info('true keeps the health probe and the metrics scrape')->end()
+                ->booleanNode('ignore_static_assets')->defaultNull()->info('false keeps the static files')->end()
                 ->booleanNode('monolog')->defaultTrue()->info('the fita handler in the monolog config')->end()
                 ->booleanNode('errors')->defaultTrue()->end()
                 ->booleanNode('user')->defaultTrue()->info('the authenticated user (only getId())')->end()
                 ->booleanNode('tracing')->defaultTrue()->info('with fita-sh/fita-tracing, the request becomes a trace')->end()
-                ->arrayNode('trace_propagation_targets')->scalarPrototype()->end()->end()
+                ->variableNode('trace_propagation_targets')->defaultNull()->info('who receives the traceparent in outgoing calls: hosts, *.domain, the beginning of a URL')->end()
             ->end();
     }
 
@@ -102,7 +117,6 @@ final class FitaBundle extends AbstractBundle
         $builder->setParameter('fita.options', $options);
         $builder->setParameter('fita.tracing', [
             'enabled' => (bool) $config['tracing'],
-            'trace_propagation_targets' => array_values((array) $config['trace_propagation_targets']),
         ]);
         $container->services()
             ->set('fita.monolog_handler', Handler::class)
@@ -145,7 +159,6 @@ final class FitaBundle extends AbstractBundle
                 \FitaSh\Tracing\Tracing::start([
                     'request' => false,
                     'sample_rate' => isset($options['sample_rate']) && is_numeric($options['sample_rate']) ? (float) $options['sample_rate'] : null,
-                    'trace_propagation_targets' => (array) ($tracing['trace_propagation_targets'] ?? []),
                 ]);
             }
         } catch (\Throwable $error) {

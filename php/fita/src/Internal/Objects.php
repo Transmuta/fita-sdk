@@ -67,7 +67,7 @@ final class Objects
                 $stop = $bracket ? "\r\n" : ($closing !== null || $glued ? ",}] \r\n" : ",}])\r\n");
                 // the trailing space is not part of the value: `Login { Password = s3 }`
                 $size = strlen(rtrim(substr($text, $at, strcspn($text, $stop, $at)), ' '));
-                if ($size === 0) {
+                if ($size === 0 || !$policy->isSecretName((string) $m[1][0], Redact::bareValue(substr($text, $at, $size)))) {
                     continue;
                 }
                 $end = $at + $size;

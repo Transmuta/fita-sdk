@@ -64,9 +64,10 @@ final class Kernel extends BaseKernel
 
     protected function configureRoutes(RoutingConfigurator $routes): void
     {
-        foreach (['log', 'crash', 'handled', 'not_found', 'user', 'warning'] as $name) {
+        foreach (['log', 'crash', 'handled', 'not_found', 'user', 'warning', 'healthz'] as $name) {
             $routes->add($name, '/' . str_replace('_', '-', $name))->controller([Controller::class, $name]);
         }
+        $routes->add('refund', '/refunds/{id}')->controller([Controller::class, 'refund']);
         $routes->add('order', '/orders/{id}')->controller([Controller::class, 'order']);
     }
 }

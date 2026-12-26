@@ -71,6 +71,20 @@ Artisan::command('fita:job-sync', function () {
     FitaFailingJob::dispatch()->onConnection('sync');
 });
 
+// Two tasks of the scheduler in the same process, the second one failing.
+Artisan::command('fita:schedule', function () {
+    $schedule = app(Illuminate\Console\Scheduling\Schedule::class);
+    $schedule->call(function () {
+        FitaSh\Fita::client()->setRequestUser(42);
+        Log::info('in the first task');
+    })->everyMinute()->name('first');
+    $schedule->call(function () {
+        Log::info('in the second task');
+        throw new RuntimeException('broke in the task');
+    })->everyMinute()->description('second');
+    $this->call('schedule:run');
+});
+
 Artisan::command('fita:worker', function () {
     // the queue in the database (a sqlite of the test), and a real worker that takes one job and stops
     if (!Schema::hasTable('jobs')) {

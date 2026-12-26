@@ -23,6 +23,9 @@ namespace FitaSh\Internal;
  */
 final class Store
 {
+    /** How many times, 2 ms apart, the turn to write the maps is asked for. */
+    private const TURN_TRIES = 25;
+
     private bool $apcu;
     private ?string $dir = null;
     private string $scope;
@@ -236,13 +239,17 @@ final class Store
     }
 
     /**
-     * Writes the maps that changed, merging them with what another request wrote in the meantime. A race between two
-     * requests can lose a mark, and the cost is sending a repeated exposure, which Fita already counts only once.
+     * Writes the maps that changed, merging them with what another request wrote in the meantime, one request at a time.
+     * The wait for the turn is short: past it, a mark may be lost, and the cost is sending a repeated exposure, which
+     * Fita already counts only once.
      */
     public function persist(): void
     {
         if ($this->apcu || $this->fresh === []) {
             return;
+        }
+        for ($i = 0; $i < self::TURN_TRIES && !($turn = $this->lock('maps')); $i++) {
+            usleep(2000);
         }
         foreach ($this->fresh as $group => $entries) {
             $map = array_merge($this->loadMap($group), $entries);
@@ -254,6 +261,9 @@ final class Store
             $this->write('map-' . $group, $map, max(60, $longest));
         }
         $this->fresh = [];
+        if ($turn ?? false) {
+            $this->unlock('maps');
+        }
     }
 
     /** Takes the turn to do `$name` (fetching the rules, for example), without waiting. */

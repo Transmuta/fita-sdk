@@ -130,6 +130,19 @@ final class Spool
     }
 
     /**
+     * How many requests may go now, one queue at a time (`$lane`) or in all: after a failure, a single one finds out
+     * whether Fita is back. It holds for every queue when nobody answered, and only for its own when Fita did.
+     */
+    public function room(?string $lane, int $most): int
+    {
+        $waits = $lane === null
+            ? array_filter($this->gate(), static fn (array $s): bool => $s['silent'] && $s['backoff'] > 0)
+            : ($this->gate()[$lane]['backoff'] ?? 0) > 0;
+
+        return $waits ? 1 : $most;
+    }
+
+    /**
      * The send did not go out: schedules the next attempt. With no answer at all (`$lane` null), it holds for every
      * queue, because it is Fita that is not answering; with an answer (a 429), only for its own.
      */

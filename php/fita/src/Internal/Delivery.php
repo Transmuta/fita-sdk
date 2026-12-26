@@ -81,7 +81,8 @@ final class Delivery
      * batches. With `$wait`, waits for the next attempt, if it fits before the deadline. Returns `true` if the
      * queues were emptied.
      *
-     * With curl, the queues go out in parallel: each round takes the next batch of each one, and lasts as long
+     * With curl, the queues go out in parallel: each round takes the next batch of each one (of the errors, up to 20),
+     * and lasts as long
      * as the slowest request, not the sum of them all. Without it, one after another. Each queue follows its own
      * rules: the backoff after a failure (1 s, 2 s, 4 s… or the `Retry-After`), the rejection that is not
      * repeated, and the redirect treated as a rejection. The backoff holds for every process on this machine
@@ -115,18 +116,22 @@ final class Delivery
     private function next(float $now, bool $force, bool $together): array
     {
         $jobs = [];
+        // with Fita silent, or without curl, one request alone: one timeout, not the sum of them all
+        $alone = !$together || $this->spool->room(null, 2) === 1;
         $wake = INF;
         foreach ($this->lanes as $name => $lane) {
             if ($lane->size() > 0 && $now < $lane->wakeAt()) {
                 $wake = min($wake, $lane->wakeAt());
                 continue;
             }
-            $batch = $force || $lane->due($now) ? $lane->take() : null;
-            if ($batch === null) {
+            if (!$force && !$lane->due($now)) {
                 continue;
             }
-            $jobs[] = ['lane' => $name, 'body' => $batch[0], 'count' => $batch[1]];
-            if (!$together) {
+            $most = $alone || !$lane->together ? 1 : $this->spool->room($name, Lane::ERRORS_AT_ONCE);
+            foreach ($lane->take($most) as [$body, $count]) {
+                $jobs[] = ['lane' => $name, 'body' => $body, 'count' => $count];
+            }
+            if ($alone && $jobs !== []) {
                 break;
             }
         }
@@ -146,9 +151,9 @@ final class Delivery
         if (Api::nobodyAnswered($verdicts)) {
             $this->spool->failed(null, null, $now);
             $wake = 0.0;
-            foreach ($jobs as $job) {
-                $this->lanes[$job['lane']]->failed(null, $now);
-                $wake = max($wake, $this->lanes[$job['lane']]->wakeAt());
+            foreach (array_unique(array_column($jobs, 'lane')) as $name) {
+                $this->lanes[$name]->failed(null, $now);
+                $wake = max($wake, $this->lanes[$name]->wakeAt());
             }
             // the other queues wait too
             foreach ($this->lanes as $lane) {
@@ -157,17 +162,31 @@ final class Delivery
 
             return;
         }
-        foreach ($verdicts as $i => $verdict) {
-            ['lane' => $name, 'count' => $count] = $jobs[$i];
+        /** @var array<string, int> $kept how many items of each queue stay, from its start */
+        $kept = [];
+        /** @var array<string, float|null> $again the queues that try again, and the wait Fita asked for */
+        $again = [];
+        foreach ($jobs as $i => ['lane' => $name, 'count' => $count]) {
+            $verdict = $verdicts[$i];
+            $kept[$name] ??= 0;
             if ($verdict['retry']) {
-                $this->spool->failed($name, $verdict['after'], $now);
-                $this->lanes[$name]->failed($verdict['after'], $now);
+                $kept[$name] += $count;
+                $again[$name] = $verdict['after'] === null ? $again[$name] ?? null : max($verdict['after'], $again[$name] ?? 0.0);
                 continue;
             }
-            $this->spool->succeeded($name);
-            $this->lanes[$name]->settled($count, $now);
+            $this->lanes[$name]->remove($kept[$name], $count);
             if (!$verdict['ok']) {
                 $api->refused($name, $verdict['status'], $verdict['code']);
+            }
+        }
+        // the wait grows once per queue and round, not once per request that failed in it
+        foreach (array_keys($kept) as $name) {
+            if (array_key_exists($name, $again)) {
+                $this->spool->failed($name, $again[$name], $now);
+                $this->lanes[$name]->failed($again[$name], $now);
+            } else {
+                $this->spool->succeeded($name);
+                $this->lanes[$name]->settled($now);
             }
         }
     }

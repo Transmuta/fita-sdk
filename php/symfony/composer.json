@@ -10,6 +10,7 @@
         "guzzlehttp/guzzle": "^7.9",
         "symfony/console": "^6.4 || ^7.0 || ^8.0",
         "symfony/framework-bundle": "^6.4 || ^7.0 || ^8.0",
+        "symfony/messenger": "^6.4 || ^7.0 || ^8.0",
         "symfony/monolog-bundle": "^3.10 || ^4.0",
         "symfony/security-bundle": "^6.4 || ^7.0 || ^8.0"
     },

@@ -133,6 +133,11 @@ final class GuardTest extends TestCase
                 ($this->on)('error ' . ($error instanceof \Throwable ? $error->getMessage() : $error));
             }
 
+            public function span(string $name, callable $fn, array $attributes): mixed
+            {
+                return $fn();
+            }
+
             public function suppress(callable $fn): mixed
             {
                 ($this->on)('send');

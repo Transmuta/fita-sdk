@@ -7,7 +7,7 @@ namespace FitaSh\Tests\Support;
 /** The process's FITA_* variables, cleared before and after each test. */
 trait Env
 {
-    private const VARS = ['FITA_KEY', 'FITA_HOST', 'FITA_SERVICE', 'FITA_ENV', 'FITA_RELEASE', 'FITA_LOG_LEVEL', 'FITA_ENABLED', 'FITA_SAMPLE_RATE', 'FITA_REGION', 'FITA_METRICS', 'OTEL_SERVICE_NAME'];
+    private const VARS = ['FITA_KEY', 'FITA_HOST', 'FITA_SERVICE', 'FITA_ENV', 'FITA_RELEASE', 'FITA_LOG_LEVEL', 'FITA_ENABLED', 'FITA_SAMPLE_RATE', 'FITA_REGION', 'FITA_METRICS', 'FITA_IGNORE_PATHS', 'FITA_TRACE_ROUTINE', 'FITA_IGNORE_STATIC_ASSETS', 'FITA_TRACE_PROPAGATION_TARGETS', 'OTEL_SERVICE_NAME'];
 
     private ?string $cacheDir = null;
 

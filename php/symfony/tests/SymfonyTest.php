@@ -193,8 +193,25 @@ final class SymfonyTest extends TestCase
         // with fita-sh/fita-tracing installed, the request becomes the root span, with the code and the error
         $root = array_values(array_filter($this->spans(), static fn ($s) => $s['kind'] === 2))[0] ?? null;
         self::assertNotNull($root, 'the request span arrived');
-        self::assertSame(['GET', '/crash', '500', 2], [$root['name'], $root['attrs']['url.path'], $root['attrs']['http.response.status_code'], $root['status']['code']]);
+        self::assertSame(['GET /crash', '/crash', '500', 2], [$root['name'], $root['attrs']['http.route'], $root['attrs']['http.response.status_code'], $root['status']['code']]);
         self::assertSame($root['traceId'], $errors[0]['contexts']['trace']['trace_id']);
+    }
+
+    public function testTheErrorAndTheEventCarryTheTemplateOfTheRouteAndNeverTheAddress(): void
+    {
+        self::assertSame(500, $this->get('/refunds/88231?token=must-not-leak')['status']);
+        self::assertSame(['method' => 'GET', 'url' => '/refunds/{id}'], $this->errors()[0]['request']);
+        self::assertContains('about to break', array_column($this->errors()[0]['breadcrumbs']['values'], 'message'));
+        $event = json_decode($this->ingest->requests('/v1/events')[0]['body'], true)[0];
+        self::assertSame(['refund.asked', '/refunds/{id}'], [$event['name'], $event['path']]);
+        self::assertStringNotContainsString('88231', (string) json_encode([$this->errors(), $event]));
+    }
+
+    public function testTheHealthProbeIsNotATraceAndItsLogStillGoes(): void
+    {
+        self::assertSame(503, $this->get('/healthz')['status']);
+        self::assertSame([], $this->spans());
+        self::assertArrayHasKey('trace_id', array_values(array_filter($this->logs(), static fn ($l) => $l['message'] === 'health probed'))[0] ?? []);
     }
 
     public function testErrorTheAppSentAndRethrewGoesOnce(): void

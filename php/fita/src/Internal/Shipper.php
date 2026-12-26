@@ -16,9 +16,6 @@ namespace FitaSh\Internal;
  */
 final class Shipper
 {
-    /** How many requests go out in parallel in a round. */
-    private const TOGETHER = 8;
-
     public function __construct(private readonly Spool $spool, private readonly Clock $clock)
     {
     }
@@ -100,7 +97,7 @@ final class Shipper
      */
     private function round(Api $api, Delivery $shape, array &$queue, float $left): void
     {
-        $jobs = self::jobs($shape, $queue, $api->parallel());
+        $jobs = $this->jobs($shape, $queue, $api->parallel());
         $verdicts = $api->post($jobs, $left, $this->spool->failing());
         $now = $this->clock->now();
         $down = Api::nobodyAnswered($verdicts);
@@ -138,19 +135,20 @@ final class Shipper
     }
 
     /**
-     * The batches of a round, which are removed from `$queue`: one from each queue, and the slots left over for
-     * errors, which go one per request.
+     * The batches of a round, which are removed from `$queue`: one from each queue, and up to 20 errors, which go one
+     * per request.
      *
      * @param array<string, Pending> $queue
      * @return list<array{lane: string, body: string, items: list<string>}>
      */
-    private static function jobs(Delivery $shape, array &$queue, bool $together): array
+    private function jobs(Delivery $shape, array &$queue, bool $together): array
     {
         $jobs = [];
+        // with Fita silent, or without curl, one request alone: one timeout, not the sum of them all
+        $alone = !$together || $this->spool->room(null, 2) === 1;
         foreach (array_keys($queue) as $name) {
-            $room = $name === 'errors' ? self::TOGETHER - count($queue) + 1 : 1;
-            if (!$together) {
-                // one after another: with Fita silent, one timeout, not the sum of them all
+            $room = $name === 'errors' ? $this->spool->room($name, Lane::ERRORS_AT_ONCE) : 1;
+            if ($alone) {
                 $room = $jobs === [] ? 1 : 0;
             }
             for ($i = 0; $i < $room && $queue[$name]['items'] !== []; $i++) {

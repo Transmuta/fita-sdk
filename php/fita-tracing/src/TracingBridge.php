@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace FitaSh\Tracing;
 
+use FitaSh\Internal\DriverMessage;
 use FitaSh\Internal\Errors;
+use FitaSh\Internal\Promises;
 use FitaSh\Internal\TracingBridge as Contract;
 use OpenTelemetry\API\Trace\Span;
 use OpenTelemetry\API\Trace\SpanInterface;
 use OpenTelemetry\API\Trace\StatusCode;
+use OpenTelemetry\API\Trace\TracerInterface;
 
 /**
  * The link with the main package: which span is active, the flag, the user and the error, and the SDK's sending outside
@@ -22,7 +25,7 @@ final class TracingBridge implements Contract
     public static int $suppressing = 0;
 
     /** @param \Closure(bool): void $onFlush */
-    public function __construct(private readonly SpanProcessor $processor, private readonly \Closure $onFlush)
+    public function __construct(private readonly SpanProcessor $processor, private readonly TracerInterface $tracer, private readonly \Closure $onFlush)
     {
     }
 
@@ -80,17 +83,59 @@ final class TracingBridge implements Contract
     {
         try {
             if ($error instanceof \Throwable) {
+                $message = DriverMessage::of($error);
                 $span->addEvent('exception', [
                     'exception.type' => get_class($error),
-                    'exception.message' => $error->getMessage(),
+                    'exception.message' => $message,
                     'exception.stacktrace' => Errors::stackText($error),
                 ]);
-                $span->setStatus(StatusCode::STATUS_ERROR, $error->getMessage());
+                $span->setStatus(StatusCode::STATUS_ERROR, $message);
             } else {
                 $span->setStatus(StatusCode::STATUS_ERROR, is_string($error) ? $error : null);
             }
         } catch (\Throwable) {
             // the error has already gone to Fita: only the mark on the span is lost
+        }
+    }
+
+    public function span(string $name, callable $fn, array $attributes): mixed
+    {
+        $scope = null;
+        try {
+            $span = $this->tracer->spanBuilder($name !== '' ? $name : 'span')->setAttributes($attributes)->startSpan();
+            $scope = $span->activate();
+        } catch (\Throwable) {
+            // the work runs without its span
+            return $fn();
+        }
+        try {
+            $result = $fn();
+        } catch (\Throwable $error) {
+            self::fail($span, $error);
+            self::close($span);
+
+            throw $error;
+        } finally {
+            try {
+                $scope->detach();
+            } catch (\Throwable) {
+                // the span around stays as OpenTelemetry left it
+            }
+        }
+        Promises::follow($result, static fn () => self::close($span), static function (mixed $reason) use ($span): void {
+            self::fail($span, $reason);
+            self::close($span);
+        });
+
+        return $result;
+    }
+
+    private static function close(SpanInterface $span): void
+    {
+        try {
+            $span->end();
+        } catch (\Throwable) {
+            // the work is already done
         }
     }
 

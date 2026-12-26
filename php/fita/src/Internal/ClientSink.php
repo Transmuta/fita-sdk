@@ -41,4 +41,24 @@ final class ClientSink implements SpanSink
     {
         return $this->client->resource();
     }
+
+    public function routine(): Routine
+    {
+        return $this->client->routine();
+    }
+
+    public function fullPaths(): bool
+    {
+        return $this->client->fullPaths();
+    }
+
+    public function propagationTargets(): mixed
+    {
+        return $this->client->propagationTargets();
+    }
+
+    public function outgoing(string $method, string $url): ?\Closure
+    {
+        return $this->client->outgoing($method, $url);
+    }
 }

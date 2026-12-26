@@ -9,10 +9,20 @@ use FitaSh\Internal\Bridge;
 use FitaSh\Tests\Support\FakeHttp;
 use FitaSh\Tests\Support\Ingest;
 use FitaSh\Tests\Support\Php;
+use FitaSh\Tracing\Guzzle;
 use FitaSh\Tracing\Tracing;
+use FitaSh\Tracing\Work;
+use GuzzleHttp\Client as HttpClient;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\Response;
 use OpenTelemetry\API\Globals;
+use OpenTelemetry\API\Instrumentation\Configurator;
 use OpenTelemetry\API\Trace\Span;
+use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\StatusCode;
+use OpenTelemetry\API\Trace\TracerInterface;
+use OpenTelemetry\API\Trace\TracerProviderInterface;
 use PHPUnit\Framework\TestCase;
 
 final class TracingTest extends TestCase
@@ -182,6 +192,11 @@ final class TracingTest extends TestCase
                 throw new \Error('fault');
             }
 
+            public function span(string $name, callable $fn, array $attributes): mixed
+            {
+                return $fn();
+            }
+
             public function suppress(callable $fn): mixed
             {
                 throw new \Error('fault');
@@ -204,6 +219,43 @@ final class TracingTest extends TestCase
         self::assertFalse(Span::getCurrent()->isRecording());
     }
 
+    public function testABrokenOpenTelemetryOfTheAppDoesNotStopTheWork(): void
+    {
+        Tracing::shutdown();
+        $broken = new class () implements TracerProviderInterface {
+            public function getTracer(string $name, ?string $version = null, ?string $schemaUrl = null, iterable $attributes = []): TracerInterface
+            {
+                return new class () implements TracerInterface {
+                    public function spanBuilder(string $spanName): never
+                    {
+                        throw new \Error('fault');
+                    }
+
+                    public function isEnabled(): bool
+                    {
+                        return true;
+                    }
+                };
+            }
+        };
+        $scope = Configurator::create()->withTracerProvider($broken)->activate();
+        try {
+            Tracing::start();
+            self::assertSame(1, Tracing::request(['REQUEST_METHOD' => 'GET'], static fn (): int => 1));
+            self::assertSame(2, $this->client->span('ours', static fn (): int => 2));
+            self::assertNull(Work::start('job', SpanKind::KIND_CONSUMER, []));
+            Tracing::startRequest(['REQUEST_METHOD' => 'GET']);
+            Tracing::status(200);
+            Tracing::endRequest();
+            $stack = new HandlerStack(static fn () => Create::promiseFor(new Response(204)));
+            $stack->push(Guzzle::middleware(['*']));
+            self::assertSame(204, (new HttpClient(['handler' => $stack]))->get('http://127.0.0.1/')->getStatusCode());
+        } finally {
+            $scope->detach();
+        }
+        self::assertSame([], $this->spans());
+    }
+
     public function testAppWithItsOwnProviderAddsTheFitaProcessor(): void
     {
         $ingest = new Ingest();
@@ -215,6 +267,7 @@ final class TracingTest extends TestCase
         self::assertSame(1, $got['app_exporter'], 'the exporter of the app keeps receiving');
         $traces = $ingest->requests('/v1/traces');
         self::assertNotEmpty($traces);
+        self::assertSame(1, substr_count(implode('', array_column($traces, 'body')), '"spanId"'), 'each span goes once');
         self::assertStringContainsString($got['trace'], $traces[0]['body']);
         self::assertSame($got['trace'], json_decode($ingest->requests('/v1/logs')[0]['body'], true)[0]['trace_id']);
     }

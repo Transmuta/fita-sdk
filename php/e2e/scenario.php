@@ -59,6 +59,7 @@ $call = static function (string $path) use ($context, $port, $log, &$problems): 
     return $status;
 };
 $expect('the request answered', $call('/v1/checkout?token=must-not-leak'), 502);
+$expect('the health probe answered', $call('/healthz'), 503);
 $expect('the request without an error answered', $call('/v1/stock'), 200);
 proc_terminate($server);
 proc_close($server);

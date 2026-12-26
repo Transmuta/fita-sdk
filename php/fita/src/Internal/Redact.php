@@ -9,17 +9,20 @@ namespace FitaSh\Internal;
  *
  * Every log, error, event and span goes through here before entering the queue. Two layers:
  *
- * - **always redacted**, with no option to turn it off: password, secret, token, API key, private key,
- *   credential, `authorization`, cookie and CSRF, by field name; and, in every text, `Bearer …`, a JWT, the
- *   value of a URL parameter with a secret name (`?token=…`) and the field with a secret name in an object the
- *   app turned into text (`Objects`);
- * - **redacted by default, you choose**: CPF, CNPJ (Brazilian tax ids), card and CVV, by field name and by
- *   format in every text (a card that passes Luhn, CPF and CNPJ with the right check digits). `allow` lets an
- *   exact name through, and `patterns => false` turns off the search by format.
+ * - **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF,
+ *   anywhere in the field name; and, in every text, `Bearer …`, a JWT, the value of a URL parameter with a secret
+ *   name (`?token=…`) and the field with a secret name in an object the app turned into text (`Objects`). No
+ *   option lets `Bearer …` and a JWT through;
+ * - **personal data**: CPF, CNPJ (Brazilian tax ids), card and CVV, as a whole word of the field name and by
+ *   format in every text (a card that passes Luhn, CPF and CNPJ with the right check digits). `patterns => false`
+ *   turns off the search by format.
+ *
+ * What cannot be a secret stays: `true`, `false` and a count of tokens (`prompt_tokens: 812`). And `allow` lets any
+ * exact name through, credentials included, with a warning.
  *
  * Names are compared without case and without `-` and `_` (`accessToken`, `X-Api-Key`, `user_password`). And
  * size has a cap: text up to 32,768 characters, 10 levels, 200 fields per object and 100 items per list. In a
- * log, the 200 are the app's fields: the SDK's own are never cut. The rules are the ones in
+ * log, the 200 are the app's fields: the SDK's own are never cut. The rules are version 2 of
  * `contract/redact.json`.
  *
  * @internal
@@ -32,14 +35,17 @@ final class Redact
     public const MAX_KEYS = 200;
     public const MAX_ITEMS = 100;
 
-    /** The names that are never sent: no option removes any of them. The words in Portuguese are part of the rule. */
-    private const ALWAYS = [
+    /** The names of credentials, anywhere in the field name. The words in Portuguese are part of the rule. */
+    private const CREDENTIALS = [
         'senha', 'password', 'passwd', 'secret', 'token', 'apikey', 'privatekey', 'credential',
         'authorization', 'cookie', 'csrf', 'xsrf',
     ];
 
-    /** The names redacted by default, which can be let through with `allow`. */
-    private const BY_DEFAULT = ['cartao', 'card', 'cvv', 'cpf', 'cnpj'];
+    /**
+     * The names of personal data, as a whole word of the field name: `card_number` and `cardNumber`, and not
+     * `discard`. The last three are the ones people write together.
+     */
+    private const PERSONAL = '/\A(?:cart(?:ao|oes)|cards?|cvvs?|cpfs?|cnpjs?|creditcards?|debitcards?|cardnumbers?)\z/';
 
     /**
      * The ids the SDK itself sets (the trace's and the error event's) go through untouched, if they have the exact
@@ -90,8 +96,17 @@ final class Redact
     /** @var array<string, true> */
     private array $allowed = [];
 
-    /** @var list<string> what `allow` tried to let through and could not */
-    public array $refused = [];
+    /** What a field name says by itself. */
+    private const NEVER = 0;
+    private const BY_VALUE = 1;
+    private const ALWAYS = 2;
+    private const MAX_NAMES = 1000;
+
+    /** @var array<string, int> the names already looked at: an app repeats the same ones in every log */
+    private array $names = [];
+
+    /** @var list<string> the credentials' names in `allow`: the app chose to send them, and the SDK warns */
+    public array $released = [];
 
     public bool $patterns;
 
@@ -128,10 +143,9 @@ final class Redact
             if ($n === '') {
                 continue;
             }
-            if (self::always($n)) {
-                $this->refused[] = $name;
-            } else {
-                $this->allowed[$n] = true;
+            $this->allowed[$n] = true;
+            if (self::isCredential($n)) {
+                $this->released[] = $name;
             }
         }
         $this->patterns = ($option['patterns'] ?? true) !== false;
@@ -143,10 +157,9 @@ final class Redact
         return (string) preg_replace('/[^a-z0-9]/', '', strtolower($name));
     }
 
-    /** Is this (already normalized) name one that no option lets through? */
-    private static function always(string $normalized): bool
+    private static function isCredential(string $normalized): bool
     {
-        foreach (self::ALWAYS as $item) {
+        foreach (self::CREDENTIALS as $item) {
             if (str_contains($normalized, $item)) {
                 return true;
             }
@@ -155,23 +168,49 @@ final class Redact
         return false;
     }
 
-    /** Must the value of a field with this name stay in the app? */
-    public function isSecretName(string $name): bool
+    /**
+     * The words of a name: `cardNumber`, `CPFCliente` and `user.card_2` have `card`, `cpf` and `card`.
+     *
+     * @return list<string>
+     */
+    private static function words(string $name): array
     {
-        $n = self::normalize($name);
-        if (self::always($n)) {
+        $split = (string) preg_replace(['/([a-z])([A-Z])/', '/([A-Z])([A-Z][a-z])/'], '$1 $2', $name);
+
+        return preg_split('/[^a-z]+/', strtolower($split)) ?: [];
+    }
+
+    /**
+     * Can the value not be a secret? `hasPassword: true`, and a count: a number under `tokens`, in the plural, with
+     * nothing else of a credential in the name. Any other number may be one (`reset_token: 482913`).
+     *
+     * @param \Closure(string): bool $isSecret
+     */
+    private static function harmless(string $name, mixed $value, \Closure $isSecret): bool
+    {
+        if (is_bool($value)) {
             return true;
         }
-        if (isset($this->allowed[$n])) {
+        if (!is_int($value) && !is_float($value)) {
             return false;
         }
-        foreach (self::BY_DEFAULT as $item) {
-            if (str_contains($n, $item)) {
-                return true;
-            }
+        $words = self::words($name);
+        $rest = array_diff($words, ['tokens']);
+
+        return count($rest) < count($words) && !$isSecret(implode('', $rest));
+    }
+
+    /**
+     * What the app chose comes first: the name it lets through, and the one it hides whatever the value. `null` when
+     * it chose nothing about this name.
+     */
+    private function chosen(string $name, string $normalized): ?bool
+    {
+        if (isset($this->allowed[$normalized])) {
+            return false;
         }
         foreach ($this->added as $item) {
-            if (str_contains($n, $item)) {
+            if (str_contains($normalized, $item)) {
                 return true;
             }
         }
@@ -181,7 +220,49 @@ final class Redact
             }
         }
 
-        return false;
+        return null;
+    }
+
+    /** Must the value of a field with this name stay in the app? Without the value, the name alone decides. */
+    public function isSecretName(string $name, mixed $value = null): bool
+    {
+        $known = $this->names[$name] ?? null;
+        if ($known === null) {
+            $n = self::normalize($name);
+            $known = match ($this->chosen($name, $n)) {
+                true => self::ALWAYS,
+                false => self::NEVER,
+                null => self::isCredential($n) || preg_grep(self::PERSONAL, self::words($name)) !== [] ? self::BY_VALUE : self::NEVER,
+            };
+            if (count($this->names) < self::MAX_NAMES && strlen($name) <= 100) {
+                $this->names[$name] = $known;
+            }
+        }
+
+        return $known === self::ALWAYS || ($known === self::BY_VALUE && !self::harmless($name, $value, self::isCredential(...)));
+    }
+
+    /** The same for a parameter in a text (`?code=…`), whose list of names is longer. */
+    private function isSecretParam(string $name, string $value): bool
+    {
+        $secret = static fn (string $name): bool => preg_match(self::SECRET_WORD, $name) === 1;
+
+        return $secret($name) && ($this->chosen($name, self::normalize($name)) ?? !self::harmless($name, self::bareValue($value), $secret));
+    }
+
+    /**
+     * What a value written with no quotes is: `true` and `false` (`True`, in Python), a number, or the text itself.
+     * What comes after it in a sentence or closes the object (`500,`, `500}`) is not part of it.
+     */
+    public static function bareValue(string $text): bool|float|string
+    {
+        $value = rtrim($text, ',;)}]');
+        $lower = strtolower($value);
+        if ($lower === 'true' || $lower === 'false') {
+            return $lower === 'true';
+        }
+
+        return preg_match('/\A-?\d+(?:\.\d+)?\z/', $value) === 1 ? (float) $value : $text;
     }
 
     /** The text up to the cap, with an ellipsis when it goes over. */
@@ -207,7 +288,7 @@ final class Redact
     }
 
     /** The text with the value of each parameter with a secret name redacted. */
-    private static function hideParams(string $text): string
+    private function hideParams(string $text): string
     {
         $out = '';
         $start = $at = 0;
@@ -216,9 +297,13 @@ final class Redact
             if (isset($m[2]) || preg_match(self::SECRET_WORD, $m[1][0]) !== 1) {
                 continue;
             }
+            $size = strcspn($text, "&#\"' \t\n\r\v\f", $at);
+            if (!$this->isSecretParam($m[1][0], substr($text, $at, $size))) {
+                continue;
+            }
             $out .= substr($text, $start, $at - $start) . self::REDACTED;
             // the separator of the next one is not part of the value
-            $start = $at = $at + strcspn($text, "&#\"' \t\n\r\v\f", $at);
+            $start = $at = $at + $size;
         }
 
         // a search that failed halfway does not let through what it did not look at
@@ -254,7 +339,7 @@ final class Redact
             $out = Documents::hide($out, self::REDACTED) ?? self::REDACTED;
         }
 
-        return str_contains($out, '=') ? self::hideParams($out) : $out;
+        return str_contains($out, '=') ? $this->hideParams($out) : $out;
     }
 
     /**
@@ -337,7 +422,7 @@ final class Redact
                 if (--$budget <= 0) {
                     return;
                 }
-                $this->secretValues($v, $secret || (is_string($k) && $this->isSecretName($k)), $depth + 1, $out, $budget);
+                $this->secretValues($v, $secret || (is_string($k) && $this->isSecretName($k, $v)), $depth + 1, $out, $budget);
             }
 
             return;
@@ -483,11 +568,7 @@ final class Redact
                 return $v->name;
             }
             if ($v instanceof \Throwable) {
-                return $this->walk([
-                    'name' => get_class($v),
-                    'message' => $v->getMessage(),
-                    'stack' => Errors::stackText($v),
-                ], $depth, $seen);
+                return $this->walk(Errors::plain($v), $depth, $seen);
             }
             if ($v instanceof \JsonSerializable) {
                 return $this->walk($v->jsonSerialize(), $depth, $seen);
@@ -539,7 +620,7 @@ final class Redact
                 $key = '_' . $key;
                 $key = str_replace("\0", '', $key);
             }
-            $clean = $this->isSecretName($key) ? self::REDACTED : $this->walk($val, $depth + 1, $seen);
+            $clean = $this->isSecretName($key, $val) ? self::REDACTED : $this->walk($val, $depth + 1, $seen);
             if (!$clean instanceof Missing) {
                 // the name is the app's text just as much as the value
                 $out->{$this->text($key)} = $clean;

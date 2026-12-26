@@ -44,6 +44,7 @@ final class SettingsTest extends TestCase
         ]);
         $client->init($options + [
             'key' => self::KEY,
+            'release' => 'abc123',
             'cache_dir' => $this->cacheDir,
             'flush_on_exit' => false,
             'php_errors' => false,
