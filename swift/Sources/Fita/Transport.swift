@@ -29,7 +29,19 @@ protocol Transport: Sendable {
 /// key does not go to another address) and with a timeout of 10 s.
 final class URLSessionTransport: NSObject, Transport, URLSessionTaskDelegate, @unchecked Sendable {
     private let timeout: TimeInterval
-    private lazy var session: URLSession = {
+    private let created = Locked<URLSession?>(nil)
+
+    /// Built on the first request, by whichever queue gets here first.
+    private var session: URLSession {
+        created.withLock { session in
+            if let session { return session }
+            let new = build()
+            session = new
+            return new
+        }
+    }
+
+    private func build() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -37,11 +49,12 @@ final class URLSessionTransport: NSObject, Transport, URLSessionTaskDelegate, @u
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout * 3
-        configuration.httpMaximumConnectionsPerHost = 2
+        // the errors go up to 4 at once, and must not hold the logs, the events and the flags
+        configuration.httpMaximumConnectionsPerHost = Lane.errorsAtOnce + 3
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         return URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
-    }()
+    }
 
     init(timeout: TimeInterval = 10) {
         self.timeout = timeout

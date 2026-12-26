@@ -72,7 +72,8 @@ public struct FitaLogHandler: LogHandler {
     static func plain(_ value: Logger.Metadata.Value) -> Any {
         switch value {
         case .string(let text): return text
-        case .stringConvertible(let item): return item.description
+        // the text of an `NSError` is its whole `userInfo`: Fita writes the error its own way
+        case .stringConvertible(let item): return item is any Error ? item : item.description
         case .array(let items): return items.map(plain)
         case .dictionary(let map): return map.mapValues(plain)
         }

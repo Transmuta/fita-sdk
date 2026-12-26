@@ -2,17 +2,17 @@ import Foundation
 
 /// What to hide besides what never leaves the app (the `redact` option of `Fita.start`).
 ///
-/// Two layers, as in Sentry: password, secret, token, API key, private key, credential, `authorization`, cookie
-/// and CSRF are **always** hidden, by the field name, and no option releases them. CPF, CNPJ, card and CVV are
-/// hidden **by default**, by the name and by the format in any text (a card that passes Luhn, a CPF and a CNPJ
-/// with the right check digits); `allow` releases an exact name, and `patterns: false` turns off the search by
-/// format.
+/// Two layers: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF, anywhere
+/// in the field name; and CPF, CNPJ, card and CVV, as a whole word of the name (`card_number`, and not `discard`) and
+/// by the format in any text (a card that passes Luhn, a CPF and a CNPJ with the right check digits). What cannot be
+/// a secret stays: `true`, `false` and a count of tokens (`prompt_tokens: 812`). `allow` releases any exact name, and
+/// `patterns: false` turns off the search by format; `Bearer …` and a JWT never go out.
 public struct FitaRedact: Sendable {
     /// Extra fields to hide: the name contains the text, ignoring case, `-` and `_`.
     public var fields: [String]
     /// Extra fields to hide, by a regular expression on the name.
     public var expressions: [String]
-    /// Exact names that may pass, among the ones hidden by default. The ones that never go out do not pass.
+    /// Exact names that may pass, credentials included: the value goes out in the clear, and the SDK warns.
     public var allow: [String]
     /// Looks for CPF, CNPJ and cards in any text. On by default.
     public var patterns: Bool
@@ -27,75 +27,128 @@ public struct FitaRedact: Sendable {
 }
 
 /// The redaction of what leaves the app, the same in every Fita SDK (`contract/redact.json`).
-struct Redact: @unchecked Sendable {
+struct Redact: Sendable {
     static let redacted = "[redacted]"
     static let maxString = 32 * 1024
     static let maxDepth = 10
     static let maxKeys = 200
     static let maxItems = 100
 
-    /// The names that never go out: no option removes one of them.
-    private static let always = [
+    /// The names of credentials, which count anywhere in the field name (`accesstoken`).
+    private static let credentials = [
         "senha", "password", "passwd", "secret", "token", "apikey", "privatekey", "credential",
         "authorization", "cookie", "csrf", "xsrf",
-    ]
-    /// The names hidden by default, which the app can release with `allow`.
-    private static let byDefault = ["cartao", "card", "cvv", "cpf", "cnpj"]
+    ].map(Word.init)
+    /// The names of personal data, which count as a whole word of the field name. The last three are the ones people
+    /// write together.
+    private static let personal: Set<String> = Set(
+        ["cartao", "card", "cvv", "cpf", "cnpj", "creditcard", "debitcard", "cardnumber"].flatMap { [$0, $0 + "s"] } + ["cartoes"])
+
+    /// What every one of them has: the names without any of these need no splitting into words.
+    private static let personalStems = ["cartao", "cartoes", "card", "cvv", "cpf", "cnpj"].map(Word.init)
 
     let patterns: Bool
-    /// The names in `allow` that were ignored, because they are among the ones that never go out.
-    let refused: [String]
-    /// The `redact` expressions that do not compile, and for that reason were left out.
-    let invalid: [String]
-    private let added: [String]
-    private let expressions: [NSRegularExpression]
+    let expressions: Expressions
+    /// The names in `allow` that are a credential's: the app chose to send them, and the SDK warns.
+    let released: [String]
+    private let added: [Word]
     private let allowed: Set<String>
 
     init(_ options: FitaRedact = FitaRedact()) {
         patterns = options.patterns
-        added = options.fields.map(Redact.normalize).filter { !$0.isEmpty }
-        var compiled: [NSRegularExpression] = []
-        var invalid: [String] = []
-        for source in options.expressions {
-            if let regex = try? NSRegularExpression(pattern: source) {
-                compiled.append(regex)
-            } else {
-                invalid.append(source)
-            }
-        }
-        expressions = compiled
-        self.invalid = invalid
+        added = options.fields.map(Redact.normalize).filter { !$0.isEmpty }.map(Word.init)
+        expressions = Expressions(options.expressions)
         var allowed = Set<String>()
-        var refused: [String] = []
+        var released: [String] = []
         for name in options.allow {
             let n = Redact.normalize(name)
             if n.isEmpty { continue }
-            if Redact.isAlways(n) { refused.append(name) } else { allowed.insert(n) }
+            allowed.insert(n)
+            if Redact.isCredential(n) { released.append(name) }
         }
         self.allowed = allowed
-        self.refused = refused
+        self.released = released
     }
 
     /// The name without case and only with letters and digits (`X-Api-Key` becomes `xapikey`).
     static func normalize(_ name: String) -> String {
-        String(
+        // almost every name is ASCII, and this runs for each field of each log
+        if name.utf8.allSatisfy({ $0 < 0x80 }) {
+            let kept = name.utf8.lazy.filter { Ascii.isSmall($0) || Ascii.isCapital($0) || Ascii.isDigit($0) }
+            return String(decoding: kept.map { Ascii.isCapital($0) ? $0 | 0x20 : $0 }, as: UTF8.self)
+        }
+        return String(
             String.UnicodeScalarView(
                 name.lowercased().unicodeScalars.filter {
                     ("a"..."z").contains($0) || ("0"..."9").contains($0)
                 }))
     }
 
-    private static func isAlways(_ normalized: String) -> Bool {
-        always.contains { normalized.contains($0) }
+    private static func isCredential(_ normalized: String) -> Bool {
+        credentials.contains { $0.isIn(normalized) }
     }
 
-    func isSecretName(_ name: String) -> Bool {
+    private static func isPersonal(_ name: String, _ normalized: String) -> Bool {
+        // splitting into words costs, and almost no name gets this far
+        guard personalStems.contains(where: { $0.isIn(normalized) }) else { return false }
+        return words(name).contains(where: personal.contains)
+    }
+
+    /// The words of a name, in lowercase: `cardNumber`, `CPFCliente` and `user.card_2` have `card`, `cpf` and `card`.
+    private static func words(_ name: String) -> [String] {
+        let bytes = Array(name.utf8)
+        var words: [String] = []
+        var word: [UInt8] = []
+        for (i, byte) in bytes.enumerated() {
+            let capital = Ascii.isCapital(byte)
+            // a capital starts a word after a small letter, and closes an acronym before one
+            let starts = capital && i > 0 && (Ascii.isSmall(bytes[i - 1]) || (i + 1 < bytes.count && Ascii.isSmall(bytes[i + 1])))
+            if starts || !(capital || Ascii.isSmall(byte)), !word.isEmpty {
+                words.append(String(decoding: word, as: UTF8.self))
+                word = []
+            }
+            if capital || Ascii.isSmall(byte) { word.append(byte | 0x20) }
+        }
+        if !word.isEmpty { words.append(String(decoding: word, as: UTF8.self)) }
+        return words
+    }
+
+    /// Whether the value cannot be a secret: `hasPassword: true`, and a count, which is a number under `tokens`, in the
+    /// plural, with nothing else of a credential in the name. Any other number may be one (`reset_token: 482913`).
+    private static func isHarmless(_ name: String, _ value: JSON?, _ isSecret: (String) -> Bool) -> Bool {
+        guard let value else { return false }
+        if case .bool = value { return true }
+        guard value.number != nil else { return false }
+        let all = words(name)
+        let rest = all.filter { $0 != "tokens" }
+        return rest.count < all.count && !isSecret(rest.joined())
+    }
+
+    /// What the app chose, which comes first: the name it lets through, and the one it hides whatever the value.
+    private func chosen(_ name: String, _ normalized: String) -> Bool? {
+        if allowed.contains(normalized) { return false }
+        if added.contains(where: { $0.isIn(normalized) }) { return true }
+        return expressions.match(name) ? true : nil
+    }
+
+    /// Whether the value is hidden by the field name. Without the value, or with a text, the name alone decides.
+    func isSecretName(_ name: String, _ value: JSON? = nil) -> Bool {
         let n = Redact.normalize(name)
-        if Redact.isAlways(n) { return true }
-        if allowed.contains(n) { return false }
-        if Redact.byDefault.contains(where: { n.contains($0) }) || added.contains(where: { n.contains($0) }) { return true }
-        let range = NSRange(name.startIndex..., in: name)
-        return expressions.contains { $0.firstMatch(in: name, range: range) != nil }
+        if let chosen = chosen(name, n) { return chosen }
+        guard Redact.isCredential(n) || Redact.isPersonal(name, n) else { return false }
+        return !Redact.isHarmless(name, value, Redact.isCredential)
+    }
+
+    /// The same for a parameter in a text (`?code=…`), whose list of names is longer.
+    private func isSecretParam(_ name: String, _ value: String) -> Bool {
+        guard Redact.hasSecretWord(name) else { return false }
+        if let chosen = chosen(name, Redact.normalize(name)) { return chosen }
+        return !Redact.isHarmless(name, ObjectText.bareValue(value), Redact.hasSecretWord)
+    }
+
+    private static func hasSecretWord(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return secretWords.contains { $0.isIn(name) }
     }
 
     // MARK: - The text
@@ -119,7 +172,7 @@ struct Redact: @unchecked Sendable {
     private static let param = compile("(?:^|[?&;\\s])([A-Za-z0-9_-]*)=")
     private static let secretWords = [
         "token", "key", "senha", "secret", "password", "passwd", "code", "signature", "sig", "auth",
-    ]
+    ].map(Word.init)
     // The value that has already been redacted as an object's field: it is in quotes, or it is a whole [redacted].
     // Without this, `{id=7, senha=x, nome=Ana}` would lose the comma.
     private static let alreadyHidden = compile("\\\\*[\"']|\\[redacted\\](?=[,}\\])\"'\\s&#]|$)")
@@ -136,25 +189,58 @@ struct Redact: @unchecked Sendable {
         "(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*)"
     )
 
-    /// The text without credentials (`Bearer`, a JWT, the field of an object written in the text and the parameter with
-    /// a secret's name), always, and without cards, CPF and CNPJ when `patterns` is on. The order matters: a document
+    /// The text without credentials (`Bearer` and a JWT, always; the field of an object written in the text and the
+    /// parameter with a secret's name), and without cards, CPF and CNPJ when `patterns` is on. The order matters: a document
     /// replaced in the middle of a JWT would break it apart, and in `authorization:Bearer abc` the field and the
     /// parameter only go up to the space.
     func text(_ value: String) -> String {
         var out = value
-        if out.unicodeScalars.count > Redact.maxString {
+        if out.utf8.count > Redact.maxString, out.unicodeScalars.count > Redact.maxString {
             out = String(String.UnicodeScalarView(out.unicodeScalars.prefix(Redact.maxString))) + "…"
         }
-        out = Redact.replace(Redact.bearer, in: out) { token in
-            let whole = NSRange(location: 0, length: (token as NSString).length)
-            return Redact.word.firstMatch(in: token, range: whole) == nil
+        let has = Clues(out)
+        if has.bearer {
+            out = Redact.replace(Redact.bearer, in: out) { token in
+                let whole = NSRange(location: 0, length: (token as NSString).length)
+                return Redact.word.firstMatch(in: token, range: whole) == nil
+            }
         }
-        if out.contains("eyJ") { out = Redact.replace(Redact.jwt, in: out) { _ in true } }
-        if out.utf8.contains(where: { $0 == 0x3A || $0 == 0x3D }) { out = ObjectText.hide(out, self) }  // a colon or an equals sign
-        if patterns, out.unicodeScalars.contains(where: { ("0"..."9").contains($0) }) {
-            out = Redact.replace(Redact.digitRun, in: out, where: Redact.isDocument)
+        if has.jwt { out = Redact.replace(Redact.jwt, in: out) { _ in true } }
+        if has.colon || has.equals { out = ObjectText.hide(out, self) }
+        if patterns, has.digits >= Redact.minDocument { out = Redact.replace(Redact.digitRun, in: out, where: Redact.isDocument) }
+        return has.equals ? hideParams(out) : out
+    }
+
+    /// The digits of the shortest document, a CPF.
+    private static let minDocument = 11
+
+    /// What each expression needs to find anything, read in one pass: almost no text has any of it, and an expression
+    /// costs much more than looking at the bytes.
+    private struct Clues {
+        private static let bearerWord = Word("bearer")
+        private static let jwtStart = Word("eyJ")
+
+        var digits = 0
+        var colon = false
+        var equals = false
+        var bearer = false
+        var jwt = false
+
+        init(_ text: String) {
+            var text = text
+            text.withUTF8 { bytes in
+                for (i, byte) in bytes.enumerated() {
+                    switch byte {
+                    case 0x30...0x39: digits += 1
+                    case Ascii.colon: colon = true
+                    case Ascii.equals: equals = true
+                    case 0x42, 0x62: bearer = bearer || Clues.bearerWord.starts(bytes, at: i, mask: 0x20)
+                    case 0x65: jwt = jwt || Clues.jwtStart.starts(bytes, at: i)
+                    default: break
+                    }
+                }
+            }
         }
-        return out.contains("=") ? Redact.hideParams(out) : out
     }
 
     /// The text with the last group of each match replaced by `[redacted]`, when `secret` says so.
@@ -179,23 +265,25 @@ struct Redact: @unchecked Sendable {
     }
 
     /// The text with the value of each parameter with a secret's name hidden.
-    private static func hideParams(_ text: String) -> String {
+    private func hideParams(_ text: String) -> String {
         let source = text as NSString
         var found: [NSRange] = []
         var end = 0
-        for match in param.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+        for match in Redact.param.matches(in: text, range: NSRange(location: 0, length: source.length)) {
             // what is inside a secret's value has already gone with it
             guard match.range.location >= end else { continue }
-            let name = source.substring(with: match.range(at: 1)).lowercased()
-            guard secretWords.contains(where: name.contains) else { continue }
+            let name = source.substring(with: match.range(at: 1))
+            guard Redact.hasSecretWord(name) else { continue }
             let start = match.range.location + match.range.length
             let rest = NSRange(location: start, length: source.length - start)
-            if alreadyHidden.firstMatch(in: text, options: .anchored, range: rest) != nil { continue }
-            let stop = source.rangeOfCharacter(from: valueEnd, options: [], range: rest)
-            end = stop.location == NSNotFound ? source.length : stop.location
+            if Redact.alreadyHidden.firstMatch(in: text, options: .anchored, range: rest) != nil { continue }
+            let next = source.rangeOfCharacter(from: Redact.valueEnd, options: [], range: rest)
+            let stop = next.location == NSNotFound ? source.length : next.location
+            guard isSecretParam(name, source.substring(with: NSRange(location: start, length: stop - start))) else { continue }
+            end = stop
             found.append(NSRange(location: start, length: end - start))
         }
-        return hide(found, in: source) ?? text
+        return Redact.hide(found, in: source) ?? text
     }
 
     private static func isDocument(_ run: String) -> Bool {
@@ -278,7 +366,7 @@ struct Redact: @unchecked Sendable {
         .object(
             members.map { key, item in
                 // the name is the app's text as much as the value
-                (text(key), isSecretName(key) ? .string(Redact.redacted) : walk(item, depth: depth + 1))
+                (text(key), isSecretName(key, item) ? .string(Redact.redacted) : walk(item, depth: depth + 1))
             })
     }
 
@@ -345,5 +433,27 @@ struct Redact: @unchecked Sendable {
     private static func put(_ value: JSON, _ path: [String], _ item: JSON) -> JSON {
         guard let key = path.first, let current = value[key] else { return value }
         return value.setting(key, path.count == 1 ? item : put(current, Array(path.dropFirst()), item))
+    }
+}
+
+/// A piece of text to look for inside others, as bytes: `String.contains` costs ten times as much, and this runs for
+/// each field of each log.
+struct Word: Sendable {
+    private let bytes: [UInt8]
+
+    init(_ text: String) { bytes = Array(text.utf8) }
+
+    func isIn(_ text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { all in
+            all.count >= bytes.count && (0...(all.count - bytes.count)).contains { starts(all, at: $0) }
+        }
+    }
+
+    /// Whether it is at that place. `mask` is set on each byte before comparing: `0x20` makes a letter lowercase.
+    func starts(_ all: UnsafeBufferPointer<UInt8>, at place: Int, mask: UInt8 = 0) -> Bool {
+        guard place + bytes.count <= all.count else { return false }
+        for i in bytes.indices where all[place + i] | mask != bytes[i] { return false }
+        return true
     }
 }

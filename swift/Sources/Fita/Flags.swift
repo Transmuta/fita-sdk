@@ -20,7 +20,8 @@ struct Flags {
         fileprivate var backoff: TimeInterval = 0
         fileprivate var waiters: [Int: CheckedContinuation<Bool, Never>] = [:]
         fileprivate var waiterSeq = 0
-        fileprivate var exposed = Set<String>()
+        /// When each exposure (flag, user and variant) last went out.
+        fileprivate var exposed: [String: Date] = [:]
 
         /// The user changed: the answers still apply, and `ready` waits for theirs.
         mutating func personChanged() {
@@ -33,6 +34,14 @@ struct Flags {
             return Array(waiters.values)
         }
 
+        /// Whether the exposure goes out: once per flag, user and variant every 24 h, like the other device SDKs.
+        fileprivate mutating func expose(_ key: String, _ now: Date) -> Bool {
+            if let last = exposed[key], (0...Flags.ttl).contains(now.timeIntervalSince(last)) { return false }
+            if exposed.count >= Flags.maxExposed { exposed = [:] }
+            exposed[key] = now
+            return true
+        }
+
         fileprivate mutating func arrived(_ answers: [String: Answer]) -> [CheckedContinuation<Bool, Never>] {
             self.answers = answers
             loaded = true
@@ -43,13 +52,14 @@ struct Flags {
     /// A flag's answer and what to do with it.
     struct Decision {
         let answer: Answer
-        /// The first time of this flag with this user: the exposure goes out.
+        /// The first time of this variant with this user today: the exposure goes out.
         var expose = false
         /// The variant is another one: the crash's scope needs it.
         var changed = false
     }
 
     private static let ttl: TimeInterval = 24 * 60 * 60
+    private static let maxExposed = 10_000
     /// The cap on the wait between attempts.
     private static let maxBackoff: TimeInterval = 60
 
@@ -67,13 +77,14 @@ struct Flags {
     /// The saved answer, or `nil` if the flag did not come. After `close`, it keeps answering with the last one:
     /// what the app shows does not go back in the middle of use.
     func decide(_ name: String) -> Decision? {
-        scope.withLock { scope in
+        let now = now()
+        return scope.withLock { scope in
             guard let answer = scope.flags.answers[name] else { return nil }
             var decision = Decision(answer: answer)
             if scope.flags.closed { return decision }
             decision.changed = scope.consulted.updateValue(answer.variant, forKey: name) != answer.variant
             if scope.consent == .granted {
-                decision.expose = scope.flags.exposed.insert("\(name)\u{0}\(scope.subject)").inserted
+                decision.expose = scope.flags.expose("\(name)\u{0}\(scope.subject)\u{0}\(answer.variant)", now)
             }
             return decision
         }
@@ -85,6 +96,7 @@ struct Flags {
     func load() {
         let (generation, key, useCache) = scope.withLock { scope in
             scope.flags.generation += 1
+            scope.flags.backoff = 0
             return (scope.flags.generation, self.key(scope), scope.consent == .granted)
         }
         if useCache, let saved = readSaved(key) { _ = accept(saved, generation: generation) }
@@ -101,6 +113,7 @@ struct Flags {
             var person: [(String, JSON)] = [("id", .string(scope.subject))]
             if let email = scope.person?.email { person.append(("email", .string(email))) }
             if let company = scope.person?.company { person.append(("company", .string(company))) }
+            if let properties = scope.person?.properties() { person.append(("properties", properties)) }
             person.append(("device", .string("app")))
             return (key(scope), person)
         }
@@ -175,7 +188,7 @@ struct Flags {
 
     private func readSaved(_ key: String) -> [String: Answer]? {
         guard let saved = JSONFile.read(file), saved["key"]?.string == key, let at = saved["at"]?.number,
-            now().timeIntervalSince1970 - at < Flags.ttl
+            (0..<Flags.ttl).contains(now().timeIntervalSince1970 - at)
         else { return nil }
         return saved["flags"].map(Flags.parse)
     }

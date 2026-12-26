@@ -5,19 +5,30 @@ import XCTest
 
 /// The cases in `contract/`, read from the file, which every Fita SDK has to pass.
 final class ContractTests: XCTestCase {
+    /// The cases of a list, in the version 2 of the rule: the ones it replaces are gone, and its own come at the end.
+    private func redactCases(_ list: String) throws -> [JSON] {
+        let file = try contract("redact.json")
+        let gone = file["v2"]?["replaces"]?.array ?? []
+        let kept = (file[list]?.array ?? []).filter { item in !gone.contains { $0 == item["name"] } }
+        let new = file["v2"]?[list]?.array ?? []
+        XCTAssertFalse(new.isEmpty, list)
+        return kept + new
+    }
+
     func testRedactText() throws {
-        let cases = try contract("redact.json")["text"]?.array ?? []
+        let cases = try redactCases("text")
         XCTAssertFalse(cases.isEmpty)
         for item in cases {
             let input = item["input"]?.string ?? ""
-            let policy = Redact(FitaRedact(patterns: item["patterns"]?.bool ?? true))
+            var policy = policy(item["options"])
+            if let patterns = item["patterns"]?.bool { policy = Redact(FitaRedact(patterns: patterns)) }
             XCTAssertEqual(policy.text(input), item["expected"]?.string, item["name"]?.string ?? input)
         }
     }
 
     /// The object the app turned into text: going over the already redacted text again changes nothing.
     func testRedactObjects() throws {
-        let cases = try contract("redact.json")["objects"]?.array ?? []
+        let cases = try redactCases("objects")
         XCTAssertGreaterThanOrEqual(cases.count, 46)
         for item in cases {
             let name = item["name"]?.string ?? ""
@@ -67,13 +78,13 @@ final class ContractTests: XCTestCase {
     }
 
     func testRedactFields() throws {
-        let cases = try contract("redact.json")["fields"]?.array ?? []
+        let cases = try redactCases("fields")
         XCTAssertFalse(cases.isEmpty)
         for item in cases {
             let name = item["name"]?.string ?? ""
             let policy = policy(item["options"])
             XCTAssertEqual(policy.clean(item["input"]!), item["expected"]!, name)
-            XCTAssertEqual(policy.refused, (item["refused"]?.array ?? []).compactMap(\.string), name)
+            XCTAssertEqual(policy.released, (item["released"]?.array ?? []).compactMap(\.string), name)
         }
     }
 

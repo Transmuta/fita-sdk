@@ -27,7 +27,8 @@ struct Visit {
         scope.withLock { scope in
             if let visitor = saved?["visitor"]?.string, Ids.isRandom(visitor) { scope.visitorId = visitor }
             if let session = saved?["session"]?.string, let last = saved?["last"]?.number,
-                now.timeIntervalSince1970 - last <= Visit.idle
+                // one from the future (the clock moved back) would never end
+                (0...Visit.idle).contains(now.timeIntervalSince1970 - last)
             {
                 scope.sessionId = session
                 scope.sessionStarted = Date(timeIntervalSince1970: saved?["started"]?.number ?? now.timeIntervalSince1970)

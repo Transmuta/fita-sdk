@@ -56,7 +56,13 @@ private struct ValueReader {
         guard let value = ValueReader.unwrap(value) else { return .null }
         nodes += 1
         if depth > Redact.maxDepth + 1 || nodes > ValueReader.maxNodes { return .string("[…]") }
-        if let simple = ValueReader.simple(value) { return simple }
+        // each question in `simple` converts a Swift list or dictionary whole, with all that is inside: one with 100,000
+        // items took almost 1 s
+        let mirror = Mirror(reflecting: value)
+        if mirror.displayStyle == .collection, !(type(of: value) is AnyClass) {
+            return array(mirror.children.lazy.map(\.value), depth: depth + 1)
+        }
+        if mirror.displayStyle != .dictionary, let simple = ValueReader.simple(value) { return simple }
         guard type(of: value) is AnyClass else { return compound(value, depth: depth + 1) }
         let id = ObjectIdentifier(value as AnyObject)
         guard path.insert(id).inserted else { return .string("[circular]") }
@@ -79,10 +85,7 @@ private struct ValueReader {
         default: break
         }
         if let number = exactNumber(value) { return number }
-        if let error = value as? Error {
-            let report = ErrorReport.describe(error)
-            return .object([("type", .string(report.type)), ("message", .string(report.value))])
-        }
+        if let error = value as? Error { return ErrorReport.plain(error) }
         return nil
     }
 

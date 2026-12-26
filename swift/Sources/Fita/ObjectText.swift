@@ -38,12 +38,18 @@ struct ObjectText {
             let start = i
             while i < bytes.count, Ascii.isName(bytes[i]) { i += 1 }
             // the name last: it is what costs the most, and almost no word in a text is a field
-            guard let value = value(of: start..<i), policy.isSecretName(String(decoding: bytes[start..<i], as: UTF8.self)) else {
-                continue
-            }
+            guard let value = value(of: start..<i) else { continue }
+            let name = String(decoding: bytes[start..<i], as: UTF8.self)
+            guard policy.isSecretName(name) else { continue }
             let quote = quote(at: value.start)
             let end = end(of: value, quote: quote)
             if end == value.start { continue }
+            // `true` or a count of tokens, written with no quotes, cannot be a secret
+            if quote == nil, let end, !Ascii.opensGroup(bytes[value.start]),
+                !policy.isSecretName(name, ObjectText.bareValue(String(decoding: bytes[value.start..<end], as: UTF8.self)))
+            {
+                continue
+            }
             let mark = quote.map { bytes[value.start...$0] } ?? []
             out += bytes[from..<value.start] + mark + Array(Redact.redacted.utf8)
             // without the closing quote, the text was cut in the middle of the value
@@ -52,6 +58,21 @@ struct ObjectText {
             from = i
         }
         return from == 0 ? nil : String(decoding: out + bytes[from...], as: UTF8.self)
+    }
+
+    /// What a value written with no quotes is: `true` and `false`, a number, or the text itself. What comes after it in
+    /// a sentence or closes the object (`500,`, `500}`) is not part of it.
+    static func bareValue(_ text: String) -> JSON {
+        var value = Substring(text)
+        while let last = value.last, ",;)}]".contains(last) { value.removeLast() }
+        switch value.lowercased() {
+        case "true": return .bool(true)
+        case "false": return .bool(false)
+        default: break
+        }
+        let parts = (value.first == "-" ? value.dropFirst() : value).split(separator: ".", omittingEmptySubsequences: false)
+        let isNumber = parts.count <= 2 && parts.allSatisfy { !$0.isEmpty && $0.utf8.allSatisfy(Ascii.isDigit) }
+        return isNumber ? .double(Double(value) ?? 0) : .string(text)
     }
 
     // MARK: - The field
@@ -110,7 +131,7 @@ struct ObjectText {
     /// Where the value ends; `quote` is the quote that opens it. Open and without the closing quote, `nil`.
     private func end(of value: Value, quote: Int?) -> Int? {
         if let quote { return closingQuote(from: value.start, quote) }
-        if bytes[value.start] == Ascii.openBrace || bytes[value.start] == Ascii.openBracket {
+        if Ascii.opensGroup(bytes[value.start]) {
             return closing(from: value.start, open: [Ascii.openBrace, Ascii.openBracket], close: [Ascii.closeBrace, Ascii.closeBracket])
         }
         var end = value.start
@@ -191,8 +212,8 @@ struct ObjectText {
     }
 }
 
-/// The characters the rule looks for, as UTF-8 bytes.
-private enum Ascii {
+/// The characters the rules look for, as UTF-8 bytes.
+enum Ascii {
     static let space: UInt8 = 0x20
     static let backslash: UInt8 = 0x5C
     static let openBrace: UInt8 = 0x7B
@@ -210,9 +231,16 @@ private enum Ascii {
 
     static func isQuote(_ byte: UInt8) -> Bool { byte == 0x22 || byte == 0x27 }
 
+    static func isSmall(_ byte: UInt8) -> Bool { (0x61...0x7A).contains(byte) }
+    static func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
+    static func isCapital(_ byte: UInt8) -> Bool { (0x41...0x5A).contains(byte) }
+
+    /// What opens a list or an object.
+    static func opensGroup(_ byte: UInt8) -> Bool { byte == openBrace || byte == openBracket }
+
     /// An ASCII letter, a digit, a hyphen or an underscore.
     static func isName(_ byte: UInt8) -> Bool {
-        (0x61...0x7A).contains(byte) || (0x41...0x5A).contains(byte) || (0x30...0x39).contains(byte) || byte == 0x2D || byte == 0x5F
+        isSmall(byte) || isCapital(byte) || (0x30...0x39).contains(byte) || byte == 0x2D || byte == 0x5F
     }
 
     /// What comes before a field's name.

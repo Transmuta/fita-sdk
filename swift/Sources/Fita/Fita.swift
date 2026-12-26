@@ -60,20 +60,38 @@ public enum Fita {
         Client.shared.log(.error, message, fields)
     }
 
+    /// A log of what is strange and still works, with the error in the `error` field: its type, message and causes.
+    public static func warn(_ message: String, _ error: Error) {
+        Client.shared.log(.warn, message, ["error": error])
+    }
+
+    /// A log of what failed, with the error in the `error` field: its type, message and causes. It does not open an
+    /// issue in Errors: that is `captureError`.
+    public static func error(_ message: String, _ error: Error) {
+        Client.shared.log(.error, message, ["error": error])
+    }
+
     // MARK: - Errors
 
-    /// Sends a handled error, with the causes (`NSUnderlyingErrorKey`) and the stack of where it was called. Returns
-    /// the event's id, or `nil` if the SDK is not on.
+    /// Sends a handled error, with the causes (`NSUnderlyingErrorKey`), the errors inside it
+    /// (`NSMultipleUnderlyingErrorsKey`), its code and the stack of where it was called. Returns the event's id, or
+    /// `nil` if the SDK is not on or the error is in `ignoreErrors`.
     @discardableResult
-    public static func captureError(_ error: Error, _ fields: [String: Any]? = nil) -> String? {
+    public static func captureError(_ error: Error?, _ fields: [String: Any]? = nil) -> String? {
         Client.shared.captureError(error, fields)
     }
 
     // MARK: - The user and Analytics
 
-    /// Says who the user is. The email arrives masked in Fita; the name never goes.
-    public static func identify(_ id: String, email: String? = nil, company: String? = nil) {
-        Client.shared.identify(id, email: email, company: company)
+    /// Says who the user is. The email arrives masked in Fita; the name never goes. Without an id (nobody signed in),
+    /// it does nothing.
+    ///
+    /// `properties` are what flag rules by property read (`["plan": "pro"]`): a text, a number or a boolean each. Fita
+    /// does not keep them, except the ones in `FitaOptions.keepProperties`.
+    public static func identify(
+        _ id: String?, email: String? = nil, company: String? = nil, properties: [String: Any]? = nil
+    ) {
+        Client.shared.identify(id, email: email, company: company, properties: properties)
     }
 
     /// An event of the app's own (`purchased`, `added_to_cart`). `revenue`, in reais, becomes revenue.
@@ -149,7 +167,19 @@ public struct FitaOptions: Sendable {
     public var consent: FitaConsent = .granted
     /// The minimum level of the logs sent: `.info` in production, `.debug` elsewhere.
     public var logLevel: FitaLogLevel?
-    /// What to hide besides what never goes out.
+    /// How logs and events are gathered before a request: 1 s, 100 items or 60 KB by default.
+    public var batch = FitaBatch()
+    /// The cap on a loop that logs without stopping: 10,000 logs per 5 s by default. `.off` turns it off.
+    public var burst = FitaBurst()
+    /// Errors that never go to Fita: a text matches when it appears in the message or in `Type: message`, with the same
+    /// case. It applies to the crashes too.
+    public var ignoreErrors: [String] = []
+    /// The same, with regular expressions (`^Timeout after \\d+ ms$`).
+    public var ignoreErrorExpressions: [String] = []
+    /// The names of the user's properties (`identify`) that Fita keeps and shows on their page. None by default: the
+    /// others only decide flags.
+    public var keepProperties: [String] = []
+    /// What to hide besides what is hidden by default.
     public var redact = FitaRedact()
     /// Receives each item and returns it changed, or `nil` not to send it. Redaction runs afterwards.
     public var beforeSend: (@Sendable (FitaItem) -> FitaItem?)?
@@ -157,6 +187,8 @@ public struct FitaOptions: Sendable {
     /// subdomains) or the start of the address (`https://api.shop.example/v1`). Empty by default: without a target,
     /// no request gets the header.
     public var tracePropagationTargets: [String] = []
+    /// The same, with regular expressions over the whole address.
+    public var tracePropagationExpressions: [String] = []
     /// Counts the `UIViewController` screens by itself. On by default.
     public var screens = true
     /// Sends the app's launch (`app.open`) and the startup time. On by default.

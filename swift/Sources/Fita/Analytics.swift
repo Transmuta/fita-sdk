@@ -13,6 +13,7 @@ struct Analytics {
         var traits: [(String, JSON)] = []
         if let email = person.email { traits.append(("email", .string(email))) }
         if let company = person.company { traits.append(("company", .string(company))) }
+        if let kept = person.properties(keep: config.keepProperties) { traits.append(("properties", kept)) }
         put([("type", .string("identify")), ("traits", .object(traits))])
     }
 

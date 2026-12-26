@@ -47,6 +47,7 @@ public enum Scenario {
             o.service = "scenario"
             o.directory = directory
             o.tracePropagationTargets = ["api.shop.example"]
+            o.keepProperties = ["plan"]
         }
     }
 
@@ -116,7 +117,7 @@ public enum Scenario {
     static func scenario(_ platform: Platform) async -> Int32 {
         let logger = Logger(label: "shop")
         problems.expect("ready", await Fita.ready(timeout: 5), true)
-        Fita.identify("u_4932", email: "ana@example.com", company: "Shop X")
+        Fita.identify("u_4932", email: "ana@example.com", company: "Shop X", properties: ["plan": "pro", "seats": 3])
         problems.expect("ready after identify", await Fita.ready(timeout: 5), true)
         problems.expect("new-checkout", Fita.flag("new-checkout", fallback: false), true)
         problems.expect("internal-limit (not marked for mobile)", Fita.flag("internal-limit", fallback: false), false)
@@ -133,6 +134,7 @@ public enum Scenario {
         let error = AppError(message: "gateway down \(run)", cause: AppError(message: "database timeout"))
         let id = Fita.captureError(error, ["order": 88231])
         problems.expect("error id", id.map { $0.count == 32 && $0.allSatisfy(\.isHexDigit) } ?? false, true)
+        Fita.warn("retrying the charge", error)
         logger.info("order 88231 confirmed")
 
         // the traceparent for the app's API, with the device's mark

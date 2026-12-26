@@ -27,11 +27,17 @@ struct Lanes {
         }
         func list(_ items: [String]) -> String { "[\(items.joined(separator: ","))]" }
 
-        logs = lane("logs", "logs", Lane.Options(maxBuffer: 2_500_000), wrap: list) { config.post("/v1/logs", $0) }
-        events = lane("events", "events", Lane.Options(maxBuffer: 1_500_000), wrap: list) { config.post("/v1/events", $0) }
+        func gathered(maxBuffer: Int) -> Lane.Options {
+            Lane.Options(
+                maxItems: config.batch.maxItems, maxBytes: config.batch.maxBytes, maxBuffer: maxBuffer, interval: config.batch.interval)
+        }
+
+        logs = lane("logs", "logs", gathered(maxBuffer: 2_500_000), wrap: list) { config.post("/v1/logs", $0) }
+        events = lane("events", "events", gathered(maxBuffer: 1_500_000), wrap: list) { config.post("/v1/events", $0) }
         // one envelope per request, and right away: the error may be the last thing the app does
         errors = lane(
-            "errors", "errors", Lane.Options(maxItems: 1, maxBuffer: 1_000_000, interval: 0), wrap: { $0.first ?? "" },
+            "errors", "errors", Lane.Options(maxItems: 1, maxBuffer: 1_000_000, interval: 0, atOnce: Lane.errorsAtOnce),
+            wrap: { $0.first ?? "" },
             request: config.envelope)
     }
 

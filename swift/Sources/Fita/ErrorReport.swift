@@ -4,30 +4,13 @@ import Foundation
 /// The error in Sentry's format, which Fita's ingestion reads (`POST /api/1/envelope/`).
 ///
 /// The chain of causes comes from `NSUnderlyingErrorKey`, Foundation's way of saying "caused by", and goes from
-/// the deepest cause to the error the app saw, which comes last (`contract/errors.json`). The stack goes with the
+/// the deepest cause to the error the app saw, which comes last (`contract/errors.json`). The errors inside one that
+/// gathers several come right before it. The stack goes with the
 /// addresses and the loaded images, for the translation into names to be done later, by the dSYM; no variables
 /// and no source code.
 enum ErrorReport {
     static let maxCauses = 5
     static let maxFrames = 100
-
-    /// The type and the message of a Swift or Foundation error.
-    static func describe(_ error: Error) -> (type: String, value: String) {
-        let ns = error as NSError
-        let isObjC = type(of: error as Any) is NSError.Type
-        if isObjC {
-            let message = (ns.userInfo[NSLocalizedDescriptionKey] as? String) ?? ns.localizedDescription
-            return ("\(ns.domain) \(ns.code)", message)
-        }
-        let type = String(reflecting: Swift.type(of: error as Any))
-        if let localized = error as? LocalizedError, let description = localized.errorDescription {
-            return (type, description)
-        }
-        if let message = ns.userInfo[NSLocalizedDescriptionKey] as? String {
-            return (type, message)
-        }
-        return (type, String(describing: error))
-    }
 
     /// The error and its causes, from the app's error to the deepest one.
     static func chain(_ error: Error) -> [Error] {
@@ -41,7 +24,7 @@ enum ErrorReport {
                 seen.insert(ObjectIdentifier(ns))
             }
             chain.append(item)
-            current = ns.userInfo[NSUnderlyingErrorKey] as? Error
+            current = cause(item)
         }
         return chain
     }
@@ -52,11 +35,12 @@ enum ErrorReport {
         Array(chain.prefix(maxCauses).reversed())
     }
 
-    /// The `exception.values` of an error, with the stack (the addresses) on the last one, the one the app saw.
-    static func values(_ error: Error, addresses: [UInt], images: [Image], handled: Bool, mechanism: String) -> [JSON] {
-        var values = ordered(chain(error)).map { item -> JSON in
-            let (type, value) = describe(item)
-            return .object([("type", .string(type)), ("value", .string(value))])
+    /// The `exception.values` of an error, with the stack (the addresses) on the last one, the one the app saw. Without
+    /// an error (`captureError(nil)`), one that says so: a blank error would say nothing.
+    static func values(_ error: Error?, addresses: [UInt], images: [Image], handled: Bool, mechanism: String) -> [JSON] {
+        let described = error.map { chain($0).prefix(maxCauses).flatMap { [$0] + inner($0) }.prefix(maxValues).map(describe) }
+        var values = (described ?? [("Error", "No error was given (nil)")]).reversed().map { type, value -> JSON in
+            .object([("type", .string(type)), ("value", .string(value))])
         }
         if let last = values.popLast() {
             values.append(decorate(last, addresses: addresses, images: images, handled: handled, mechanism: mechanism))
