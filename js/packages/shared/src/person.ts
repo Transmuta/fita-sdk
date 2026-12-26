@@ -13,6 +13,7 @@ export type Device = 'mobile' | 'tablet' | 'desktop' | 'app' | 'bot' | 'other';
 
 export type Traits = {
 	email?: string | undefined;
+	/** Never sent: Fita doesn't keep names. */
 	name?: string | undefined;
 	company?: string | undefined;
 	/** What flag rules by property read (`{ plan: 'pro' }`). Not kept in Fita, except those in `keepProperties`. */
@@ -20,6 +21,18 @@ export type Traits = {
 	/** What flag rules by device read. On the server, it comes from the request's `User-Agent` without this. */
 	device?: Device | undefined;
 };
+
+// what an app that isn't signed in writes by accident (`String(req.user?.id)`), and an object that has no text
+const NOBODY = new Set(['', 'undefined', 'null', 'NaN', '[object Object]']);
+
+/**
+ * The user's id as text, or `''` for nobody (contract/person.json, `ids`): `withUser(req.user?.id, …)` without a
+ * sign-in must not put every visitor in one user called "undefined".
+ */
+export function personId(id: unknown): string {
+	const text = attempt(() => String(id), '');
+	return NOBODY.has(text.trim()) ? '' : text;
+}
 
 const isValue = (value: unknown): value is PropertyValue =>
 	typeof value === 'string' ||

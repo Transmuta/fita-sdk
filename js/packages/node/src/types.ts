@@ -111,7 +111,7 @@ export type Options = {
 	keepProperties?: string[] | undefined;
 	/** The maximum size of the in-memory queue, in bytes: 10 MB by default. */
 	bufferBytes?: number | undefined;
-	/** How often to fetch the flag rules, in ms: 30 s by default. */
+	/** How often to fetch the flag rules, in ms: 30 s by default, from 1 s to 1 h. */
 	flagsIntervalMs?: number | undefined;
 };
 
@@ -123,13 +123,13 @@ export interface Fita {
 	 */
 	init(options?: Options): void;
 	/** A detail log: outside the `production` environment, or with `logLevel` set to `debug`. */
-	debug(message: string, fields?: Fields): void;
+	debug(message: string, fields?: Fields | Error): void;
 	/** A log of what happened, with the fields that help find it (`{ order: 88231 }`). */
-	info(message: string, fields?: Fields): void;
+	info(message: string, fields?: Fields | Error): void;
 	/** A log of something that shouldn't have happened, though the app carried on. */
-	warn(message: string, fields?: Fields): void;
+	warn(message: string, fields?: Fields | Error): void;
 	/** A log of what went wrong. The error itself, with its stack, goes through `captureError`. */
-	error(message: string, fields?: Fields): void;
+	error(message: string, fields?: Fields | Error): void;
 	/** Sends an error. Returns the event id (the same one Fita shows), or `undefined`. */
 	captureError(error: unknown, fields?: Fields): string | undefined;
 	/**

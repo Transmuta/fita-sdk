@@ -61,6 +61,8 @@ export type Config = {
 const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
 const BUFFER_BYTES = 10 * 1024 * 1024;
 const FLAGS_INTERVAL_MS = 30_000;
+const MIN_FLAGS_INTERVAL_MS = 1000;
+const MAX_FLAGS_INTERVAL_MS = 60 * 60_000;
 
 function readKey(o: Options, warn: Guard['warn']): Key | undefined {
 	const key = parseKey(env('FITA_KEY') ?? o.key);
@@ -93,6 +95,23 @@ function readSampleRate(o: Options, warn: Guard['warn']): number | undefined {
 	if (raw !== undefined && rate === undefined)
 		warn('init:sampleRate', 'sampleRate must be a number from 0 to 1: using the default.');
 	return rate;
+}
+
+/** From 1 s to 1 h: a timer with 0, `NaN` or `Infinity` fires without stopping, and each one is a request to Fita. */
+function readFlagsInterval(o: Options, warn: Guard['warn']): number {
+	const raw: unknown = o.flagsIntervalMs;
+	if (raw === undefined || raw === null) return FLAGS_INTERVAL_MS;
+	if (typeof raw !== 'number' || Number.isNaN(raw)) {
+		warn('init:flagsIntervalMs', 'flagsIntervalMs must be a number: using the default, 30000.');
+		return FLAGS_INTERVAL_MS;
+	}
+	const value = Math.min(MAX_FLAGS_INTERVAL_MS, Math.max(MIN_FLAGS_INTERVAL_MS, raw));
+	if (value !== raw)
+		warn(
+			'init:flagsIntervalMs',
+			`flagsIntervalMs goes from ${MIN_FLAGS_INTERVAL_MS} to ${MAX_FLAGS_INTERVAL_MS}: using ${value}.`
+		);
+	return value;
 }
 
 function readPolicy(o: Options, warn: Guard['warn']): Policy {
@@ -144,7 +163,7 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 				readLevel(env('FITA_LOG_LEVEL') ?? o.logLevel, environment, (m) => warn('init:logLevel', m))
 			],
 		sampleRate: readSampleRate(o, warn),
-		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m)),
+		batch: batchOptions(o.batch, BATCH, (m) => warn(`init:batch:${m}`, m)),
 		policy: readPolicy(o, warn),
 		service: env('FITA_SERVICE') ?? o.service ?? discoverService(),
 		release: env('FITA_RELEASE') ?? o.release ?? discoverRelease(),
@@ -154,15 +173,15 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 		metrics: metricsMode(o.metrics, env('FITA_METRICS'), key.kind === 'public', (m) =>
 			warn('init:metrics', m)
 		),
-		flagsIntervalMs: o.flagsIntervalMs ?? FLAGS_INTERVAL_MS,
+		flagsIntervalMs: readFlagsInterval(o, warn),
 		console: o.console !== false,
 		captureUncaught: o.captureUncaught !== false,
 		flushOnExit: o.flushOnExit !== false,
 		ignorePaths: readIgnorePaths(o),
 		ignoreStaticAssets:
 			readStaticSwitch(env('FITA_IGNORE_STATIC_ASSETS')) ?? o.ignoreStaticAssets !== false,
-		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
-		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn('init:ignoreErrors', m)),
+		burst: burstLimits(o.burst, (m) => warn(`init:burst:${m}`, m)),
+		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn(`init:ignoreErrors:${m}`, m)),
 		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
 		breadcrumbs: o.breadcrumbs !== false,
 		breadcrumbPaths:

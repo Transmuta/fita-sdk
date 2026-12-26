@@ -5,11 +5,12 @@
  *
  * The stack from V8 (Node, Chrome, Edge), Firefox and Safari goes from newest to oldest; in Sentry the order is the
  * opposite, and the last line is where it broke. The `cause` chain goes from the deepest cause to the error the app
- * saw, which comes last. No local variables and no source code: only file, line and function.
+ * saw, which comes last; the errors inside an `AggregateError` come right before it. No local variables and no source code: only file, line and function.
  */
 
+import { innerErrors } from './error-details.ts';
 import { textOf, type Policy } from './redact.ts';
-import { attempt, isError, isObject, UNREADABLE } from './safe.ts';
+import { attempt, isError, isObject, messageOf, UNREADABLE } from './safe.ts';
 
 export type Frame = {
 	filename: string;
@@ -24,6 +25,8 @@ export type ExceptionValue = { type: string; value: string; stacktrace?: { frame
 
 const MAX_FRAMES = 50;
 const MAX_CAUSES = 5;
+// the chain and the errors inside an `AggregateError`, together
+const MAX_VALUES = 10;
 
 // Both read a line already stripped of the spaces at its ends and that ends in the line and column (`PLACE`). The
 // stack starts with the error's message, which carries outside input: with the spaces inside the expression, and
@@ -68,6 +71,10 @@ export function parseStack(stack: string | undefined): Frame[] {
 	return frames.reverse();
 }
 
+/** The messages inside an error without one: Node gives none to a connection refused at every address it tried. */
+const innerMessages = (error: Error): string =>
+	[...new Set(innerErrors(error).map(messageOf))].filter(Boolean).slice(0, 3).join('; ');
+
 function oneValue(error: unknown, policy: Policy | undefined): ExceptionValue {
 	// `throw 'text'` and the like: no stack, with the value as the message
 	if (!isError(error)) return { type: 'Error', value: textOf(error, policy) };
@@ -76,7 +83,7 @@ function oneValue(error: unknown, policy: Policy | undefined): ExceptionValue {
 	const frames = parseStack(typeof stack === 'string' ? stack : undefined);
 	const value: ExceptionValue = {
 		type: attempt(() => error.name || 'Error', 'Error'),
-		value: attempt(() => String(error.message ?? ''), UNREADABLE)
+		value: attempt(() => String(error.message ?? ''), UNREADABLE) || innerMessages(error)
 	};
 	if (frames.length > 0) value.stacktrace = { frames };
 	return value;
@@ -87,13 +94,21 @@ function oneValue(error: unknown, policy: Policy | undefined): ExceptionValue {
  * With `policy`, an object thrown in place of an error has its fields redacted by name before it becomes text.
  */
 export function exceptionValues(error: unknown, policy?: Policy): ExceptionValue[] {
+	// `captureError(undefined)`, `Promise.reject()`: an event with no exception would be a blank error in Fita
+	if (error == null) return [{ type: 'Error', value: `No error was given (${String(error)})` }];
 	const chain: ExceptionValue[] = [];
 	const seen = new Set<unknown>();
 	let current: unknown = error;
-	while (current != null && chain.length < MAX_CAUSES && !seen.has(current)) {
+	for (let depth = 0; current != null && depth < MAX_CAUSES && !seen.has(current); depth++) {
+		if (chain.length >= MAX_VALUES) break;
 		seen.add(current);
 		chain.push(oneValue(current, policy));
 		const link: unknown = current;
+		for (const inner of isError(link) ? innerErrors(link) : []) {
+			if (seen.has(inner) || chain.length >= MAX_VALUES) continue;
+			seen.add(inner);
+			chain.push(oneValue(inner, policy));
+		}
 		current = isError(link) ? attempt(() => link.cause, undefined) : undefined;
 	}
 	return chain.reverse();

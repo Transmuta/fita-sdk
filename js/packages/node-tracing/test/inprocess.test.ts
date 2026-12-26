@@ -130,6 +130,38 @@ describe('the span linked to the main package', () => {
 		expect(spansSent()[0]!['status']).toEqual({ code: SpanStatusCode.ERROR, message });
 	});
 
+	test('a query that only runs when awaited runs inside its span, which measures it and gets its failure', async () => {
+		const lazy = (run: () => Promise<unknown>) =>
+			({
+				then: (ok?: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => run().then(ok, ko)
+			}) as PromiseLike<unknown>;
+		const wait = () => new Promise((resolve) => setTimeout(resolve, 30));
+		const bridge = registry[TRACING]!;
+		let inside: unknown;
+		const rows = await bridge.span!('query', () =>
+			lazy(async () => {
+				inside = bridge.current()?.spanId;
+				await wait();
+				return ['row'];
+			})
+		);
+		expect(rows).toEqual(['row']);
+		const broken = bridge.span!('broken', () => lazy(() => Promise.reject(new Error('no table'))));
+		await expect(broken).rejects.toThrow('no table');
+		// one nobody awaits doesn't take the process down
+		void bridge.span!('left', () => lazy(() => Promise.reject(new Error('left'))));
+		await wait();
+		await bridge.flush!();
+		const [query, failed] = spansSent();
+		expect(query!['spanId']).toBe(inside);
+		const ms =
+			Number(
+				BigInt(query!['endTimeUnixNano'] as string) - BigInt(query!['startTimeUnixNano'] as string)
+			) / 1e6;
+		expect(ms).toBeGreaterThanOrEqual(25);
+		expect(failed!['status']).toEqual({ code: SpanStatusCode.ERROR, message: 'no table' });
+	});
+
 	test("the SDK's own request does not become a span", async () => {
 		registry[TRACING]!.suppress(() => tracer().startSpan('POST /v1/logs').end());
 		await registry[TRACING]!.flush!();

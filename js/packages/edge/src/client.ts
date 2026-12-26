@@ -15,15 +15,17 @@
 
 import { createBurst, burstMessage, type Burst } from '../../shared/src/burst.ts';
 import { withDebugIds } from '../../shared/src/debug-ids.ts';
+import { plainError } from '../../shared/src/error-details.ts';
 import { createSentErrors, envelope, eventId, exceptionValues } from '../../shared/src/errors.ts';
 import { createGuard, type Guard } from '../../shared/src/guard.ts';
 import { LEVELS, type Level } from '../../shared/src/options.ts';
 import { prepare } from '../../shared/src/outgoing.ts';
-import { attempt, isObject, readFields, UNREADABLE } from '../../shared/src/safe.ts';
+import { attempt, isError, isObject, readFields, UNREADABLE } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import {
 	keptTraits,
 	mergeTraits,
+	personId,
 	readTraits,
 	type Device,
 	type PropertyValue,
@@ -51,10 +53,10 @@ export type ErrorRequest = { method?: string | undefined; path?: string | undefi
 export interface EdgeFita {
 	/** Turns the SDK on. Calling it again does nothing (the first configuration stands). */
 	init(options?: EdgeOptions): void;
-	debug(message: string, fields?: Fields): void;
-	info(message: string, fields?: Fields): void;
-	warn(message: string, fields?: Fields): void;
-	error(message: string, fields?: Fields): void;
+	debug(message: string, fields?: Fields | Error): void;
+	info(message: string, fields?: Fields | Error): void;
+	warn(message: string, fields?: Fields | Error): void;
+	error(message: string, fields?: Fields | Error): void;
 	/** Sends an error. Returns the event id, or `undefined`. */
 	captureError(error: unknown, fields?: Fields, request?: ErrorRequest): string | undefined;
 	identify(id: string | number, traits?: Traits): void;
@@ -257,14 +259,19 @@ export function createFita(
 		);
 	}
 
-	function log(view: View, level: Level, message: unknown, fields?: Fields): void {
+	function log(view: View, level: Level, message: unknown, fields?: Fields | Error): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
 		const { keep, summary } = on.burst.admit(Date.now(), LEVELS[level] >= LEVELS.warn);
 		if (summary) sayDropped(on, view, summary);
 		if (!keep) return;
 		const data: Record<string, unknown> = {
-			...(fields && typeof fields === 'object' ? readFields(fields) : {}),
+			...(isError(fields)
+				? // `error('failed', err)`: an error has no fields to spread, and would be lost
+					{ error: plainError(fields) }
+				: fields && typeof fields === 'object'
+					? readFields(fields)
+					: {}),
 			...base(on.config, view),
 			dt: new Date().toISOString(),
 			level,
@@ -429,7 +436,7 @@ export function createFita(
 				),
 			identify(id, traits = {}): void {
 				guard.run('identify', undefined, () => {
-					const pid = String(id);
+					const pid = personId(id);
 					if (!pid) return;
 					const known = readTraits(traits);
 					const user = scopeOf(view)?.user;
@@ -466,7 +473,7 @@ export function createFita(
 					return d.kind === 'config' ? d.value : d.variant;
 				}),
 			forUser(id, traits = {}) {
-				const user = attempt(() => String(id), '');
+				const user = personId(id);
 				if (!user) return self;
 				const known = readTraits(traits);
 				return api({ ...view, scope: { user: { ...known, id: user }, flags: {} } });
@@ -474,7 +481,7 @@ export function createFita(
 			withUser<T>(id: string | number, second: Traits | (() => T), third?: () => T): T {
 				const fn = typeof second === 'function' ? second : third;
 				if (typeof fn !== 'function') return undefined as T;
-				const user = attempt(() => String(id), '');
+				const user = personId(id);
 				if (!user) return fn();
 				const traits = typeof second === 'function' ? {} : attempt(() => readTraits(second), {});
 				const scope: Scope = { user: { ...traits, id: user }, flags: {} };

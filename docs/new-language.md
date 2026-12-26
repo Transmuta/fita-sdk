@@ -57,13 +57,21 @@ What is shared by all of them (`contract/`, `e2e/README.md`, `scripts/public-che
 
 Every call carries `Authorization: Bearer <key>` (except the envelope, which carries `X-Sentry-Auth`) and `User-Agent: fita-sh-<language>/<version>`. The `202` (or `200`) response only goes out after the data is written.
 
+### The user and the errors
+- [ ] the ids of `contract/person.json` (`ids`): with nobody signed in, `with_user` runs the function with no user, and `identify` sends nothing;
+- [ ] an error that gathers others (`AggregateError`, `ExceptionGroup`, `errors.Join`) goes with them, right before it, and takes their messages when it has none;
+- [ ] the code and names the driver put on the error, or on what caused it, go in `extra` as `error.<name>`, from a closed list (`js/packages/shared/src/error-details.ts`): never the row's values, the query or the request;
+- [ ] capturing nothing (`null`) says `No error was given`, and an error in place of a log's fields goes as `error`;
+- [ ] a call before `init` warns once.
+
 ### Flags
 - [ ] `flag` and `variant` answer right away, with the rules in memory; before they arrive, the `fallback`;
-- [ ] the exposure (`exposure`) goes out once per flag and user every 24 h;
+- [ ] the exposure (`exposure`) goes out once per flag, user and variant every 24 h: a user whose variant changed counts in the new one too. For a cohort rule, only after Fita answers: before that, the variant may be about to change;
 - [ ] after `close`, the flag keeps answering, with the last rules (or, on a device, the last answer), without asking Fita and without sending an exposure: an app that is shutting down does not change behavior halfway through. A cohort rule nobody has answered yet decides as if the user were not in the cohort;
 - [ ] inside `with_user`, the variant goes on every log, error and span of that user.
 
 ### Traces
+- [ ] a block or a job that returns something that only runs when awaited (a lazy query, a future not started yet) is measured until it ends, and its failure marks the span and the heartbeat;
 - [ ] in a separate, optional package (in Python, the extra `fita-sh[tracing]`), through the language's OpenTelemetry;
 - [ ] spans go out through the main package's queue, key and redaction, without a second network path;
 - [ ] the span name, the event name and the status message go through redaction too, not only the attributes (`names` in `traces.json`, from the span to the request body);

@@ -6,6 +6,7 @@
 import { hostname } from 'node:os';
 
 import { withDebugIds } from '../../shared/src/debug-ids.ts';
+import { errorDetails } from '../../shared/src/error-details.ts';
 import { createSentErrors, envelope, eventId, exceptionValues } from '../../shared/src/errors.ts';
 import { isIgnored } from '../../shared/src/ignore.ts';
 import { isObject, readFields } from '../../shared/src/safe.ts';
@@ -47,6 +48,12 @@ function requestOf(request: ErrorRequest | undefined): Record<string, string> | 
 	return out;
 }
 
+/** The error's code and what else its driver says of it (`error.code`, `error.constraint`), as fields. */
+const details = (error: unknown): Fields =>
+	Object.fromEntries(
+		Object.entries(errorDetails(error)).map(([name, value]) => [`error.${name}`, value])
+	);
+
 export function createErrors(c: Config, scopes: Scopes, outbox: Outbox): Errors {
 	const captured = createSentErrors();
 
@@ -84,6 +91,7 @@ export function createErrors(c: Config, scopes: Scopes, outbox: Outbox): Errors 
 			tags: { service: c.service, ...Object.fromEntries(flags) },
 			extra: {
 				...context?.fields,
+				...details(error),
 				...(fields && typeof fields === 'object' ? readFields(fields) : {})
 			},
 			contexts: {

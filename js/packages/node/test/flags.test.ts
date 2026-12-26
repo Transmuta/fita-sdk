@@ -27,9 +27,10 @@ const toggle = (key: string, rules: unknown[]) => ({
 });
 const vip = { who: { kind: 'cohort', value: 'vip' }, percent: 100, split: { off: 100 } };
 
-function start(o: Options = {}): void {
+function start(o: Options = {}, flagsIntervalMs?: number): void {
 	const quiet = () => {};
 	client = createClient({
+		...(flagsIntervalMs === undefined ? {} : { flagsIntervalMs }),
 		console: {
 			debug: quiet,
 			log: quiet,
@@ -164,10 +165,59 @@ describe('after close', () => {
 	});
 });
 
+describe('the exposure', () => {
+	const exposed = async () => {
+		await client.flush(2000);
+		return ingest.received
+			.filter((r) => r.path === '/v1/events')
+			.flatMap((r) => JSON.parse(r.body) as Record<string, unknown>[])
+			.filter((e) => e['type'] === 'exposure')
+			.map((e) => [e['person_id'], e['flag'], e['variant']]);
+	};
+
+	test('of a cohort rule only counts once Fita said the cohorts: the variant that stays, never the one before', async () => {
+		start();
+		await client.ready(2000);
+		expect(as('u1', 'by-cohort', false)).toBe(true);
+		await tick();
+		expect(as('u1', 'by-cohort', true)).toBe(false);
+		expect(as('u1', 'by-cohort', true)).toBe(false);
+		expect(await exposed()).toEqual([['u1', 'by-cohort', 'off']]);
+	});
+
+	test('of a user whose variant changed counts in the new one too, once', async () => {
+		start({}, 20);
+		await client.ready(2000);
+		as('u1', 'simple', false);
+		ingest.etag = '"v2"';
+		ingest.rules = [toggle('simple', [])];
+		while (as('u1', 'simple', false)) await tick();
+		as('u1', 'simple', false);
+		expect(await exposed()).toEqual([
+			['u1', 'simple', 'on'],
+			['u1', 'simple', 'off']
+		]);
+	});
+});
+
 describe('fetching the rules', () => {
+	test.each([
+		[0, 'from 1000 to 3600000: using 1000'],
+		[-5, 'using 1000'],
+		[Infinity, 'using 3600000'],
+		[NaN, 'must be a number: using the default'],
+		['30s' as never, 'must be a number: using the default']
+	])('flagsIntervalMs %s does not hammer Fita, and warns', async (flagsIntervalMs, warning) => {
+		start({ flagsIntervalMs });
+		expect(await client.ready(2000)).toBe(true);
+		await new Promise((r) => setTimeout(r, 150));
+		expect(ingest.received.filter((r) => r.path === '/v1/flags/rules')).toHaveLength(1);
+		expect(warnings.join()).toContain(warning);
+	});
+
 	test('with the key rejected, warns once and does not insist', async () => {
 		ingest.status['/v1/flags/rules'] = 403;
-		start({ flagsIntervalMs: 10 });
+		start({}, 10);
 		expect(await client.ready(150)).toBe(false);
 		expect(ingest.received.filter((r) => r.path === '/v1/flags/rules')).toHaveLength(1);
 		expect(warnings.join()).toContain('flags: rejected (flags)');
@@ -208,7 +258,7 @@ describe('fetching the rules', () => {
 
 	test('rules in a newer schema are not used: the fallback answers, one warning, and no ETag is kept', async () => {
 		ingest.schema = 2;
-		start({ flagsIntervalMs: 20 });
+		start({}, 20);
 		await ingest.waitFor('/v1/flags/rules', 3);
 		expect(client.flag('simple', false)).toBe(false);
 		expect(warnings.filter((w) => w.includes('schema'))).toHaveLength(1);
@@ -218,7 +268,7 @@ describe('fetching the rules', () => {
 
 	test('rules in a newer schema after good ones: the last good rules stay', async () => {
 		ingest.schema = 1;
-		start({ flagsIntervalMs: 20 });
+		start({}, 20);
 		expect(await client.ready(2000)).toBe(true);
 		ingest.schema = 2;
 		ingest.etag = '"v2"';

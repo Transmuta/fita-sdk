@@ -18,6 +18,8 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
   - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` and `cardNumber` are still hidden, and `discard` and `cardinality` go out.
   - `allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your `allow` list before updating**, because a `password` or `token` in it now goes out in the clear. `Bearer …` and a JWT never do.
 
+- `flagsIntervalMs` goes from 1 s to 1 h. `0`, `NaN` and `Infinity` made hundreds of requests a second.
+
 ### Added
 
 - `@fita-sh/edge`, for Cloudflare Workers, Vercel Edge and Deno: logs, errors, events and flags decided from the rules, through the request's `waitUntil`. An error that escapes `withFita` goes with the request's method, not its path.
@@ -34,6 +36,9 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - Properties of the user, for the flag rules by property: `fita.identify(id, { properties: { plan: 'pro' } })` and, on the server, `fita.withUser(id, { properties }, fn)`, which lasts for the request and sends nothing. Before, a rule by property never matched. They only decide flags; those named in `keepProperties: ['plan']` (the tag's `data-keep-properties`) also go to Fita, which shows them on the person's page (`contract/person.json`).
 - Flag rules by device: on the server, the device comes from the `User-Agent` of the request (`contract/devices.json`); `device` in the traits says another.
 - `@fita-sh/node-tracing` warns when the app has a library in a major version its instrumentation doesn't support yet (mongodb 8, today): OpenTelemetry leaves its calls out of the traces without a word.
+- The code and names a driver puts on an error go as fields of it (`error.code`, `error.constraint`, `error.table`…), also from what caused it. Never what holds a row's values (pg's `detail`, mysql2's `sql`) or a request.
+- `fita.error('payment failed', err)`: an error in place of the fields goes as `error`, with its stack and cause. Before, it was lost.
+- A warning when a call comes before `fita.init`: what it gave was lost in silence.
 
 ### Changed
 
@@ -46,9 +51,16 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 - A BullMQ job continues the trace of the request that queued it.
 - Next: the request duration carries the route Next matched (`/orders/[id]`), read from what `next start` keeps on the request. Before, Next's requests had no route.
 - With `@fita-sh/node-tracing`, the request's span carries the route the framework gave (SvelteKit, Nuxt, Fastify, Koa, Hono, Next), so the trace goes by its route and not only by its method.
+- The exposure of a flag goes once per flag, user **and variant**: a user whose variant changed counts in the new one too.
 
 ### Fixed
 
+- `fita.withHeartbeat` and `fita.span` wait for a query that only runs when awaited (knex, Prisma, Mongoose). Before, the heartbeat said `ok` before the job ran, even when it then failed, and the span measured nothing.
+- `withUser(undefined, fn)`, with nobody signed in, runs `fn` with no user, and `identify(undefined)` sends nothing. Before, every visitor became one user called "undefined" (`contract/person.json`, `ids`).
+- A flag with a rule by cohort no longer counts the exposure before Fita says the user's cohorts: it counted in the variant the user was about to leave.
+- The errors inside an `AggregateError` go with it, and give it a message when it has none: a database that is down arrived as an error with no text. The cause of an error in a log's field goes too.
+- `captureError(undefined)` and `Promise.reject()` with no reason arrive as `No error was given`, and not as a blank error.
+- Each wrong value in `batch`, `burst` and `ignoreErrors` has its own warning; only the first one showed.
 - Nuxt in the browser: a computed that throws while rendering, which Vue evaluates again on its way to the error page, went as two errors and two issues. The second, broken at the same line within a second, goes no more.
 - SvelteKit: a `user` function that returned a promise ran the request as the user `[object Promise]`.
 - The READMEs: Next's `instrumentation.ts` failed `next build`'s type check, and is now typed with `Instrumentation.onRequestError`; SvelteKit's tracing needs `@opentelemetry/api` installed in the app (with pnpm, the server stopped with `tracing_api_missing`); Nuxt's `plugins/fita.server.ts`, written as an arrow that returns the call, failed Nuxt's type check (`nuxtApp`'s type comes from what the plugins return), and is now a body; the browser's `host`, `service` and `release`, and where `fita.init` goes in SvelteKit and Next.

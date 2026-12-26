@@ -50,7 +50,7 @@ export function createFlags(
 	onRefused: (status: number) => void,
 	/** A warning for the app, once per topic. */
 	warn: (topic: string, message: string) => void,
-	/** The user saw this variant: once per flag and user every 24 h. */
+	/** The user saw this variant: once per flag, user and variant every 24 h. */
 	onExposure: (flag: string, variant: string, personId: string) => void
 ): Flags {
 	const exposures = new Map<string, number>();
@@ -111,9 +111,12 @@ export function createFlags(
 	}
 
 	// Only the API answers the "cohort" rule: valid for 60 s, and until it arrives the flag decides without it.
-	function cohortAnswer(flag: FlagRules, context: FlagContext): Decision | undefined {
+	function cohortAnswer(
+		flag: FlagRules,
+		context: FlagContext
+	): { known: boolean; decision: Decision | undefined } {
 		const id = typeof context.id === 'string' ? context.id : '';
-		if (!id) return undefined;
+		if (!id) return { known: true, decision: undefined };
 		// the answer is for the whole context: the same user on another plan or device may get another one
 		const key = attempt(() => JSON.stringify(context), id);
 		const cached = cohorts.get(key);
@@ -142,11 +145,11 @@ export function createFlags(
 				);
 			}
 		}
-		return cached?.flags[flag.key];
+		return { known: cached !== undefined, decision: cached?.flags[flag.key] };
 	}
 
 	function expose(name: string, variant: string, id: string): void {
-		const key = `${name}\u0000${id}`;
+		const key = `${name}\u0000${id}\u0000${variant}`;
 		const now = Date.now();
 		if ((exposures.get(key) ?? 0) >= now - EXPOSURE_TTL_MS) return;
 		if (exposures.size > MAX_EXPOSURES) exposures.clear();
@@ -160,9 +163,10 @@ export function createFlags(
 			const flag = rules.get(name);
 			if (!flag) return undefined;
 			const context = contextOf(user);
-			const decision =
-				(citesCohort(flag) && cohortAnswer(flag, context)) || evaluate(sha256, flag, context);
-			if (user) expose(name, decision.variant, user.id);
+			const cohort = citesCohort(flag) ? cohortAnswer(flag, context) : undefined;
+			const decision = cohort?.decision ?? evaluate(sha256, flag, context);
+			// while Fita hasn't said the user's cohorts, the answer may be about to change, and doesn't count
+			if (user && (cohort?.known ?? true)) expose(name, decision.variant, user.id);
 			return { ...decision, kind: flag.kind };
 		},
 		async ready(timeoutMs) {

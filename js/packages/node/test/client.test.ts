@@ -410,7 +410,7 @@ describe('flags', () => {
 
 	test('a rule that did not change comes back as 304 through the ETag', async () => {
 		ingest.rules = [toggle('a', [everyone])];
-		start({ flagsIntervalMs: 50 });
+		start({ flagsIntervalMs: 1000 });
 		await client.ready(2000);
 		const got = await ingest.waitFor('/v1/flags/rules', 2);
 		expect(got[1]!.headers['if-none-match']).toBe('"v1"');

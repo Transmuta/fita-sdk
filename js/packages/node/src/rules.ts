@@ -58,6 +58,9 @@ const sha256 = (text: string): Uint8Array => createHash('sha256').update(text, '
 /** Lets go of the connection of a response whose body doesn't matter. */
 const discard = (response: Response): void => void response.body?.cancel().catch(() => {});
 
+/** What Fita said of a user's cohorts; not `known`, while the answer hasn't arrived. */
+type CohortAnswer = { known: boolean; decision: Decision | undefined };
+
 /**
  * Only the API can answer the "cohort" rule: its answer is valid for 60 s, and until it arrives the flag decides
  * without the cohort (the cohort rule doesn't match). After `close` nobody else is asked about, and what is already
@@ -89,15 +92,15 @@ function createCohorts(c: Config, network: Network) {
 	}
 
 	return {
-		answer(flag: FlagRules, context: FlagContext): Decision | undefined {
+		answer(flag: FlagRules, context: FlagContext): CohortAnswer {
 			const id = typeof context.id === 'string' ? context.id : '';
-			if (!id) return undefined;
+			if (!id) return { known: true, decision: undefined };
 			// the answer is for the whole context: the same user on another plan or device may get another one
 			const key = attempt(() => JSON.stringify(context), id);
 			const cached = answers.get(key);
 			const fresh = cached !== undefined && cached.at > Date.now() - COHORT_TTL_MS;
 			if (!fresh && !stopped && !asking.has(key) && asking.size < MAX_ASKING) ask(key, context);
-			return cached?.flags[flag.key];
+			return { known: cached !== undefined, decision: cached?.flags[flag.key] };
 		},
 		stop() {
 			stopped = true;
@@ -109,7 +112,7 @@ export function createFlags(
 	c: Config,
 	network: Network,
 	guard: Guard,
-	/** The user saw this variant: once per flag and user every 24 h. */
+	/** The user saw this variant: once per flag, user and variant every 24 h. */
 	onExposure: (flag: string, variant: string, personId: string) => void
 ): Flags {
 	const cohorts = createCohorts(c, network);
@@ -178,7 +181,7 @@ export function createFlags(
 	}
 
 	function expose(name: string, variant: string, id: string): void {
-		const key = `${name}\u0000${id}`;
+		const key = `${name}\u0000${id}\u0000${variant}`;
 		const now = Date.now();
 		if ((exposures.get(key) ?? 0) >= now - EXPOSURE_TTL_MS) return;
 		if (exposures.size > MAX_EXPOSURES) exposures.clear();
@@ -186,16 +189,27 @@ export function createFlags(
 		onExposure(name, variant, id);
 	}
 
+	/** The decision, and whether it is the one that stays: not yet, while Fita hasn't said the user's cohorts. */
+	function decideOne(
+		flag: FlagRules,
+		context: FlagContext
+	): { decision: Decision; final: boolean } {
+		const cohort = citesCohort(flag) ? cohorts.answer(flag, context) : undefined;
+		return {
+			decision: cohort?.decision ?? evaluate(sha256, flag, context),
+			final: cohort?.known ?? true
+		};
+	}
+
 	return {
 		decide(name, scope, device) {
 			const flag = rules.get(name);
 			if (!flag) return undefined;
-			const context = contextOf(scope?.user, device);
-			const decision =
-				(citesCohort(flag) && cohorts.answer(flag, context)) || evaluate(sha256, flag, context);
+			const { decision, final } = decideOne(flag, contextOf(scope?.user, device));
 			if (scope) scope.flags[name] = decision.variant;
 			traced((t) => t.onFlag(name, decision.variant));
-			if (scope) expose(name, decision.variant, scope.user.id);
+			// an answer that is about to change doesn't count: the experiment would keep the user in the wrong variant
+			if (scope && final) expose(name, decision.variant, scope.user.id);
 			return { ...decision, kind: flag.kind };
 		},
 		decideAll(scope, browser, device) {
@@ -212,8 +226,7 @@ export function createFlags(
 			const out: Record<string, Decision> = {};
 			for (const flag of all) {
 				if (browser && marked(flag) !== true) continue;
-				const decision =
-					(citesCohort(flag) && cohorts.answer(flag, context)) || evaluate(sha256, flag, context);
+				const { decision } = decideOne(flag, context);
 				out[flag.key] = { variant: decision.variant, value: decision.value };
 			}
 			return out;

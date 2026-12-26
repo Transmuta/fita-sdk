@@ -18,6 +18,11 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 ### Changed
 
 - Errors go up to 4 at a time, so a burst arrives before the app closes.
+- The exposure of a flag goes once per flag, user and variant: a user whose variant changed counts in the new one too.
+
+### Fixed
+
+- The errors inside an `AggregateError` go with it, and `captureError(undefined)` arrives as `No error was given`, not as a blank error.
 
 ## [0.1.0] - 2026-12-20
 

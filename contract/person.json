@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Who the user is, as the app says it, and what the SDK makes of it. `contexts`: what decides a flag (the `context` of flags.json) from the user's id and traits, plus the device of the request the server SDK is answering (`request_device`, from devices.json), which the app's own `device` wins over. A property is a text, a number or a boolean; anything else is left out. Without a user, only the device goes. `kept`: the `traits` of the identify event. The properties only decide flags and stay out of it, except those the app names in the `keep_properties` option, which Fita keeps and shows on the person's page: a free field can hold what nobody meant to store. The properties said in `with_user` and in `identify` for the same user add up, the last one wins.",
+  "about": "Who the user is, as the app says it, and what the SDK makes of it. `contexts`: what decides a flag (the `context` of flags.json) from the user's id and traits, plus the device of the request the server SDK is answering (`request_device`, from devices.json), which the app's own `device` wins over. A property is a text, a number or a boolean; anything else is left out. Without a user, only the device goes. `ids`: the id the app gives `with_user` and `identify`, as text, or `null` for nobody. A visitor who isn't signed in often comes as null or as the text of it: `with_user` then runs the function with no user, and `identify` sends nothing, so they don't all become one user called \"undefined\". `kept`: the `traits` of the identify event. The properties only decide flags and stay out of it, except those the app names in the `keep_properties` option, which Fita keeps and shows on the person's page: a free field can hold what nobody meant to store. The properties said in `with_user` and in `identify` for the same user add up, the last one wins.",
   "contexts": [
     {
       "name": "the id alone",
@@ -83,6 +83,21 @@
       "expected": {
         "device": "desktop"
       }
+    }
+  ],
+  "ids": [
+    { "name": "a text", "id": "u_4932", "expected": "u_4932" },
+    { "name": "a number", "id": 7, "expected": "7" },
+    { "name": "zero is an id", "id": 0, "expected": "0" },
+    { "name": "null", "id": null, "expected": null },
+    { "name": "an empty text", "id": "", "expected": null },
+    { "name": "only spaces", "id": "  ", "expected": null },
+    { "name": "the text of undefined", "id": "undefined", "expected": null },
+    { "name": "the text of null", "id": "null", "expected": null },
+    {
+      "name": "the text of a number that isn't one",
+      "id": "NaN",
+      "expected": null
     }
   ],
   "kept": [

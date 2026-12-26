@@ -21,7 +21,7 @@ import {
 } from '@opentelemetry/sdk-trace';
 
 import { DEFAULT_IGNORED_PATHS, isIgnoredPath, isStaticAsset } from '../../shared/src/routine.ts';
-import { attempt, isError, messageOf } from '../../shared/src/safe.ts';
+import { attempt, isError, messageOf, whenEnds } from '../../shared/src/safe.ts';
 import { registry, TRACING, type TracingBridge } from '../../shared/src/tracing-link.ts';
 import { FitaExporter } from './exporter.ts';
 import { VERSION } from './version.ts';
@@ -159,19 +159,7 @@ function createBridge(roots: Roots, flush: () => Promise<void>): TracingBridge {
 					failed(error);
 					throw error;
 				}
-				if (attempt(() => result instanceof Promise, false))
-					return (result as Promise<unknown>).then(
-						(value) => {
-							span.end();
-							return value;
-						},
-						(error: unknown) => {
-							failed(error);
-							throw error;
-						}
-					) as T;
-				span.end();
-				return result;
+				return whenEnds(result, () => span.end(), failed);
 			});
 		}
 	};

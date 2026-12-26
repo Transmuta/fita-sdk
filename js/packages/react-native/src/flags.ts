@@ -1,6 +1,6 @@
 /**
  * The flags of whoever is using the app. With consent, Fita's answer is stored on the device for 24 h; offline, the
- * fetch is retried. The exposure is sent once per flag and user every 24 h.
+ * fetch is retried. The exposure is sent once per flag, user and variant every 24 h.
  */
 
 import { createGate, readAnswers, type FlagAnswer } from '../../shared/src/answers.ts';
@@ -148,7 +148,7 @@ export function createFlags(
 	}
 
 	function expose(name: string, variant: string): void {
-		const key = `${name}\u0000${visit.who}`;
+		const key = `${name}\u0000${visit.who}\u0000${variant}`;
 		const now = Date.now();
 		const last = exposed.get(key);
 		if (!visit.consented || (last !== undefined && now - last <= DAY_MS && now >= last)) return;

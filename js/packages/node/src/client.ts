@@ -16,8 +16,9 @@
 
 import { LEVELS } from '../../shared/src/options.ts';
 import { redact } from '../../shared/src/redact.ts';
-import { keptTraits, mergeTraits, readTraits } from '../../shared/src/person.ts';
-import { attempt, readFields } from '../../shared/src/safe.ts';
+import { keptTraits, mergeTraits, personId, readTraits } from '../../shared/src/person.ts';
+import { plainError } from '../../shared/src/error-details.ts';
+import { attempt, isError, readFields, whenEnds } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import { short } from '../../shared/src/trail.ts';
 import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
@@ -101,7 +102,12 @@ function publishSink(c: Config, outbox: Outbox, guard: Guard): () => void {
 
 /** A new client. The package exports a single one (`fita`); the tests create their own. */
 export function createClient(
-	deps: { fetch?: typeof fetch; console?: Console; metricsIntervalMs?: number } = {}
+	deps: {
+		fetch?: typeof fetch;
+		console?: Console;
+		metricsIntervalMs?: number;
+		flagsIntervalMs?: number;
+	} = {}
 ): Fita {
 	const out = deps.console ?? console;
 	const guard = createGuard(out);
@@ -110,6 +116,19 @@ export function createClient(
 	// the parts stay after `close`: flags keep answering with the last rules
 	let sdk: Running | undefined;
 	let closed = false;
+	// `init` ran, even if it left the SDK off: from there on, silence is what the app chose or was warned about
+	let asked = false;
+
+	/** Warns once that a call came before `init`, and what it gave Fita is lost. */
+	function early(what: string): void {
+		if (asked || closed) return;
+		asked = true;
+		if (env('FITA_ENABLED') === 'false') return;
+		guard.warn(
+			'early',
+			`${what} was used before fita.init: until it runs, nothing is sent and flags answer the fallback. Call fita.init first, when the app starts.`
+		);
+	}
 
 	/** The parts, while the SDK is on. */
 	const live = () => (closed ? undefined : sdk);
@@ -149,7 +168,8 @@ export function createClient(
 		);
 	}
 
-	function log(level: Level, message: unknown, fields?: Fields, origin?: string): void {
+	function log(level: Level, message: unknown, fields?: Fields | Error, origin?: string): void {
+		early(origin ?? `fita.${level}`);
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
 		const text = typeof message === 'string' ? message : messageText([message], on.config.policy);
@@ -162,7 +182,12 @@ export function createClient(
 		if (!keep) return;
 		const data: Record<string, unknown> = {
 			...context?.fields,
-			...(fields && typeof fields === 'object' ? readFields(fields) : {}),
+			...(isError(fields)
+				? // `fita.error('failed', err)`: an error has no fields to spread, and would be lost
+					{ error: plainError(fields) }
+				: fields && typeof fields === 'object'
+					? readFields(fields)
+					: {}),
 			...base(on.config),
 			dt: new Date().toISOString(),
 			level,
@@ -178,10 +203,12 @@ export function createClient(
 		fields?: Fields,
 		request?: ErrorRequest
 	): string | undefined {
+		early('fita.captureError');
 		return live()?.errors.capture(error, mechanism, fields, request);
 	}
 
 	function sendEvent(data: Record<string, unknown>, priority = 2): void {
+		early(data['type'] === 'identify' ? 'fita.identify' : 'fita.track');
 		const on = live();
 		on?.outbox.put(
 			{ type: 'event', data: { ...data, env: on.config.env, dt: new Date().toISOString() } },
@@ -275,6 +302,7 @@ export function createClient(
 	const api: Fita = {
 		init(o: Options = {}): void {
 			guard.run('init', undefined, () => {
+				asked = true;
 				if (sdk || closed) {
 					guard.warn('init:twice', 'fita.init was called again; the first configuration stands.');
 					return;
@@ -287,7 +315,11 @@ export function createClient(
 						'init:release',
 						"no release: set FITA_RELEASE to this deploy's commit (or `release` in fita.init), so Fita can tell which deploy an error started in. In Kubernetes, which reports no commit, put it in the image at build time or in the pod's env from a label: https://fita.sh/docs/sdk#release"
 					);
-				start(config);
+				start(
+					deps.flagsIntervalMs === undefined
+						? config
+						: { ...config, flagsIntervalMs: deps.flagsIntervalMs }
+				);
 			});
 		},
 
@@ -303,8 +335,11 @@ export function createClient(
 
 		identify(id, traits = {}): void {
 			guard.run('identify', undefined, () => {
-				const pid = String(id);
-				if (!pid) return;
+				const pid = personId(id);
+				if (!pid) {
+					guard.warn('identify', "identify needs the user's id: nothing was sent.");
+					return;
+				}
 				const known = readTraits(traits);
 				const user = scopes.current()?.user;
 				if (user?.id === pid) mergeTraits(user, known);
@@ -337,16 +372,21 @@ export function createClient(
 		},
 
 		metric: (name, value, labels, o) =>
-			guard.run('metric', undefined, () => sdk?.meter?.record(name, value, labels, o)),
+			guard.run('metric', undefined, () => {
+				early('fita.metric');
+				sdk?.meter?.record(name, value, labels, o);
+			}),
 
 		flag: (name, fallback) =>
 			guard.run('flag', fallback, () => {
+				early('fita.flag');
 				const d = sdk?.flags.decide(name, scopes.current(), scopes.context()?.device);
 				return d ? d.variant === 'on' : fallback;
 			}),
 
 		variant: (name, fallback) =>
 			guard.run('variant', fallback, () => {
+				early('fita.variant');
 				const d = sdk?.flags.decide(name, scopes.current(), scopes.context()?.device);
 				if (!d) return fallback;
 				return d.kind === 'config' ? d.value : d.variant;
@@ -355,7 +395,8 @@ export function createClient(
 		withUser<T>(id: string | number, second: Traits | (() => T), third?: () => T): T {
 			const fn = typeof second === 'function' ? second : third;
 			if (typeof fn !== 'function') return undefined as T;
-			const user = attempt(() => String(id), '');
+			const user = personId(id);
+			// nobody signed in: `fn` runs with no user
 			if (!user) return fn();
 			const traits = typeof second === 'function' ? {} : attempt(() => readTraits(second), {});
 			return scopes.run(user, traits, fn);
@@ -385,17 +426,19 @@ export function createClient(
 		},
 
 		heartbeat: (slug, status = 'ok', o) =>
-			guard.run('heartbeat', undefined, () =>
-				live()?.heartbeats.send(slug, status === 'error' ? 'error' : 'ok', o?.durationMs)
-			),
+			guard.run('heartbeat', undefined, () => {
+				early('fita.heartbeat');
+				live()?.heartbeats.send(slug, status === 'error' ? 'error' : 'ok', o?.durationMs);
+			}),
 
 		withHeartbeat<T>(slug: string, fn: () => T): T {
 			if (typeof fn !== 'function') return undefined as T;
 			const started = performance.now();
 			const say = (status: 'ok' | 'error') =>
-				guard.run('heartbeat', undefined, () =>
-					live()?.heartbeats.send(slug, status, performance.now() - started)
-				);
+				guard.run('heartbeat', undefined, () => {
+					early('fita.withHeartbeat');
+					live()?.heartbeats.send(slug, status, performance.now() - started);
+				});
 			let result: T;
 			try {
 				result = fn();
@@ -403,19 +446,11 @@ export function createClient(
 				say('error');
 				throw error;
 			}
-			if (attempt(() => result instanceof Promise, false))
-				return (result as Promise<unknown>).then(
-					(value) => {
-						say('ok');
-						return value;
-					},
-					(error: unknown) => {
-						say('error');
-						throw error;
-					}
-				) as T;
-			say('ok');
-			return result;
+			return whenEnds(
+				result,
+				() => say('ok'),
+				() => say('error')
+			);
 		},
 
 		getAllFlags: () =>

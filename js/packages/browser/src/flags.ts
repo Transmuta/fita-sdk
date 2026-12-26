@@ -1,6 +1,6 @@
 /**
  * The flags of whoever is on the page. With consent, Fita's answer is stored on the device for 24 h, and the
- * exposure is sent once per flag and user in each visit, even when the page changes.
+ * exposure is sent once per flag, user and variant in each visit, even when the page changes.
  */
 
 import { createGate, readAnswers, type FlagAnswer } from '../../shared/src/answers.ts';
@@ -119,7 +119,7 @@ export function createFlags(
 
 	function expose(name: string, variant: string): void {
 		loadExposed();
-		const key = `${name}\u0000${visit.who}`;
+		const key = `${name}\u0000${visit.who}\u0000${variant}`;
 		if (!visit.consented || exposed.has(key)) return;
 		exposed.add(key);
 		writeJson(localStore(), EXPOSED, {

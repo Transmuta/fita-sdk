@@ -3,7 +3,14 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test, vi } from 'vitest';
 
 import { deviceOf } from '../src/device.ts';
-import { contextOf, keepNames, keptTraits, mergeTraits, readTraits } from '../src/person.ts';
+import {
+	contextOf,
+	keepNames,
+	keptTraits,
+	mergeTraits,
+	personId,
+	readTraits
+} from '../src/person.ts';
 
 const read = (name: string) =>
 	JSON.parse(readFileSync(new URL(`../../../../contract/${name}.json`, import.meta.url), 'utf8'));
@@ -15,6 +22,7 @@ const person = read('person') as {
 		request_device?: string;
 		expected: object;
 	}[];
+	ids: { name: string; id: unknown; expected: string | null }[];
 	kept: { name: string; traits: object; keep_properties: string[]; expected: object }[];
 };
 const devices = read('devices') as { cases: { user_agent: string; expected: string | null }[] };
@@ -23,6 +31,10 @@ describe('the person contract', () => {
 	test.each(person.contexts)('decides with: $name', (c) => {
 		const user = c.id === null ? undefined : { ...readTraits(c.traits), id: c.id };
 		expect(contextOf(user, c.request_device)).toEqual(c.expected);
+	});
+
+	test.each(person.ids)('the id: $name', ({ id, expected }) => {
+		expect(personId(id) || null).toBe(expected);
 	});
 
 	test.each(person.kept)('keeps: $name', (c) => {
@@ -36,6 +48,17 @@ describe('the person contract', () => {
 });
 
 describe('what the app gives', () => {
+	test('an id that is not one is nobody; an object that has a text (an ObjectId) is its text', () => {
+		const dead = {
+			toString: () => {
+				throw new Error('no');
+			}
+		};
+		for (const id of [undefined, NaN, {}, dead, Object.create(null)]) expect(personId(id)).toBe('');
+		expect(personId({ toString: () => '66f0c1' })).toBe('66f0c1');
+		expect(personId(12n)).toBe('12');
+	});
+
 	test('traits and properties that throw when read lose only what throws', () => {
 		const properties = {
 			plan: 'pro',

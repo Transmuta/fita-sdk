@@ -2,7 +2,7 @@
 // What the SDK picks up by itself on the page: Web Vitals and the breadcrumb trail (with the clicks) that goes
 // with the error; and the options: sessionSampleRate, logLevel, development, region, batch and the exposure once
 // per visit.
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { Request as Sent, SendResult } from '../../shared/src/transport.ts';
 import { createClient } from '../src/client.ts';
@@ -379,6 +379,18 @@ describe('the options', () => {
 		client.track('a');
 		await new Promise((r) => setTimeout(r, 50));
 		expect(bodies('/v1/events')).toHaveLength(2);
+	});
+
+	test('a flag whose answer changed since the page was rendered counts in the new variant too', async () => {
+		start({ bootstrap: { flags: { 'new-checkout': { variant: 'off', value: '' } } } });
+		expect(client.flag('new-checkout', false)).toBe(false);
+		await vi.waitFor(() => expect(client.flag('new-checkout', false)).toBe(true));
+		await client.flush(1000);
+		expect(
+			bodies('/v1/events')
+				.filter((e) => e['type'] === 'exposure')
+				.map((e) => e['variant'])
+		).toEqual(['off', 'on']);
 	});
 
 	test('the exposure is sent once per flag per visit, even after the page changes', async () => {

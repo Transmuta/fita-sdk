@@ -20,6 +20,7 @@
  */
 
 import { bareValue, hideFields, REDACTED } from './redact-objects.ts';
+import { plainError } from './error-details.ts';
 import { attempt, UNREADABLE } from './safe.ts';
 import { cut } from './text.ts';
 
@@ -308,7 +309,7 @@ export function redact(value: unknown, policy: Policy, own?: RegExp): unknown {
 		try {
 			if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
 			if (v instanceof Error) {
-				return walk({ name: v.name, message: v.message, stack: v.stack }, depth);
+				return walk(plainError(v), depth);
 			}
 			if (Array.isArray(v) || v instanceof Set) {
 				const items = firstOf(v as Iterable<unknown>, MAX_ITEMS);
