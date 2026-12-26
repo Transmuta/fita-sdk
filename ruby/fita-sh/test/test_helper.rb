@@ -42,10 +42,12 @@ class ClientTest < Minitest::Test
   def start(**)
     @client = Fita::Client.new(stderr: @stderr)
     settings = { key: KEY, host: @ingest.url, logger: false, flush_on_exit: false, capture_uncaught: false,
-                 service: "checkout" }
+                 service: "checkout", release: "1.0.0" }
     @client.init(**settings, **)
     @client
   end
+
+  attr_reader :ingest
 
   def warnings
     @stderr.string

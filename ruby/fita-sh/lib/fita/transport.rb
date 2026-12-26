@@ -17,7 +17,9 @@ module Fita
   # The queue gathers items and sends them together, on whichever comes first: 1 s, 500 items or 1 MB. Without a connection,
   # it keeps items up to the limit (10 MB on the server) and tries again in 1 s, 2 s, 4 s… up to 5 min. When full, it drops
   # the lowest priority first (`debug`, then `info`), and errors are the last to go. Each queue sends from its own thread,
-  # which does not keep the process alive: in Ruby, the process ends when the main thread ends.
+  # which does not keep the process alive: in Ruby, the process ends when the main thread ends. The errors' queue sends
+  # several requests at once: Fita answers an error only once it is stored, about a second later, and each error is a request
+  # of its own. One at a time, a burst would still be in the queue when the process ends.
   module Transport
     MAX_BACKOFF = 5 * 60.0
     GZIP_FROM = 1024
@@ -54,6 +56,8 @@ module Fita
         yield
       end
       thread.name = name
+      # the child of a `fork` starts its own (`ForkHook`): Puma, with `preload_app!`, warns about any other thread
+      thread.thread_variable_set(:fork_safe, true)
       thread.report_on_exception = false
       thread
     end
@@ -168,7 +172,8 @@ module Fita
     class Lane
       attr_reader :name
 
-      def initialize(name:, max_items:, max_bytes:, max_buffer:, interval:, send:, on_refused:, on_dropped: nil)
+      # `at_once` is how many requests go together; after a failure, a single one goes, to find out whether Fita is back.
+      def initialize(name:, max_items:, max_bytes:, max_buffer:, interval:, send:, on_refused:, on_dropped: nil, at_once: 1)
         @name = name
         @max_items = max_items
         @max_bytes = max_bytes
@@ -177,6 +182,7 @@ module Fita
         @send = send
         @on_refused = on_refused
         @on_dropped = on_dropped
+        @at_once = at_once
         reset
       end
 
@@ -226,7 +232,7 @@ module Fita
       # process is ending), and whoever waits has to send it themselves.
       def request_flush
         @mutex.synchronize do
-          return true if @items.empty? && !@sending
+          return true if empty?
 
           @wake_at = 0.0
           @due = Transport.monotonic
@@ -241,7 +247,7 @@ module Fita
         return drain_here(deadline) unless threaded
 
         @mutex.synchronize do
-          while !@items.empty? || @sending
+          until empty?
             left = deadline - Transport.monotonic
             return false if left <= 0
 
@@ -266,13 +272,26 @@ module Fita
         @cond = Thread::ConditionVariable.new
         @items = []
         @bytes = 0
-        @sending = false
+        # the items on their way, and how many requests carry them
+        @flying = {}.compare_by_identity
+        @requests = 0
+        # how many failures there were: what was already on its way with one that failed does not count again
+        @failures = 0
         @closed = false
         @backoff = 0.0
         @wake_at = 0.0
         @due = nil
-        @thread = nil
+        @threads = []
       end
+
+      # Nothing waiting and nothing on its way.
+      def empty? = @items.empty? && @requests.zero?
+
+      # How many items wait to go.
+      def waiting = @items.size - @flying.size
+
+      # How many requests may go together now.
+      def limit = @backoff.positive? ? 1 : @at_once
 
       # Full: the lowest priority goes first, from oldest to newest, until the queue is at 90% of the limit.
       def shed
@@ -285,6 +304,7 @@ module Fita
             next false unless @bytes > target && item.priority == priority
 
             @bytes -= item.data.bytesize
+            @flying.delete(item)
             dropped += 1
             true
           end
@@ -292,127 +312,154 @@ module Fita
         dropped
       end
 
+      # Threads for what waits, up to the limit; the ones already waiting for work count.
       def ensure_thread
-        return true if @thread&.alive?
-
-        @thread = Transport.background("fita-#{@name}") { run }
+        @threads.select!(&:alive?)
+        wanted = [limit - @requests, waiting].min - (@threads.size - @requests)
+        wanted = 1 if @threads.empty?
+        wanted.times { @threads << Transport.background("fita-#{@name}") { run } }
         true
       rescue ThreadError
         # the process is ending: whoever asked for the flush sends it themselves
-        @thread = nil
-        false
+        !@threads.empty?
       end
 
+      # The next batch, marked as on its way.
       def take
         batch = []
         size = 0
         @items.each do |item|
+          next if @flying.key?(item)
           break if batch.size >= @max_items
           break if !batch.empty? && size + item.data.bytesize > @max_bytes
 
           batch << item
           size += item.data.bytesize
         end
-        batch
+        batch.each { |item| @flying[item] = true }
+        @requests += 1
+        [batch, @failures]
       end
 
       def run
         loop do
-          batch = nil
-          @mutex.synchronize do
-            loop do
-              if @items.empty?
-                @due = nil
-                @cond.broadcast
-                if @closed
-                  @thread = nil
-                  return
-                end
-                @cond.wait(@mutex, 30.0)
-                next
-              end
-              at = [@due || Transport.monotonic, @wake_at].max
-              delay = at - Transport.monotonic
-              break if delay <= 0
+          batch, failures = @mutex.synchronize { next_batch }
+          return if batch.nil?
 
-              @cond.wait(@mutex, delay)
-            end
-            batch = take
-            @sending = true
-          end
-          deliver(batch)
+          deliver(batch, failures)
         end
-      rescue StandardError
+      ensure
         @mutex.synchronize do
-          @sending = false
-          @thread = nil
+          @threads.delete(Thread.current)
           @cond.broadcast
         end
       end
 
-      # Sends a batch and brings the queue up to date. `false` when it should be tried again later.
-      def deliver(batch)
-        result =
-          begin
-            @send.call(batch.map(&:data))
-          rescue StandardError
-            RETRY
+      # Waits (with the lock) for the time of the next batch. `nil` when this thread is no longer needed.
+      def next_batch
+        loop do
+          if waiting.zero?
+            @due = nil if @items.empty?
+            @cond.broadcast
+            return leave if @closed || extra?
+
+            @cond.wait(@mutex, 30.0)
+          elsif @requests >= limit
+            return leave if extra?
+
+            @cond.wait(@mutex, 30.0)
+          else
+            delay = [@due || Transport.monotonic, @wake_at].max - Transport.monotonic
+            return take if delay <= 0
+
+            @cond.wait(@mutex, delay)
           end
-        refused = nil
-        @mutex.synchronize do
-          @sending = false
-          now = Transport.monotonic
-          if !result.ok && result.retry
+        end
+      end
+
+      # One thread stays, for the next item; the others only live through a burst.
+      def extra? = @threads.size > 1
+
+      # Off the list at once, with the lock: an item that arrives must not count on this thread.
+      def leave
+        @threads.delete(Thread.current)
+        nil
+      end
+
+      # Sends a batch and brings the queue up to date. `false` when it should be tried again later.
+      def deliver(batch, failures)
+        result = nil
+        begin
+          result = @send.call(batch.map(&:data))
+        rescue StandardError
+          nil
+        ensure
+          # even when the thread is killed halfway: the queue would wait for this request forever
+          refused = @mutex.synchronize { settle(batch, failures, result || RETRY) }
+        end
+        begin
+          @on_refused.call(*refused) if refused
+        rescue StandardError
+          nil
+        end
+        !result.nil? && (result.ok || !result.retry)
+      end
+
+      # The queue after the answer (with the lock). Returns what Fita refused, `[status, code]`.
+      def settle(batch, failures, result)
+        @requests -= 1
+        batch.each { |item| @flying.delete(item) }
+        now = Transport.monotonic
+        if !result.ok && result.retry
+          if failures == @failures
+            @failures += 1
             @backoff = [MAX_BACKOFF, @backoff.positive? ? @backoff * 2 : 1.0].min
             @wake_at = now + (result.retry_after || @backoff)
-            @due = now
-            @cond.broadcast
-            return false
+          elsif result.retry_after
+            @wake_at = [@wake_at, now + result.retry_after].max
           end
+          @due = now
+          @cond.broadcast
+          return nil
+        end
+        if failures == @failures
           @backoff = 0.0
           @wake_at = 0.0
-          # by identity: two items may have the same text
-          sent = {}.compare_by_identity
-          batch.each { |item| sent[item] = true }
-          @items = @items.reject do |item|
-            next false unless sent.key?(item)
+        end
+        # by identity: two items may have the same text
+        sent = {}.compare_by_identity
+        batch.each { |item| sent[item] = true }
+        @items = @items.reject do |item|
+          next false unless sent.key?(item)
 
-            @bytes -= item.data.bytesize
-            true
-          end
-          # the rest goes out now, without waiting for the interval
-          @due = @items.empty? ? nil : now
-          refused = [result.status, result.code] unless result.ok
-          @cond.broadcast
+          @bytes -= item.data.bytesize
+          true
         end
-        if refused
-          begin
-            @on_refused.call(*refused)
-          rescue StandardError
-            nil
-          end
-        end
-        true
+        # the rest goes out now, without waiting for the interval
+        @due = @items.empty? ? nil : now
+        ensure_thread if waiting.positive?
+        @cond.broadcast
+        result.ok ? nil : [result.status, result.code]
       end
 
       # Sends on the caller's thread, until it empties or the deadline passes (the end of the process).
       def drain_here(deadline)
         while Transport.monotonic < deadline
           batch = nil
+          failures = nil
           @mutex.synchronize do
-            return true if @items.empty?
+            return true if empty?
 
-            if @sending
+            if waiting.zero? || @requests >= limit
               @cond.wait(@mutex, [0.0, deadline - Transport.monotonic].max)
               next
             end
-            batch = take
-            @sending = true
+            batch, failures = take
           end
           next if batch.nil?
-          return false unless deliver(batch)
+          return false unless deliver(batch, failures)
         end
-        @mutex.synchronize { @items.empty? && !@sending }
+        @mutex.synchronize { empty? }
       end
     end
   end

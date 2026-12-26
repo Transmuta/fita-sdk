@@ -33,6 +33,31 @@ module Fita
       @config.sample_rate
     end
 
+    # Is the request (its method and its path) left out of the traces?
+    def ignored?(method, path)
+      @config.routine.ignored?(method, path)
+    end
+
+    # The address of an outgoing request, without what can be a secret in its path; the query stays, and is redacted by
+    # name.
+    def clean_url(url)
+      url = Redact.utf8(url)
+      clean = Address.clean(url, full_paths: @config.full_paths)
+      clean.empty? ? clean : "#{clean}#{url[/\?[^#]*/]}"
+    end
+
+    # The same, for the path alone.
+    def clean_path(path, host)
+      path = Redact.utf8(path)
+      bare = path[/\A[^?#]*/]
+      "#{Address.clean_path(bare, host, full_paths: @config.full_paths)}#{path[/\?[^#]*/]}"
+    end
+
+    # Does the `traceparent` go to this URL (`trace_propagation_targets`)?
+    def target?(url)
+      Targets.include?(url, @config.propagation_targets)
+    end
+
     # A warning from the tracing package, through the same path (once per minute per topic).
     def warn(topic, message)
       @guard.notify("tracing:#{topic}", message)

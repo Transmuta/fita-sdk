@@ -45,6 +45,20 @@ module Fita
         Tracing.around_job(**, &)
       end
 
+      # The span of `Fita.span`.
+      def span(name, attributes, &)
+        Tracing.around_block(name, attributes, &)
+      end
+
+      # The current trace, for a job in the app's own queue to continue it, or `nil` outside one.
+      def carrier
+        return nil unless @processor.enabled && OpenTelemetry::Trace.current_span.context.valid?
+
+        out = {}
+        OpenTelemetry::Trace::Propagation::TraceContext.text_map_propagator.inject(out)
+        out
+      end
+
       private
 
       def on_active

@@ -69,8 +69,11 @@ class OptionsTest < ClientTest
     logs = c.lanes["logs"]
     assert_equal [1.0, 500, 10 * 1024 * 1024],
                  %i[@interval @max_items @max_buffer].map { |name| logs.instance_variable_get(name) }
-    assert_equal ["all", 30.0], [config.metrics, config.flags_interval]
-    assert_includes warnings, "interval is not a number, using 1.0; max_items is not a number, using 500"
+    assert_equal ["all", 1.0], [config.metrics, config.flags_interval]
+    assert_includes warnings, "flags_interval goes from 1 to 3600 seconds: using 1."
+    assert_includes warnings, "buffer_bytes must be a whole number of bytes"
+    assert_includes warnings, "interval is not a number, using 1.0."
+    assert_includes warnings, "max_items is not a number, using 500."
     assert_includes warnings, "metrics \"everything\" does not exist"
   end
 
@@ -211,5 +214,17 @@ class MessageScrubTest < ClientTest
     assert_equal "[redacted]", log["senha"]
   ensure
     Fita::LoggerHook.detach(@client) if @client
+  end
+
+  def test_a_name_seen_before_still_decides_by_its_value
+    policy = Fita::Redact.make_policy
+    2.times do
+      assert policy.secret_name?("password", "x")
+      refute policy.secret_name?("password", true)
+      refute policy.secret_name?("prompt_tokens", 812)
+      assert policy.secret_name?("prompt_tokens", "abc")
+    end
+    3000.times { |i| policy.secret_name?("name#{i}", "x") }
+    assert_operator policy.instance_variable_get(:@known).size, :<=, Fita::Redact::Policy::MAX_KNOWN
   end
 end

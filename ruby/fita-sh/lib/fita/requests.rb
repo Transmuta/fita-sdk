@@ -20,7 +20,13 @@ module Fita
       def initialize(method, &record)
         @method = method
         @record = record
+        @endings = []
         @started = Transport.monotonic
+      end
+
+      # What else ends with the request.
+      def at_end(ending)
+        @endings << ending
       end
 
       # Adds up the measurement. Calling it again does not add it twice.
@@ -28,6 +34,13 @@ module Fita
         record = @record
         @record = nil
         record&.call(Transport.monotonic - @started, Requests.labels(@method, @route, @status))
+        @endings.shift.call until @endings.empty?
+      end
+
+      # Ends without a measurement.
+      def discard
+        @record = proc {}
+        finish
       end
 
       def open? = !@record.nil?
@@ -78,14 +91,15 @@ module Fita
       out
     end
 
-    # Runs the block (the rest of the Rack stack) and measures until the response finishes going out.
+    # Runs the block (the rest of the Rack stack) and measures until the response finishes going out. The block receives
+    # the measurement, or `nil` when there is none.
     def around(client, env)
       measure = start(client, env)
-      return yield if measure.nil?
+      return yield(nil) if measure.nil?
 
       response = nil
       begin
-        response = yield
+        response = yield(measure)
       rescue StandardError, ScriptError
         # the server is the one answering, and it answers 500
         measure.status = 500
@@ -102,12 +116,12 @@ module Fita
 
     # The new measurement of the request, or `nil` when an outer layer is already measuring.
     def start(client, env)
-      return nil unless client.measuring_requests?
+      return nil unless client.started?
 
       current = env[KEY]
       return nil if current.is_a?(Measure) && current.open?
 
-      env[KEY] = client.measure(env["REQUEST_METHOD"])
+      env[KEY] = client.measure(env)
     rescue *Guard::INTERNAL
       nil
     end
@@ -117,6 +131,7 @@ module Fita
       status = response[0].to_i
       if status < 100
         # the server handed the connection to the app (a WebSocket): there is no response to measure
+        measure.discard
         return response
       end
 
@@ -145,6 +160,9 @@ module Fita
     rescue *Guard::INTERNAL
       nil
     end
+
+    # The request's address without the query, as the server got it.
+    def path(env) = "#{env["SCRIPT_NAME"]}#{env["PATH_INFO"]}"
 
     # The route's template: Rails tells it in `env` (as text in 7.1; inside the route in 8.1), and Sinatra, as
     # `GET /orders/:id`.

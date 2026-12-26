@@ -53,11 +53,18 @@ class RedactContractTest < Minitest::Test
     assert_equal Contract::REDACT["redacted"], Fita::Redact::REDACTED
   end
 
-  Contract.cases(self, "text", Contract::REDACT["text"], ->(c) { c["name"] }) do |t, c|
-    t.assert_equal c["expected"], Fita::Redact.redact_text(c["input"], policy("patterns" => c["patterns"])), c["name"]
+  # Version 2 of the rule: its cases take the place of the ones in `replaces`.
+  def self.version2(kind)
+    v2 = Contract::REDACT["v2"]
+    Contract::REDACT[kind].reject { |c| v2["replaces"].include?(c["name"]) } + v2[kind]
   end
 
-  Contract.cases(self, "objects", Contract::REDACT["objects"], ->(c) { c["name"] }) do |t, c|
+  Contract.cases(self, "text", version2("text"), ->(c) { c["name"] }) do |t, c|
+    policy = policy({ "patterns" => c["patterns"] }.merge(c["options"] || {}))
+    t.assert_equal c["expected"], Fita::Redact.redact_text(c["input"], policy), c["name"]
+  end
+
+  Contract.cases(self, "objects", version2("objects"), ->(c) { c["name"] }) do |t, c|
     policy = policy(c["options"] || {})
     got = Fita::Redact.redact_text(c["input"], policy)
     t.assert_equal c["expected"], got, c["name"]
@@ -77,10 +84,10 @@ class RedactContractTest < Minitest::Test
     end
   end
 
-  Contract.cases(self, "fields", Contract::REDACT["fields"], ->(c) { c["name"] }) do |t, c|
+  Contract.cases(self, "fields", version2("fields"), ->(c) { c["name"] }) do |t, c|
     policy = policy(c["options"])
     t.assert_equal c["expected"], Fita::Redact.redact(c["input"], policy), c["name"]
-    t.assert_equal c["refused"], policy.refused
+    t.assert_equal c["released"] || [], policy.released
   end
 
   Contract.cases(self, "ids", Contract::REDACT["ids"], ->(c) { c["name"] }) do |t, c|

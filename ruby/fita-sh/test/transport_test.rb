@@ -143,7 +143,7 @@ class QueueTest < Minitest::Test
     r = Recorder.new
     lane = r.lane(interval: 60)
     lane.push("1", 1)
-    lane.instance_variable_get(:@thread).kill.join
+    lane.instance_variable_get(:@threads).first.kill.join
     lane.define_singleton_method(:ensure_thread) { false }
     assert lane.wait(lane.request_flush, Transport.monotonic + 2)
     assert_equal ["1"], r.batches.last
@@ -181,6 +181,63 @@ class QueueTest < Minitest::Test
     assert_operator tries, :>=, 3
   end
 
+  # What a lane sends together: each call says it began, and waits for the answer the test gives.
+  class Together
+    attr_reader :most, :total, :lane
+
+    def initialize(lane_options = {}, &answer)
+      @lock = Thread::Mutex.new
+      @now = @most = @total = 0
+      @answer = answer || ->(_n) { Transport::SENT }
+      @lane = Recorder.new.lane(interval: 0.0, max_items: 1, at_once: 5, send: method(:send_one), **lane_options)
+    end
+
+    def send_one(_items)
+      number = @lock.synchronize do
+        @now += 1
+        @most = [@most, @now].max
+        @total += 1
+      end
+      sleep 0.05
+      @answer.call(number)
+    ensure
+      @lock.synchronize { @now -= 1 }
+    end
+
+    def threads = @lane.instance_variable_get(:@threads)
+    def backoff = @lane.instance_variable_get(:@backoff)
+  end
+
+  def test_a_lane_of_several_requests_sends_up_to_its_limit_together
+    r = Together.new
+    20.times { |i| r.lane.push(i.to_s, 1) }
+    assert r.lane.flush(3)
+    assert_equal [5, 20, 0], [r.most, r.total, r.lane.size]
+    wait_until { r.threads.size <= 1 }
+    assert_operator r.threads.size, :<=, 1, "the threads of the burst stay behind"
+  end
+
+  def test_the_failures_of_requests_that_went_together_count_once_and_one_goes_to_see_if_it_is_back
+    r = Together.new { |n| n <= 5 ? Transport::RETRY : Transport::SENT }
+    10.times { |i| r.lane.push(i.to_s, 1) }
+    wait_until { r.total == 5 && r.backoff.positive? }
+    sleep 0.1
+    assert_equal [5, 1.0], [r.total, r.backoff]
+    wait_until(3) { r.total == 6 }
+    assert_equal 6, r.total, "only one goes while Fita has not answered"
+    assert r.lane.flush(3)
+    assert_equal 15, r.total
+  end
+
+  def test_a_thread_killed_halfway_leaves_its_item_for_the_next
+    calls = 0
+    r = Together.new { (calls += 1) == 1 ? Thread.current.kill : Transport::SENT }
+    r.lane.push("1", 1)
+    wait_until { calls == 1 }
+    assert r.lane.flush(3)
+    assert_equal [2, 0], [calls, r.lane.size]
+  end
+
   def test_two_items_with_the_same_text_both_go
     r = Recorder.new
     lane = r.lane(max_items: 1)
@@ -192,9 +249,10 @@ class QueueTest < Minitest::Test
   def test_the_thread_does_not_report_on_the_app_stderr
     lane = Recorder.new.lane
     lane.push("1", 1)
-    thread = lane.instance_variable_get(:@thread)
+    thread = lane.instance_variable_get(:@threads).first
     assert_equal "fita-test", thread.name
     refute thread.report_on_exception
+    assert thread.thread_variable_get(:fork_safe), "Puma warns about the thread at every start"
     # the mark the tracing package uses to drop the span of the SDK's own request
     sleep 0.01 until thread.thread_variable_get(:fita_sh_sdk) || !thread.alive?
     assert thread.thread_variable_get(:fita_sh_sdk)

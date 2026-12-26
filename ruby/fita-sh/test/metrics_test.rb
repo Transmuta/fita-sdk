@@ -300,7 +300,10 @@ class MetricsTest < ClientTest
     start(metrics: "app")
     env = { "REQUEST_METHOD" => "GET" }
     Fita::Rack.new(->(_env) { [200, {}, []] }, client: @client).call(env)
-    assert_equal ["REQUEST_METHOD"], env.keys
+    # the measurement is only what ends the request's context
+    assert_equal ["REQUEST_METHOD", Fita::Requests::KEY], env.keys
+    @client.flush(3)
+    assert_equal [["GET", nil, "200", 1]], durations(@ingest)
   end
 
   # ----- the process -----
@@ -310,7 +313,7 @@ class MetricsTest < ClientTest
 
   def command(name)
     env = ENV.to_h.reject { |k, _| k.start_with?("FITA_") }
-    env.merge!("FITA_KEY" => KEY, "FITA_HOST" => @ingest.url, "FITA_SERVICE" => "shop")
+    env.merge!("FITA_KEY" => KEY, "FITA_HOST" => @ingest.url, "FITA_SERVICE" => "shop", "FITA_RELEASE" => "1.0.0")
     [env, RbConfig.ruby, "-I", LIB, File.join(FIXTURES, name), { unsetenv_others: true }]
   end
 

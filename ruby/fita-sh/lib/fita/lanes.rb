@@ -5,6 +5,9 @@ module Fita
   # events, traces and metrics). Each queue has its own thread and its own limit, and one that Fita rejects does not
   # hold up the others.
   class Lanes
+    # how many errors go together
+    ERRORS_AT_ONCE = 20
+
     def initialize(config, guard, endpoint)
       @config = config
       @guard = guard
@@ -14,8 +17,10 @@ module Fita
       quarter = config.buffer_bytes / 4
       @lanes = {
         "logs" => lane("logs", "logs", config.buffer_bytes, items) { |list| endpoint.post("/v1/logs", array(list)) },
-        # errors go out one per request (the Sentry envelope), right away
-        "errors" => lane("errors", "errors", quarter, 1, interval: 0.0) { |list| endpoint.post_envelope(list.first) },
+        # errors go out one per request (the Sentry envelope), right away and together
+        "errors" => lane("errors", "errors", quarter, 1, interval: 0.0, at_once: ERRORS_AT_ONCE) do |list|
+          endpoint.post_envelope(list.first)
+        end,
         "events" => lane("events", "events", quarter, items) { |list| endpoint.post("/v1/events", array(list)) },
         "traces" => lane("traces", "traces", quarter, [items, 100].min) do |list|
           endpoint.post("/v1/traces", "{\"resourceSpans\":#{array(list)}}")
@@ -70,10 +75,10 @@ module Fita
 
     private
 
-    def lane(name, label, buffer, max_items, interval: @config.batch.interval, &send)
+    def lane(name, label, buffer, max_items, interval: @config.batch.interval, at_once: 1, &send)
       Transport::Lane.new(
         name: name, max_items: max_items, max_bytes: @config.batch.max_bytes, max_buffer: buffer,
-        interval: interval, send: send, on_refused: ->(status, code) { @endpoint.refused(label, status, code) },
+        interval: interval, at_once: at_once, send: send, on_refused: ->(status, code) { @endpoint.refused(label, status, code) },
         on_dropped: lambda do |count|
           @guard.notify("dropped:#{label}", "the #{label} queue is full (is Fita not responding?): #{count} items " \
                                             "dropped, lowest level first.")

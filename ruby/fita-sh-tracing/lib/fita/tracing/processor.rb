@@ -17,6 +17,10 @@ module Fita
     # root ends without any error, the trace leaves memory without being sent. An error is the `ERROR` status, the
     # `error.type` attribute, the `exception` event or a server span with an HTTP status of 500 or above.
     #
+    # The routine nobody is behind (`Fita::Routine`: the health probe, the scrape of the metrics, the static files) is left
+    # out, with everything it starts, sampled or not. What was left out is remembered by span id, and never by the trace's: a
+    # later request with the same trace id (a `traceparent` anyone can send) is traced as usual.
+    #
     # With limits, the same in every language: 1,000 spans per trace, 1,000 traces waiting, 50,000 spans held in total and
     # 60 s of waiting; the decision on the last 10,000 traces is remembered, for spans that end after the root. Past a
     # limit, the trace is decided by what it has seen (one still waiting had no error: it is left out), and the SDK warns
@@ -31,6 +35,8 @@ module Fita
       ERROR = OpenTelemetry::Trace::Status::ERROR
 
       Held = Struct.new(:since, :spans)
+      # the routine before `Fita.init`
+      ROUTINE = Fita::Routine.new(Fita::Routine::DEFAULT_PATHS, true)
 
       attr_accessor :enabled
       attr_reader :limits
@@ -61,6 +67,7 @@ module Fita
         @locals = {}.compare_by_identity
         @held = {}
         @decided = {}
+        @dropped = {}
         @warned = {}
       end
 
@@ -84,6 +91,7 @@ module Fita
 
         parent = OpenTelemetry::Trace.current_span(parent_context).context
         local_root = !parent.valid? || parent.remote?
+        return drop(span) if routine?(span, local_root ? nil : parent.span_id)
         return if !local_root && span.kind != :server
 
         trace_id = span.context.trace_id
@@ -106,6 +114,8 @@ module Fita
         return if !@own.empty? && @lock.synchronize { @own.delete(span) }
 
         ctx = span.context
+        return if @dropped.key?(ctx.span_id)
+
         local_root = @lock.synchronize do
           root = @roots[ctx.trace_id]
           @roots.delete(ctx.trace_id) if root && root.context.span_id == ctx.span_id
@@ -133,6 +143,7 @@ module Fita
           @locals.clear
           @held.clear
           @decided.clear
+          @dropped.clear
           @total = 0
         end
         SUCCESS
@@ -144,6 +155,23 @@ module Fita
       end
 
       private
+
+      # Is it the request of the routine, or something it started?
+      def routine?(span, parent_id)
+        return @dropped.key?(parent_id) if parent_id
+        return false unless span.kind == :server
+
+        attributes = span.attributes || {}
+        (Fita::Bridge.sink || ROUTINE).ignored?(attributes["http.request.method"] || attributes["http.method"],
+                                                attributes["url.path"] || attributes["http.target"])
+      end
+
+      def drop(span)
+        @lock.synchronize do
+          @dropped.shift if @dropped.size >= MAX_ROOTS
+          @dropped[span.context.span_id] = true
+        end
+      end
 
       # Holds a span of an unsampled trace. Returns what goes now: the whole trace on the first error, the span that ends
       # after the trace was sent, or nothing.
@@ -251,7 +279,8 @@ module Fita
           "telemetry.sdk.version" => Fita::VERSION
         }
         resource["service.version"] = r["release"] if r["release"]
-        sink.send_spans(Otlp.resource_spans(batch, resource, sink.method(:clean)))
+        address = ->(attributes) { Outgoing.clean(attributes, sink) }
+        sink.send_spans(Otlp.resource_spans(batch, resource, sink.method(:clean), address))
       rescue StandardError
         # traces never take the app down: a span that could not be converted is left out
         nil

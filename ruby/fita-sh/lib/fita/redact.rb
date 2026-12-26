@@ -1,17 +1,20 @@
 # frozen_string_literal: true
 
+require_relative "redact_policy"
+
 module Fita
   # What never leaves the app (https://fita.sh/docs/sdk, "What never leaves the app").
   #
   # Every log, error, event and span goes through here before entering the queue. Two layers:
   #
-  # - **always hidden**, with no option to turn it off: password, secret, token, API key, private key, credential,
-  #   `authorization`, cookie and CSRF, by field name; and, in any text, `Bearer …`, a JWT, the value of a URL parameter
-  #   with a secret's name (`?token=…`) and the hidden-name field of an object the app turned into text
-  #   (`"login #{body}"`, a JSON, an `inspect`);
-  # - **hidden by default, your choice**: CPF, CNPJ, card and CVV, by field name and by format in any text (a card number
-  #   that passes Luhn, a CPF or CNPJ with the right check digits). `allow` lets an exact name through, and
-  #   `patterns: false` turns off the search by format.
+  # - **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF,
+  #   anywhere in the field's name; and, in any text, `Bearer …`, a JWT, the value of a URL parameter with a secret's name
+  #   (`?token=…`) and the hidden-name field of an object the app turned into text (`"login #{body}"`, a JSON, an
+  #   `inspect`). `Bearer …` and a JWT have no option that lets them through;
+  # - **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field's name and by format in any text (a card
+  #   number that passes Luhn, a CPF or CNPJ with the right check digits). `patterns: false` turns off the search by format.
+  #
+  # What cannot be a secret stays, and `allow` lets any exact name through (`Policy`).
   #
   # Field names go through the same text search, and are compared ignoring case, `-` and `_` (`accessToken`, `X-Api-Key`,
   # `user_password`). Size has limits too: text up to 32,768 characters, 10 levels, 200 fields per object and 100 items
@@ -20,16 +23,14 @@ module Fita
   module Redact
     REDACTED = "[redacted]"
 
-    # The names that never leave: no option removes one of them.
-    ALWAYS = %w[senha password passwd secret token apikey privatekey credential authorization cookie csrf xsrf].freeze
-    # The names hidden by default, which you can release with `allow`.
-    BY_DEFAULT = %w[cartao card cvv cpf cnpj].freeze
-
     MAX_STRING = 32 * 1024
     MAX_DEPTH = 10
     MAX_KEYS = 200
     MAX_ITEMS = 100
     MAX_SECRETS = 50
+    # Only for a graph where everything points to everything (the entities of an ORM): within the other limits, 12 such
+    # objects would already take hundreds of millions of steps, with the app stopped.
+    MAX_OBJECTS = 50_000
 
     # Runs of 11 to 19 digits, with a dot, dash, slash or space between them, that touch neither an ASCII letter nor a
     # digit on either side: the release's SHA, a UUID and a hexadecimal id are not documents. The cost: a CPF glued to
@@ -41,7 +42,6 @@ module Fita
     # expression, a URL with "key" repeated and no equals sign would make the search backtrack at every letter. The second
     # group is what the object search has already redacted, and stays: the quoted value, or the whole `[redacted]`.
     PARAM = /(?:\A|[?&;[:space:]])([a-z0-9_-]*+)=(?=(\\*+["']|(?-i:\[redacted\])(?=[,}\])"'[:space:]&#]|\z))?)/i
-    SECRET_WORD = /token|key|senha|secret|password|passwd|code|signature|sig|auth/i
     PARAM_END = /[&#[:space:]"']/
     # `Bearer <token>`: 8 or more token characters. Something short with only letters is a word ("Bearer authentication
     # failed"), and stays.
@@ -74,81 +74,7 @@ module Fita
 
     MISSING = Object.new.freeze
 
-    # The redaction policy: which names are secrets, whether to look for documents in text, and what `allow` tried to
-    # release and could not.
-    class Policy
-      attr_reader :patterns, :refused
-
-      def initialize(added:, expressions:, allowed:, patterns:, refused:)
-        @added = added
-        @expressions = expressions
-        @allowed = allowed
-        @patterns = patterns
-        @refused = refused
-      end
-
-      # Does the field with this name go out hidden?
-      def secret_name?(name)
-        n = Redact.normalize(name)
-        return true if Redact.always?(n)
-        return false if @allowed.include?(n)
-
-        BY_DEFAULT.any? { |item| n.include?(item) } ||
-          @added.any? { |item| n.include?(item) } ||
-          @expressions.any? { |re| Redact.safe_match?(re, name) }
-      end
-    end
-
     module_function
-
-    # The name with only letters and digits, in lowercase: `X-Api-Key` and `apiKey` become `xapikey` and `apikey`.
-    def normalize(name)
-      name.to_s.downcase.gsub(/[^a-z0-9]/, "")
-    end
-
-    def always?(normalized)
-      ALWAYS.any? { |item| normalized.include?(item) }
-    end
-
-    def safe_match?(pattern, value)
-      pattern.match?(value)
-    rescue StandardError
-      false
-    end
-
-    # The policy from the `redact` option: a list of fields, or the hash `{fields: [...], allow: [...], patterns: bool}`.
-    # A field is a text (the name contains it) or an expression (`Regexp`).
-    def make_policy(option = nil)
-      o =
-        case option
-        when Array then { fields: option }
-        when Hash then option
-        else {}
-        end
-      get = ->(name) { o.key?(name) ? o[name] : o[name.to_s] }
-      extra = get.call(:fields)
-      extra = [] unless extra.is_a?(Array)
-      added = extra.grep(String).map { |r| normalize(r) }.reject(&:empty?)
-      expressions = extra.grep(Regexp)
-
-      allowed = {}
-      refused = []
-      allow = get.call(:allow)
-      (allow.is_a?(Array) ? allow : []).each do |name|
-        next unless name.is_a?(String) || name.is_a?(Symbol)
-
-        n = normalize(name)
-        next if n.empty?
-
-        if always?(n)
-          refused << name.to_s
-        else
-          allowed[n] = true
-        end
-      end
-      Policy.new(added: added, expressions: expressions, allowed: allowed, patterns: get.call(:patterns) != false,
-                 refused: refused)
-    end
 
     # The card's check digit.
     def luhn?(digits)
@@ -208,7 +134,7 @@ module Fita
 
     # The text with the value of every parameter that has a secret's name hidden. Positions are in bytes: in characters,
     # each one would cost a whole pass over text with accents.
-    def hide_params(text)
+    def hide_params(text, policy)
       out = nil
       start = position = 0
       while (position = text.byteindex(PARAM, position))
@@ -216,9 +142,12 @@ module Fita
         position = found.byteoffset(0)[1]
         next if found[2] || !SECRET_WORD.match?(found[1])
 
+        finish = text.byteindex(PARAM_END, position) || text.bytesize
+        next unless policy.secret_param?(found[1], text.byteslice(position, finish - position))
+
         out = (out || +"") << text.byteslice(start, position - start) << REDACTED
         # the separator of the next one is not part of the value
-        start = position = text.byteindex(PARAM_END, position) || text.bytesize
+        start = position = finish
       end
       out ? out << text.byteslice(start, text.bytesize - start) : text
     end
@@ -237,6 +166,7 @@ module Fita
         mark = found[6]
         finish = value_end(text, position, found)
         next if finish == position
+        next if !mark && finish && !policy.secret_name?(found[1], bare_value(text.byteslice(position, finish - position)))
 
         out = (out || +"") << text.byteslice(last, position - last) << mark.to_s << REDACTED
         out << mark if mark && finish
@@ -325,7 +255,7 @@ module Fita
       if policy.patterns && out.match?(/[0-9]/)
         out = out.gsub(DIGIT_RUN) { |all| document(Regexp.last_match(1), Regexp.last_match(2), all) }
       end
-      out.include?("=") ? hide_params(out) : out
+      out.include?("=") ? hide_params(out, policy) : out
     end
 
     # The text in valid UTF-8: JSON would reject anything else. A byte that is not UTF-8 becomes U+FFFD.
@@ -370,7 +300,7 @@ module Fita
           value.map { |item| hide_fields(item, depth + 1, policy, open) }
         else
           value.to_h do |name, item|
-            secret = policy.secret_name?(String === name ? name : text_of(name))
+            secret = policy.secret_name?(String === name ? name : text_of(name), item)
             [name, secret ? REDACTED : hide_fields(item, depth + 1, policy, open)]
           end
         end
@@ -461,7 +391,7 @@ module Fita
           key = k.is_a?(String) ? k : text_of(k)
           next if depth.zero? && key == "message"
 
-          collect_secrets(v, policy, out, depth + 1, secret || policy.secret_name?(key))
+          collect_secrets(v, policy, out, depth + 1, secret || policy.secret_name?(key, v))
         end
       when Array then value.first(MAX_ITEMS).each { |v| collect_secrets(v, policy, out, depth + 1, secret) }
       when String, Symbol, Integer, Float
@@ -492,7 +422,7 @@ module Fita
       when Symbol then return redact_text(v.to_s, policy)
       when Proc, Method, UnboundMethod then return MISSING
       end
-      return "[…]" if depth >= MAX_DEPTH
+      return "[…]" if depth >= MAX_DEPTH || (seen[:objects] = seen.fetch(:objects, 0) + 1) > MAX_OBJECTS
       return "[circular]" if seen.key?(v)
 
       seen[v] = true
@@ -509,8 +439,7 @@ module Fita
       case v
       when Time then time_text(v)
       when Exception
-        walk({ "name" => class_name(v), "message" => Errors.message_of(v), "stack" => Errors.stack_text(v) }, depth,
-             policy, seen)
+        walk(Errors.field(v), depth, policy, seen)
       when Array then walk_list(v.first(MAX_ITEMS), depth, policy, seen)
       when Hash then walk_entries(v.first(MAX_KEYS), depth, policy, seen)
       when Struct then walk_entries(v.to_h.first(MAX_KEYS), depth, policy, seen)
@@ -538,7 +467,7 @@ module Fita
       out = {}
       entries.each do |k, val|
         key = k.is_a?(String) ? utf8(k) : text_of(k)
-        clean = policy.secret_name?(key) ? REDACTED : walk(val, depth + 1, policy, seen)
+        clean = policy.secret_name?(key, val) ? REDACTED : walk(val, depth + 1, policy, seen)
         # the name is the app's text as much as the value is
         out[redact_text(key, policy)] = clean unless clean.equal?(MISSING)
       end

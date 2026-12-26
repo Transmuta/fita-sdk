@@ -8,7 +8,9 @@ module Fita
   # service is). Without traces, `tracing` is `nil` and each call from the client does nothing.
   #
   # `tracing` answers to `current` (`[trace_id, span_id]` of the active span, or `nil`), `on_flag(name, variant)`,
-  # `on_user(id)`, `on_error(error)`, `suppress { }` (runs the block outside tracing: the SDK's own requests do not
+  # `on_user(id)`, `on_error(error)`, `span(name, attributes) { }` (runs the block inside a
+  # span of its own), `carrier` (the current trace, `{"traceparent" => …}`, for whoever continues it later),
+  # `suppress { }` (runs the block outside tracing: the SDK's own requests do not
   # become spans), `flush` (delivers the spans that were waiting for `Fita.init`), `around_request(env) { }` and
   # `around_job(...) { }` (run the block inside the span of the request or of the job).
   #

@@ -48,14 +48,20 @@ A request with an error always becomes a whole trace, even when it is not sample
 - **The waiting limits:** 1,000 spans per trace, 1,000 traces waiting, 50,000 spans held in total and 60 s of waiting; the decision on the last 10,000 traces is remembered, for spans that end after the request. Past a limit, the trace is decided by what it has seen so far (it is sent if it has had an error; otherwise, it is left out), and the SDK warns once per limit. `flush` and `close` do not send a trace still waiting without an error.
 - **The fraction** comes from `FITA_SAMPLE_RATE`, then from the `sample_rate` of `Fita.init`, then from `start(sample_rate:)`; with none of them, 1 (every trace is sent and nothing waits).
 
+## Between your services
+
+The `traceparent` goes only to the addresses in `trace_propagation_targets`, in `Fita.init` (or `FITA_TRACE_PROPAGATION_TARGETS=api.example.com,*.internal.example`), and to none by default, so the trace's id does not go to other companies. Name your own services, or each one starts a trace of its own. A job in the app's queue (ActiveJob, Sidekiq) always continues the trace of whoever queued it. In an app with its own OpenTelemetry, where the `traceparent` goes is the app's, unless it sets `OpenTelemetry.propagation = Fita::Tracing::Propagator.new`.
+
 ## The request
 
 With or without OpenTelemetry in the app, each request becomes a span through the middleware of `fita-sh`: in Rails, the Railtie already puts it at the top of the stack; outside Rails (Sinatra, Hanami), `use Fita::Rack` in `config.ru`.
 
 - The span continues the caller's trace, when a `traceparent` arrives.
 - Logs and errors inside the request carry the `trace_id`, and both the active span and the request's root span carry the user from `Fita.with_user` (`enduser.id`) and the variant of each flag looked up (`flag.<name>`), which is what lets Fita compare errors and slowness by variant.
+- **A span of your own:** `Fita.span("load the cart", items: 3) { ... }`, with the block's error on it. End the block with `.load` if it is an ActiveRecord query: a relation only runs when it is read.
+- **Left out:** the health probes, the metrics scrape and the static files, with everything they start (`ignore_paths`, `trace_routine` and `ignore_static_assets` in `Fita.init`).
 - **Outgoing calls, databases and the like:** install the OpenTelemetry instrumentation (`opentelemetry-instrumentation-net_http`, `-faraday`, `-redis`, `-pg`…): `start` turns it on by itself, and an app with its own OpenTelemetry turns it on in `OpenTelemetry::SDK.configure`. They do not come along so that the gem brings in less third-party code.
 - **In Rails, with no extra gem:** the route names the request's span (`GET /orders/:id`), and an ActiveRecord query without its own instrumentation becomes a span through ActiveSupport notifications, with the text without the values. A job (ActiveJob, Sidekiq) becomes a trace when its own instrumentation is not installed.
-- **Nothing new on the network:** the spans go out through the queue, the key and the redaction of `fita-sh`. A `?token=` in a URL becomes `[redacted]`, the line of code that `error_highlight` puts in the stack does not leave, and the SDK's own requests do not become spans.
+- **Nothing new on the network:** the spans go out through the queue, the key and the redaction of `fita-sh`. A `?token=` in a URL becomes `[redacted]`, and so does what can be a secret in the path of an outgoing call (a webhook, a token, an e-mail); the line of code that `error_highlight` puts in the stack does not leave, and the SDK's own requests do not become spans.
 
 A defect here never reaches the app.

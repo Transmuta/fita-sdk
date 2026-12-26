@@ -8,9 +8,10 @@ module Fita
   #
   # An error that escapes the request goes to Fita (as unhandled) and on to the server, as it would without Fita. The
   # user the app loads in the request (Warden and Devise, Rails 8's `Current.user`) becomes the request's user, only
-  # with the id (`Fita::People`). The duration of the request goes to the metrics, by route, method and status
-  # (`Fita::Requests`). With the `fita-sh-tracing` gem, the request also becomes the trace's server span, with its
-  # logs, errors, user and flags. It does not ask for the `rack` gem: it is just an object with `call(env)`.
+  # with the id (`Fita::People`). The request's last logs and outgoing calls go along with its error (`Fita::Trail`). The
+  # duration of the request goes to the metrics, by route, method and status (`Fita::Requests`), except for the probes and
+  # the static files (`Fita::Routine`). With the `fita-sh-tracing` gem, the request also becomes the trace's server span,
+  # with its logs, errors, user and flags. It does not ask for the `rack` gem: it is just an object with `call(env)`.
   class Rack
     def initialize(app, client: nil)
       @app = app
@@ -20,8 +21,8 @@ module Fita
 
     def call(env)
       client = @client || Fita.client
-      Requests.around(client, env) do
-        client.around_person(env) { Bridge.around(:around_request, env) { call_app(env) } }
+      Requests.around(client, env) do |measure|
+        client.around_request(env, measure) { Bridge.around(:around_request, env) { call_app(env) } }
       end
     end
 

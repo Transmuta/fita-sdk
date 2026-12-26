@@ -13,9 +13,6 @@ module Fita
   # in the code wins over the automatic one, and the user ends along with the request.
   # `Fita.init(capture_user: false)` turns this off.
   module People
-    # The automatic user of a request.
-    Request = Struct.new(:env, :id, :scope)
-
     @installed = false
     @lock = Thread::Mutex.new
 

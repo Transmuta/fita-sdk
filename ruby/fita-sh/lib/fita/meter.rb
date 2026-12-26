@@ -33,6 +33,8 @@ module Fita
 
     # The measurement of a request that has just started.
     def measure(method)
+      return Requests::Measure.new(method) { nil } unless requests?
+
       aggregator = @aggregator
       Requests::Measure.new(method) do |seconds, labels|
         # a request that started before a fork belongs to another aggregator, and does not count here

@@ -4,6 +4,7 @@
 # the app's OpenTelemetry with Fita's processor, and a real HTTP server receiving the request. Everything comes
 # from the environment: FITA_KEY, FITA_HOST, FITA_SERVICE, FITA_RELEASE (the code of this run) and
 # FITA_SAMPLE_RATE.
+require "json"
 require "logger"
 require "net/http"
 require "socket"
@@ -29,7 +30,8 @@ OpenTelemetry::SDK.configure do |c|
   c.use "OpenTelemetry::Instrumentation::Net::HTTP"
 end
 OpenTelemetry.tracer_provider.sampler = Fita::Tracing::Sampler.new
-Fita.init
+# a name that looks like a credential's and is not one: the app lets it through (contract/redact.json, version 2)
+Fita.init(redact: { allow: ["token_count"] })
 
 expect("flag before the rules", Fita.flag("new-checkout", false), false)
 expect("ready", Fita.ready(5), true)
@@ -43,8 +45,28 @@ rescue DatabaseTimeout
   raise GatewayDown, "gateway down #{RUN}"
 end
 
+def write_logs
+  Fita.info("charging order", { order: 88_231, password: "must-not-leak", cpf: "529.982.247-25", prompt_tokens: 812,
+                                hasPassword: true, token_count: 3, reset_token: 482_913 })
+  LOG.info("order 88231 confirmed")
+  # a structured logger's line: its own message, level and fields (contract/log-lines.json)
+  LOG.info(JSON.generate({ message: "payment queued", severity: "warning", gateway: "pix" }))
+end
+
+def measure
+  # two calls become a single point, with the sum
+  2.times { Fita.metric("orders.paid", 1, { gateway: "pix", password: "must-not-leak" }, type: :counter) }
+  Fita.metric("queue.emails", 7)
+  Fita.metric("charge.duration", 0.2, type: :histogram, unit: "s")
+end
+
 # the user's work happens inside a request that the app itself receives
 APP = lambda do |env|
+  # the health probe, failing: even with an error, the routine does not become a trace (contract/routine.json)
+  if env["PATH_INFO"] == "/healthz"
+    Fita.info("health probed")
+    return [503, { "content-type" => "text/plain" }, [""]]
+  end
   # the request without an error: with a fraction of 0, it does not become a trace
   if env["PATH_INFO"] == "/v1/stock"
     Fita.info("stock checked")
@@ -56,20 +78,16 @@ APP = lambda do |env|
     expect("internal-limit", Fita.flag("internal-limit", false), true)
     Fita.identify("u_4932", email: "ana@example.com", company: "Shop X")
     Fita.track("purchased", { revenue: 129.9, order: 88_231 })
-    Fita.info("charging order", { order: 88_231, password: "must-not-leak", cpf: "529.982.247-25" })
-    LOG.info("order 88231 confirmed")
+    write_logs
     # a span without an error inside the request with an error: it has to arrive with it, at a fraction of 0
-    OpenTelemetry.tracer_provider.tracer("scenario").in_span("check stock") { nil }
+    Fita.span("check stock") { nil }
     begin
       charge
     rescue GatewayDown => e
       ident = Fita.capture_error(e, { order: 88_231 })
       expect("error id", ident.to_s.match?(/\A[0-9a-f]{32}\z/), true)
     end
-    # two calls become a single point, with the sum
-    2.times { Fita.metric("orders.paid", 1, { gateway: "pix", password: "must-not-leak" }, type: :counter) }
-    Fita.metric("queue.emails", 7)
-    Fita.metric("charge.duration", 0.2, type: :histogram, unit: "s")
+    measure
   end
   [502, { "content-type" => "text/plain" }, [""]]
 end
@@ -102,10 +120,12 @@ end
 
 server = TCPServer.new("127.0.0.1", 0)
 port = server.addr[1]
-thread = Thread.new { 2.times { serve_one(server, Fita::Rack.new(APP)) } }
+thread = Thread.new { 3.times { serve_one(server, Fita::Rack.new(APP)) } }
 # no proxy: the call goes to the machine itself
 response = Net::HTTP.new("127.0.0.1", port, nil).start { |http| http.get("/v1/checkout?token=must-not-leak") }
 expect("the request answered", response.code.to_i, 502)
+probe = Net::HTTP.new("127.0.0.1", port, nil).start { |http| http.get("/healthz") }
+expect("the health probe answered", probe.code.to_i, 503)
 quiet = Net::HTTP.new("127.0.0.1", port, nil).start { |http| http.get("/v1/stock") }
 expect("the request without an error answered", quiet.code.to_i, 200)
 thread.join

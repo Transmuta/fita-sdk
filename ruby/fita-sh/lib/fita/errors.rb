@@ -74,19 +74,21 @@ module Fita
     end
 
     # Has the error already gone to Fita? The mark stays on the error itself, for whoever sees it again further up.
-    def reported?(error)
-      Exception === error && error.instance_variable_defined?(REPORTED)
+    # The event's id, or `nil`.
+    def reported_id(error)
+      error.instance_variable_get(REPORTED) if Exception === error
     end
 
-    def mark_reported(error)
-      error.instance_variable_set(REPORTED, true) if Exception === error
+    def mark_reported(error, id)
+      error.instance_variable_set(REPORTED, id) if Exception === error
     rescue *Guard::INTERNAL
       nil # an error frozen by the app stays without the mark
     end
 
-    # The error's message. The app may have redefined `message`: if it breaks, the class goes instead.
+    # The error's message, without what `ErrorDetails` leaves out of it. The app may have redefined `message`: if it breaks,
+    # the class goes instead.
     def message_of(error)
-      Redact.utf8(error.message)
+      ErrorDetails.without_rows(Redact.utf8(error.message), error)
     rescue *Guard::INTERNAL
       "<#{Redact.class_name(error)}>"
     end
@@ -108,15 +110,22 @@ module Fita
       lines.join("\n")
     end
 
-    # The error as the `error` field of a log.
+    # The error as a log's field: what it is, its details, what caused it and the errors inside.
     def field(error)
-      { "name" => type_of(error), "message" => message_of(error), "stack" => stack_text(error) }
+      out = { "name" => type_of(error), "message" => message_of(error), "stack" => stack_text(error) }
+      out.merge!(ErrorDetails.own(error))
+      cause = cause_of(error)
+      inner = ErrorDetails.inner(error)
+      out["cause"] = cause if cause
+      out["errors"] = inner unless inner.empty?
+      out
     end
 
     # One link of the chain, in the Sentry format.
     def one(error, policy)
       if Exception === error
         value = { "type" => type_of(error), "value" => message_of(error) }
+        value["value"] = inner_messages(error) if value["value"].empty?
         stack = frames(error)
         value["stacktrace"] = { "frames" => stack } unless stack.empty?
         return value
@@ -135,14 +144,30 @@ module Fita
       { "type" => "Error", "value" => message }
     end
 
-    # The error's chain, from the deepest cause up to the error, in Sentry's `exception.values` format.
+    # The messages inside an error that gathers several and has none of its own.
+    def inner_messages(error)
+      ErrorDetails.inner(error).map { |inner| message_of(inner) }.uniq.reject(&:empty?).first(3).join("; ")
+    end
+
+    # The error's chain, from the deepest cause up to the error, in Sentry's `exception.values` format. The errors inside
+    # one that gathers several come right before it.
     def exception_values(error, policy = Redact.make_policy)
+      return [{ "type" => "Error", "value" => "No error was given (nil)" }] if NilClass === error
+
       chain = []
       seen = {}.compare_by_identity
       current = error
-      until NilClass === current || chain.size >= MAX_CAUSES || seen.key?(current)
+      MAX_CAUSES.times do
+        break if NilClass === current || seen.key?(current) || chain.size >= ErrorDetails::MAX_ERRORS
+
         seen[current] = true
         chain << one(current, policy)
+        (Exception === current ? ErrorDetails.inner(current) : []).each do |inner|
+          next if seen.key?(inner) || chain.size >= ErrorDetails::MAX_ERRORS
+
+          seen[inner] = true
+          chain << one(inner, policy)
+        end
         current = cause_of(current)
       end
       chain.reverse

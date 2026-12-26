@@ -70,6 +70,25 @@ class JobsTest < Minitest::Test
     end
   end
 
+  # The real pg gem, through ActiveRecord: the error's code and names go, and the row never does.
+  def test_the_error_of_a_real_postgres
+    script = <<~RUBY
+      require "active_record"
+      require "fita"
+      Fita.init(logger: false)
+      ActiveRecord::Base.establish_connection(ENV.fetch("DATABASE_URL"))
+      db = ActiveRecord::Base.connection
+      db.execute("CREATE TEMP TABLE people (id int PRIMARY KEY, email text NOT NULL)")
+      2.times { db.execute("INSERT INTO people VALUES (1, 'ana@example.com')") }
+    RUBY
+    out, = Open3.capture2e(env("good_job"), RbConfig.ruby, *bundle("ruby", "-e", script), chdir: DIR)
+    event, = @ingest.events
+    assert event, out
+    assert_equal({ "error.code" => "23505", "error.table" => "people", "error.constraint" => "people_pkey" },
+                 event["extra"].slice("error.code", "error.table", "error.constraint"))
+    refute_includes JSON.generate(event), "(id)=(1)"
+  end
+
   def test_good_job
     status, output = work("good_job", %w[good_job start], errors: 1, logs: ["charging 1", "added 3", "retried and worked"])
     assert_includes output, "the app's on_thread_error: gateway down 1"

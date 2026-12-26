@@ -11,7 +11,7 @@ class ProcessTest < Minitest::Test
   def setup
     @ingest = FakeIngest.new.start
     @env = ENV.to_h.reject { |k, _| k.start_with?("FITA_") }
-    @env.merge!("FITA_KEY" => KEY, "FITA_HOST" => @ingest.url, "FITA_SERVICE" => "process")
+    @env.merge!("FITA_KEY" => KEY, "FITA_HOST" => @ingest.url, "FITA_SERVICE" => "process", "FITA_RELEASE" => "1.0.0")
   end
 
   def teardown

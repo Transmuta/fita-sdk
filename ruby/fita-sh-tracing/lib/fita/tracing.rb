@@ -20,8 +20,12 @@
 # through ActiveSupport notifications. The spans go out through the main package's queue, key and redaction, and the
 # SDK's own requests run outside tracing.
 
+# the package may load twice: the first one stays, with its processor
+return if defined?(Fita::Tracing::PREFIX)
+
 require "fita"
 require "opentelemetry/sdk"
+require_relative "tracing/outgoing"
 require_relative "tracing/otlp"
 require_relative "tracing/sampler"
 require_relative "tracing/processor"
@@ -101,13 +105,12 @@ module Fita
             end
           end
         if OpenTelemetry.propagation.is_a?(OpenTelemetry::Context::Propagation::NoopTextMapPropagator)
-          OpenTelemetry.propagation = OpenTelemetry::Trace::Propagation::TraceContext.text_map_propagator
+          OpenTelemetry.propagation = Propagator.new
         end
         p = processor
         p.enabled = true
-        @providers ||= {}.compare_by_identity
-        provider.add_span_processor(p) unless @providers.key?(provider)
-        @providers[provider] = true
+        # the app may have added it already: twice, each span would go twice
+        provider.add_span_processor(p) unless Array(provider.instance_variable_get(:@span_processors)).include?(p)
         auto_instrument if created && instrument
         @started = Handle.new do
           p.flush_waiting
@@ -172,7 +175,8 @@ module Fita
       end
 
       # A job's span (from `Fita::Jobs`), when the OpenTelemetry instrumentation for that library is not installed.
-      def around_job(name:, id: nil, queue: nil, system: nil, instrumentation: nil)
+      # `carrier` is the trace of whoever queued it, which the job continues; one that runs right there is already inside.
+      def around_job(name:, id: nil, queue: nil, system: nil, instrumentation: nil, carrier: nil)
         tracer = self.tracer
         return yield if tracer.nil? || OpenTelemetry::Common::Utilities.untraced? || instrumented?(instrumentation)
 
@@ -180,9 +184,13 @@ module Fita
         attrs["messaging.system"] = system if system
         attrs["messaging.destination.name"] = queue if queue
         attrs["messaging.message.id"] = id if id
-        span = tracer.start_span(name || "job", kind: :consumer, attributes: attrs)
+        parent = OpenTelemetry::Context.current
+        if carrier.is_a?(Hash) && carrier["traceparent"].is_a?(String) && !OpenTelemetry::Trace.current_span.context.valid?
+          parent = OpenTelemetry::Trace::Propagation::TraceContext.text_map_propagator.extract(carrier, context: parent)
+        end
+        span = tracer.start_span(name || "job", with_parent: parent, kind: :consumer, attributes: attrs)
         begin
-          OpenTelemetry::Context.with_current(OpenTelemetry::Trace.context_with_span(span)) { yield }
+          OpenTelemetry::Context.with_current(OpenTelemetry::Trace.context_with_span(span, parent_context: parent)) { yield }
         rescue Exception => e # rubocop:disable Lint/RescueException
           Tracing.fail(span, e)
           raise
@@ -191,12 +199,46 @@ module Fita
         end
       end
 
+      # The block as a span of its own (`Fita.span`). A thread or a future the block gives back is followed to the end.
+      def around_block(name, attributes)
+        tracer = self.tracer
+        return yield if tracer.nil?
+
+        span = tracer.start_span(name, attributes: plain(attributes))
+        begin
+          result = OpenTelemetry::Context.with_current(OpenTelemetry::Trace.context_with_span(span)) { yield }
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          Tracing.fail(span, e) if Fita::Errors.crash?(e)
+          raise
+        ensure
+          if Fita::Following.work?(result)
+            Fita::Following.follow(result) do |error|
+              Tracing.fail(span, error) if error
+              Tracing.finish(span)
+            end
+          else
+            Tracing.finish(span)
+          end
+        end
+        result
+      end
+
+      # The attributes a span takes: texts, numbers and booleans.
+      def plain(attributes)
+        attributes.each_with_object({}) do |(name, value), out|
+          value = value.to_s if value.is_a?(Symbol)
+          case value
+          when String, Integer, Float, true, false then out[Fita::Redact.text_of(name)] = value
+          end
+        end
+      end
+
       # Marks the span with the error: the `exception` event, without the line of code, and the status.
       def fail(span, error)
         # an error that went up from the request already marked the span when it was sent to Fita (`Fita::Rack` sends it
         # before the error leaves the span): the event does not go twice
         return if span.respond_to?(:status) && span.status&.code == OpenTelemetry::Trace::Status::ERROR &&
-                  Fita::Errors.reported?(error)
+                  Fita::Errors.reported_id(error)
 
         if error.is_a?(Exception)
           span.add_event("exception", attributes: {

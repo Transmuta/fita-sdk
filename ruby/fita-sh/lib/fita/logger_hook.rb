@@ -78,7 +78,11 @@ module Fita
         end
         level = LEVELS[severity.clamp(0, 5)]
         origin = progname.is_a?(String) && !progname.empty? ? progname : nil
-        @clients.dup.each { |client| client.log_line("logger", level, origin: origin) { read(message) } }
+        # a line in JSON says its own level
+        message, level, fields = LogLines.read(message, level) || [message, level, nil]
+        @clients.dup.each do |client|
+          client.log_line("logger", level, origin: origin) { fields ? [message, fields] : read(message) }
+        end
       rescue StandardError
         nil
       end

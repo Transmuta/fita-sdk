@@ -63,6 +63,8 @@ class RailtieTest < Minitest::Test
     # the app sent it and raised again: Rails reported the same error, which does not go again
     assert_includes got, ["KeyError", "sent by the app", { "type" => "generic", "handled" => true }]
     assert_equal 3, got.size, got.inspect
+    crashed = @ingest.events.find { |e| e["exception"]["values"].last["value"] == "crashed in the route" }
+    assert_equal({ "method" => "GET", "url" => "/boom" }, crashed["request"])
     handled = @ingest.events.find { |e| e["exception"]["values"].last["value"] == "handled by rails" }
     assert_equal 7, handled["extra"]["order"]
     assert_equal [1, { "sku" => "a" }], handled["extra"]["items"]
@@ -192,6 +194,33 @@ class RailtieTest < Minitest::Test
     assert_includes text, "?"
     log, = logs("order shown")
     assert_equal server["traceId"], log["trace_id"]
+  end
+
+  # ----- whose the work is -----
+
+  def test_the_jobs_the_futures_and_the_json_lines_of_a_request
+    facts, = run_app("follow", "FITA_IGNORE_PATHS" => "/up")
+    assert_equal [200] * 7, facts["status"]
+    assert_equal "lazy", facts["loaded"], "the SDK ran the app's lazy query"
+    servers = spans.select { |s| s["kind"] == 2 }.to_h { |s| [attrs(s)["url.path"], s] }
+    refute servers.key?("/up"), "the health check became a trace"
+    jobs = spans.select { |s| s["kind"] == 5 }
+    assert_equal 12, jobs.size
+    (1..6).each do |id|
+      trace = servers["/orders/#{id}"]["traceId"]
+      # the job continues the trace of the request, and is nobody's: the pool was born inside the first request
+      job, = logs("job #{id}")
+      assert_equal [trace, nil, nil], job.values_at("trace_id", "user_id", "order")
+      # the one that runs right there is still the request's
+      inline, = logs("job inline #{id}")
+      assert_equal [trace, "u#{id}", id.to_s], inline.values_at("trace_id", "user_id", "order")
+      future, = logs("future #{id}")
+      assert_equal ["u#{id}", id.to_s], future.values_at("user_id", "order")
+      paid, = logs("paid #{id}")
+      assert_equal ["warn", "pix", "u#{id}"], paid.values_at("level", "gateway", "user_id")
+    end
+    check_ins = @ingest.at("/api/1/envelope/").map { |r| JSON.parse(r.body.lines.last) }
+    assert_equal({ "report" => "ok", "later" => "error" }, check_ins.to_h { |b| b.values_at("monitor_slug", "status") })
   end
 
   # ----- metrics -----

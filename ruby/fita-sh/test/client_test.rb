@@ -54,15 +54,15 @@ class LogsTest < ClientTest
     assert_equal 1, @ingest.at("/v1/logs").size
   end
 
-  def test_the_redact_option_allows_an_exact_name_and_warns_when_it_tries_a_password
+  def test_the_redact_option_allows_an_exact_name_and_warns_when_it_is_a_password
     c = start(redact: { allow: %w[card_brand password], fields: ["enrollment"] })
     c.info("x", card_brand: "visa", password: "p", enrollment: "123")
     c.flush(2)
     log, = @ingest.items("/v1/logs")
     assert_equal "visa", log["card_brand"]
-    assert_equal "[redacted]", log["password"]
+    assert_equal "p", log["password"]
     assert_equal "[redacted]", log["enrollment"]
-    assert_includes warnings, "cannot release password"
+    assert_includes warnings, "redact.allow lets password through: the value goes to Fita in the clear."
   end
 
   def test_below_the_minimum_level_does_not_leave
@@ -143,7 +143,6 @@ class ErrorsTest < ClientTest
       c.capture_error
     end
     refute_nil ident
-    assert_nil c.capture_error
     c.flush(2)
     @ingest.wait_for("/api/1/envelope/")
     assert_equal "KeyError", @ingest.events.first["exception"]["values"].last["type"]
@@ -458,7 +457,8 @@ class DoesNotGetInTheWayTest < ClientTest
     assert_equal ["<DoesNotGetInTheWayTest::Hostile>", "fields", "field", "field name"], logs.map { |l| l["message"] }
     assert_equal ["<DoesNotGetInTheWayTest::Hostile>", 7], logs[2].values_at("x", "order")
     assert_equal 8, logs[3]["order"]
-    assert_equal({ "x" => "<DoesNotGetInTheWayTest::Hostile>", "order" => 9 }, @ingest.events.last["extra"])
+    # errors go several at a time: the order they arrive in is not the order they were sent
+    assert_includes @ingest.events.map { |e| e["extra"] }, { "x" => "<DoesNotGetInTheWayTest::Hostile>", "order" => 9 }
     bought = @ingest.items("/v1/events").find { |e| e["name"] == "purchased" }
     assert_equal({ "x" => "<DoesNotGetInTheWayTest::Hostile>", "order" => 10 }, bought["properties"])
     identified, = @ingest.items("/v1/events").select { |e| e["type"] == "identify" }
@@ -480,7 +480,7 @@ class DoesNotGetInTheWayTest < ClientTest
     c.flush(2)
     @ingest.wait_for("/api/1/envelope/", 2)
     assert_equal [["DoesNotGetInTheWayTest::BrokenError", "<DoesNotGetInTheWayTest::BrokenError>"], %w[RuntimeError frozen]],
-                 @ingest.events.map { |e| e["exception"]["values"].last.values_at("type", "value") }
+                 @ingest.events.map { |e| e["exception"]["values"].last.values_at("type", "value") }.sort
   end
 
   # A stderr the app has already closed.

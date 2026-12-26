@@ -35,16 +35,29 @@ module Fita
         begin
           status, headers, body = OpenTelemetry::Context.with_current(context) { yield }
         rescue Exception => e # rubocop:disable Lint/RescueException
+          name(span, env)
           Tracing.fail(span, e)
           Tracing.finish(span)
           raise
         end
+        name(span, env)
         begin
           Tracing.mark_status(span, status.to_i, 500)
         rescue StandardError
           nil
         end
         [status, headers, Body.new(body, span, context)]
+      end
+
+      # The route the framework left in `env` (Sinatra's), when nobody named the span (in Rails, `Notifications` does).
+      def name(span, env)
+        route = Fita::Requests.route(env)
+        return if route.nil? || span.attributes.key?("http.route")
+
+        span.set_attribute("http.route", route)
+        span.name = "#{env["REQUEST_METHOD"]} #{route}"
+      rescue StandardError
+        nil
       end
 
       def start(env)

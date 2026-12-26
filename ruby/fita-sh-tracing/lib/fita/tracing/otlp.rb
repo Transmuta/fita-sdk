@@ -40,7 +40,11 @@ module Fita
 
       def event_attributes(event)
         attrs = (event.attributes || {}).to_h
-        return attrs unless event.name == "exception" && attrs.key?("exception.stacktrace")
+        return attrs unless event.name == "exception"
+
+        said = attrs["exception.message"]
+        attrs = attrs.merge("exception.message" => Fita::ErrorDetails.without_rows_text(said)) if said.is_a?(String)
+        return attrs unless attrs.key?("exception.stacktrace")
 
         attrs.merge("exception.stacktrace" => scrub_stacktrace(attrs["exception.stacktrace"]))
       end
@@ -62,8 +66,10 @@ module Fita
         out
       end
 
-      # One span.
-      def span(s, clean)
+      # One span. `address` cleans the address of the app's outgoing calls.
+      def span(s, clean, address)
+        attributes = s.attributes || {}
+        attributes = address.call(attributes) if s.kind == :client
         out = {
           "traceId" => s.trace_id.unpack1("H*"),
           "spanId" => s.span_id.unpack1("H*"),
@@ -71,7 +77,7 @@ module Fita
           "kind" => KINDS.fetch(s.kind, 1),
           "startTimeUnixNano" => s.start_timestamp.to_i.to_s,
           "endTimeUnixNano" => (s.end_timestamp || s.start_timestamp).to_i.to_s,
-          "attributes" => attributes(s.attributes, clean),
+          "attributes" => attributes(attributes, clean),
           "events" => (s.events || []).map do |e|
             { "timeUnixNano" => e.timestamp.to_i.to_s, "name" => text(e.name, clean),
               "attributes" => attributes(event_attributes(e), clean) }
@@ -84,7 +90,7 @@ module Fita
       end
 
       # One `resourceSpans` with the spans, grouped by instrumentation scope.
-      def resource_spans(spans, resource, clean)
+      def resource_spans(spans, resource, clean, address)
         scopes = {}
         spans.each do |s|
           scope = s.instrumentation_scope
@@ -94,7 +100,7 @@ module Fita
             "scope" => version.to_s.empty? ? { "name" => name } : { "name" => name, "version" => version },
             "spans" => []
           }
-          entry["spans"] << span(s, clean)
+          entry["spans"] << span(s, clean, address)
         end
         { "resource" => { "attributes" => attributes(resource, clean) }, "scopeSpans" => scopes.values }
       end
