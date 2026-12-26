@@ -4,6 +4,8 @@
  */
 
 import { readAnswers, type FlagAnswer } from '../../shared/src/answers.ts';
+import { burstLimits, type BurstLimits } from '../../shared/src/burst.ts';
+import { ignoreMatchers, type Matcher } from '../../shared/src/ignore.ts';
 import type { Guard } from '../../shared/src/guard.ts';
 import { parseKey, regionHost, safeHost } from '../../shared/src/keys.ts';
 import {
@@ -39,6 +41,10 @@ export type Config = {
 	/** Keeps the last steps, for the error. */
 	crumbs: boolean;
 	batch: Batch;
+	/** The burst cap on logs (contract/burst.json). */
+	burst: BurstLimits;
+	/** The errors never sent (contract/ignore_errors.json). */
+	ignoreErrors: Matcher[];
 	/** The user's properties Fita keeps; the others only decide flags. */
 	keepProperties: string[];
 	/** The flags the server decided, until Fita answers (`bootstrap`). */
@@ -90,6 +96,8 @@ export function readConfig(o: Options, guard: Guard): Config | undefined {
 		sessionRate: sessionRate ?? 1,
 		crumbs: o.breadcrumbs !== false,
 		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
+		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
+		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn('init:ignoreErrors', m)),
 		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m)),
 		bootstrap: readAnswers(attempt(() => o.bootstrap?.flags, undefined))
 	};

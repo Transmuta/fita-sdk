@@ -9,6 +9,7 @@ import {
 	exceptionValues,
 	type ExceptionValue
 } from '../../shared/src/errors.ts';
+import { isIgnored } from '../../shared/src/ignore.ts';
 import { readFields } from '../../shared/src/safe.ts';
 import type { Config } from './config.ts';
 import type { Device } from './device.ts';
@@ -23,8 +24,8 @@ const SDK = { name: 'fita-sh.react-native', version: VERSION };
 
 /** How the error arrived: who caught it, and whether the app handled it. */
 export type Mechanism = { type: string; handled: boolean };
-/** Sends the error and returns the event's id; an error already sent returns its earlier id. */
-export type Capture = (error: unknown, mechanism: Mechanism, fields?: Fields) => string;
+/** Sends the error and returns the event's id; an error already sent returns its earlier id, and one the app ignores, none. */
+export type Capture = (error: unknown, mechanism: Mechanism, fields?: Fields) => string | undefined;
 
 /**
  * Hermes writes `function (address at file:line:column)`: the file goes without the `address at`.
@@ -53,9 +54,10 @@ export function createCapture(
 		const before = sent.idOf(error);
 		if (before) return before;
 		const id = device.hex(32);
-		sent.remember(error, id);
 		const values = cleanFrames(exceptionValues(error, c.policy));
 		const last = values[values.length - 1];
+		if (isIgnored(c.ignoreErrors, last?.type ?? '', last?.value ?? '')) return undefined;
+		sent.remember(error, id);
 		if (last) Object.assign(last, { mechanism });
 		const data = {
 			event_id: id,

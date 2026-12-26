@@ -3,6 +3,8 @@
  * understand `[::1]`): here the reading is strict, and anything without the expected shape is rejected.
  */
 
+import { startsUrl } from '../../shared/src/targets.ts';
+
 // scheme://host[:port][/path][?query][#fragment], without user or password
 const URL_PARTS =
 	/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?(\/[^?#\s\\]*)?(\?[^#\s]*)?(#\S*)?$/;
@@ -44,7 +46,7 @@ export function safeHost(raw: unknown): string | null {
 
 /**
  * Does the request go to one of the `traceparent` targets? A text without `://` is a host, and includes its
- * subdomains (`api.example.com`); with `://`, the start of the URL; a regular expression, the whole URL.
+ * subdomains (`api.example.com`); with `://`, the start of the URL, up to where a part of it ends; a regular expression, the whole URL.
  */
 export function targetMatches(url: string, targets: readonly (string | RegExp)[]): boolean {
 	const p = parts(url);
@@ -58,7 +60,7 @@ export function targetMatches(url: string, targets: readonly (string | RegExp)[]
 			}
 		} else if (typeof target === 'string' && target !== '') {
 			if (target.includes('://')) {
-				if (url.startsWith(target)) return true;
+				if (startsUrl(url, target)) return true;
 			} else if (p) {
 				const host = target.toLowerCase();
 				if (p.host === host || p.host.endsWith(`.${host}`)) return true;

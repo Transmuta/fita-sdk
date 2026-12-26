@@ -29,6 +29,15 @@ export function readTargets(input: unknown, warn: (message: string) => void): Ta
 	return out;
 }
 
+/** Does the URL begin with `target`, ending where a part of it ends? `https://a.com` is not `https://a.com.other`. */
+export function startsUrl(url: string, target: string): boolean {
+	const start = target.toLowerCase();
+	const lower = url.toLowerCase();
+	if (!start || !lower.startsWith(start)) return false;
+	const next = lower[start.length];
+	return next === undefined || start.endsWith('/') || '/?#'.includes(next);
+}
+
 function matches(target: Target, url: string, host: string, hostname: string): boolean {
 	if (target instanceof RegExp) {
 		// with the `g` flag, the expression remembers where it stopped, and would alternate between yes and no
@@ -36,12 +45,7 @@ function matches(target: Target, url: string, host: string, hostname: string): b
 		return target.test(url);
 	}
 	if (target === '*') return true;
-	if (target.includes('://')) {
-		const lower = url.toLowerCase();
-		if (!lower.startsWith(target)) return false;
-		const next = lower[target.length];
-		return next === undefined || target.endsWith('/') || '/?#'.includes(next);
-	}
+	if (target.includes('://')) return startsUrl(url, target);
 	if (target.startsWith('*.')) return hostname.endsWith(target.slice(1));
 	return target === hostname || target === host;
 }

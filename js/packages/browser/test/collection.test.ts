@@ -381,6 +381,39 @@ describe('the options', () => {
 		expect(bodies('/v1/events')).toHaveLength(2);
 	});
 
+	test('the burst cap: what is over it is dropped, and said once', async () => {
+		start({ burst: { max: 3, periodMs: 60_000 }, logLevel: 'info' });
+		for (let i = 0; i < 10; i++) client.info(`line ${i}`);
+		client.error('an error is not buried');
+		await client.flush(1000);
+		expect(bodies('/v1/logs').map((l) => l['message'])).toEqual([
+			'line 0',
+			'line 1',
+			'line 2',
+			'an error is not buried',
+			'fita: 7 logs dropped by the burst cap'
+		]);
+	});
+
+	test('ignoreErrors: the ones that match have no id and are not sent', async () => {
+		start({ ignoreErrors: ['Network request failed', /^AbortError/] });
+		expect(client.captureError(new Error('Network request failed'))).toBeUndefined();
+		expect(client.captureError(new Error('the order has no total'))).toMatch(/^[0-9a-f]{32}$/);
+		await client.flush(1000);
+		expect(sent.filter((r) => r.url.endsWith('/envelope/'))).toHaveLength(1);
+	});
+
+	test('with nobody signed in, identify sends nothing; an error in place of the fields goes whole', async () => {
+		start();
+		for (const id of [undefined, null, 'undefined', NaN, '']) client.identify(id as never);
+		client.error('failed', new Error('gateway down', { cause: new Error('timeout') }));
+		await client.flush(1000);
+		expect(bodies('/v1/events').filter((e) => e['type'] === 'identify')).toEqual([]);
+		expect(bodies('/v1/logs').find((l) => l['message'] === 'failed')).toMatchObject({
+			error: { message: 'gateway down', cause: { message: 'timeout' } }
+		});
+	});
+
 	test('a flag whose answer changed since the page was rendered counts in the new variant too', async () => {
 		start({ bootstrap: { flags: { 'new-checkout': { variant: 'off', value: '' } } } });
 		expect(client.flag('new-checkout', false)).toBe(false);

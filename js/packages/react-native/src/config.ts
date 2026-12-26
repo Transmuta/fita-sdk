@@ -3,6 +3,8 @@
  * safe public key and host there is no configuration at all (the SDK does not start).
  */
 
+import { burstLimits, type BurstLimits } from '../../shared/src/burst.ts';
+import { ignoreMatchers, type Matcher } from '../../shared/src/ignore.ts';
 import type { Guard } from '../../shared/src/guard.ts';
 import { parseKey, regionHost, type Key } from '../../shared/src/keys.ts';
 import {
@@ -34,11 +36,15 @@ export type Config = {
 	/** In `development`: writes to the console, and nothing is sent. */
 	dryRun: boolean;
 	batch: Batch;
+	/** The burst cap on logs (contract/burst.json). */
+	burst: BurstLimits;
+	/** The errors never sent (contract/ignore_errors.json). */
+	ignoreErrors: Matcher[];
 	/** The user's properties Fita keeps; the others only decide flags. */
 	keepProperties: string[];
 };
 
-const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
+const BATCH: Batch = { intervalMs: 1000, maxItems: 100, maxBytes: 60 * 1024 };
 
 /** The public key, or `undefined` (the warning is already out). */
 export function readKey(o: Options, guard: Guard): Key | undefined {
@@ -99,6 +105,8 @@ export function readConfig(
 		minLevel: LEVELS[level],
 		dryRun: env === 'development',
 		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
+		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
+		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn('init:ignoreErrors', m)),
 		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m))
 	};
 }

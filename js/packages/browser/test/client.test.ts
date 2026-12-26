@@ -412,6 +412,13 @@ describe('errors and logs', () => {
 });
 
 describe('the traceparent', () => {
+	test('the beginning of a URL does not go on into another host', async () => {
+		start({ tracePropagationTargets: ['https://api.shop.example'] });
+		await fetch('https://api.shop.example/orders');
+		await fetch('https://api.shop.example.other.example/orders');
+		expect(siteCalls.map((c) => c.traceparent !== null)).toEqual([true, false]);
+	});
+
 	test('goes to the site itself and to the configured targets, never to third parties nor to Fita', async () => {
 		start({ tracePropagationTargets: ['https://api.shop.example/'] });
 		await fetch('/v1/checkout');

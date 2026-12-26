@@ -20,12 +20,14 @@
  * a `console.log(fita)` from the site does not show the key.
  */
 
+import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
 import { consoleText, watchConsole } from '../../shared/src/console.ts';
 import { createGuard } from '../../shared/src/guard.ts';
+import { plainError } from '../../shared/src/error-details.ts';
 import { undoAll } from '../../shared/src/listen.ts';
 import { LEVELS } from '../../shared/src/options.ts';
-import { decisive, keptTraits, readTraits } from '../../shared/src/person.ts';
-import { attempt, readFields } from '../../shared/src/safe.ts';
+import { decisive, keptTraits, personId, readTraits } from '../../shared/src/person.ts';
+import { attempt, isError, readFields } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
 import { fetchTransport, type Transport } from '../../shared/src/transport.ts';
 import { readConfig, type Config } from './config.ts';
@@ -47,6 +49,8 @@ import { watchVitals } from './vitals.ts';
 /** The parts of a running client. */
 type Running = {
 	config: Config;
+	/** The burst cap on logs (contract/burst.json). */
+	burst: Burst;
 	outbox: Outbox;
 	/** The last steps on the page, for the error. */
 	trail: Trail;
@@ -76,6 +80,26 @@ export function createClient(
 	const live = () => (closed ? undefined : sdk);
 	const ask: typeof fetch = (input, init) => (deps.fetch ?? globalThis.fetch)(input, init);
 
+	/** The SDK's own warn log with what the burst cap dropped, which doesn't count against it. */
+	function sayDropped({ service, env, release }: Config, outbox: Outbox, n: number): void {
+		guard.warn('burst', `${burstMessage(n)} (burst option). The ones over it don't reach Fita.`);
+		outbox.put(
+			{
+				type: 'log',
+				data: {
+					service,
+					env,
+					...(release ? { release } : {}),
+					dt: new Date().toISOString(),
+					level: 'warn',
+					message: burstMessage(n),
+					'fita.dropped': n
+				}
+			},
+			LEVELS.warn
+		);
+	}
+
 	function log(
 		level: Level,
 		message: unknown,
@@ -85,9 +109,17 @@ export function createClient(
 	): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
+		const { keep, summary } = on.burst.admit(Date.now(), LEVELS[level] >= LEVELS.warn);
+		if (summary) sayDropped(on.config, on.outbox, summary);
+		if (!keep) return;
 		const { service, env, release, policy } = on.config;
 		const data = {
-			...(fields && typeof fields === 'object' ? readFields(fields) : {}),
+			...(isError(fields)
+				? // `error('failed', err)`: an error has no fields to spread, and would be lost
+					{ error: plainError(fields) }
+				: fields && typeof fields === 'object'
+					? readFields(fields)
+					: {}),
 			service,
 			env,
 			url: location.href,
@@ -178,7 +210,24 @@ export function createClient(
 				keepalive: true,
 				...(deps.fetch ? { fetch: deps.fetch } : {})
 			});
-		const outbox = createOutbox(c, transport, guard, () => tracer.setRate(0));
+		const queue = createOutbox(c, transport, guard, () => tracer.setRate(0));
+		const burst = createBurst(c.burst);
+		const settleBurst = () => {
+			const dropped = burst.drain();
+			if (dropped) sayDropped(c, queue, dropped);
+		};
+		// a flush also says what the burst cap dropped until then
+		const outbox: Outbox = {
+			...queue,
+			flush(...args) {
+				settleBurst();
+				return queue.flush(...args);
+			},
+			leave() {
+				settleBurst();
+				queue.leave();
+			}
+		};
 		const recording = createRecording(c, visit, o, guard);
 		const flags = createFlags(c, visit, ask, guard, (flag, variant) =>
 			sendEvent({ type: 'exposure', flag, variant, url: location.href }, 1, false)
@@ -187,6 +236,7 @@ export function createClient(
 		const gate = new Gate(collectOfCode(o));
 		return {
 			config: c,
+			burst,
 			outbox,
 			trail,
 			tracer,
@@ -306,11 +356,12 @@ export function createClient(
 
 		identify(id, traits) {
 			guard.run('identify', undefined, () => {
-				const pid = cut(String(id), 128);
+				const pid = cut(personId(id), 128);
 				if (!pid) return;
 				const known = readTraits(traits);
 				const person = { ...known, id: pid };
 				// the same user with another plan may get other flags
+				const isOther = visit.person?.id !== pid;
 				const changed = decisive(visit.person) !== decisive(person);
 				visit.person = person;
 				const on = live();
@@ -324,7 +375,7 @@ export function createClient(
 					2,
 					false
 				);
-				if (changed) on?.flags.reload();
+				if (changed) on?.flags.reload(isOther);
 			});
 		},
 

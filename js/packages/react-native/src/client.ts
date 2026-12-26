@@ -24,12 +24,14 @@
  */
 
 import { watchCalls, type CallGlobals } from '../../shared/src/calls.ts';
+import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
 import { consoleText, watchConsole } from '../../shared/src/console.ts';
 import { createGuard } from '../../shared/src/guard.ts';
+import { plainError } from '../../shared/src/error-details.ts';
 import { undoAll } from '../../shared/src/listen.ts';
 import { LEVELS } from '../../shared/src/options.ts';
-import { decisive, keptTraits, readTraits } from '../../shared/src/person.ts';
-import { readFields } from '../../shared/src/safe.ts';
+import { decisive, keptTraits, personId, readTraits } from '../../shared/src/person.ts';
+import { isError, readFields } from '../../shared/src/safe.ts';
 import { cut, wellFormedJson } from '../../shared/src/text.ts';
 import type { Transport } from '../../shared/src/transport.ts';
 import { createApp, type App } from './app.ts';
@@ -53,6 +55,8 @@ const DEVICE_MARK = 'f17af17a';
 /** The parts of a running client. */
 type Running = {
 	config: Config;
+	/** The burst cap on logs (contract/burst.json). */
+	burst: Burst;
 	device: Device;
 	visit: Visit;
 	outbox: Outbox;
@@ -109,13 +113,41 @@ export function createClient(deps: {
 		);
 	}
 
+	/** The SDK's own warn log with what the burst cap dropped, which doesn't count against it. */
+	function sayDropped({ service, env, release }: Config, outbox: Outbox, n: number): void {
+		guard.warn('burst', `${burstMessage(n)} (burst option). The ones over it don't reach Fita.`);
+		outbox.put(
+			{
+				type: 'log',
+				data: {
+					service,
+					env,
+					...(release ? { release } : {}),
+					dt: new Date().toISOString(),
+					level: 'warn',
+					message: burstMessage(n),
+					'fita.dropped': n
+				}
+			},
+			LEVELS.warn
+		);
+	}
+
 	function log(level: Level, message: unknown, fields?: Fields, origin?: string): void {
 		const on = live();
 		if (!on || LEVELS[level] < on.config.minLevel) return;
+		const { keep, summary } = on.burst.admit(Date.now(), LEVELS[level] >= LEVELS.warn);
+		if (summary) sayDropped(on.config, on.outbox, summary);
+		if (!keep) return;
 		const { service, env, release, policy } = on.config;
 		const { screen, person } = on.visit;
 		const data = {
-			...(fields && typeof fields === 'object' ? readFields(fields) : {}),
+			...(isError(fields)
+				? // `error('failed', err)`: an error has no fields to spread, and would be lost
+					{ error: plainError(fields) }
+				: fields && typeof fields === 'object'
+					? readFields(fields)
+					: {}),
 			service,
 			env,
 			...(release ? { release } : {}),
@@ -145,14 +177,27 @@ export function createClient(deps: {
 
 	/** The parts, which do not listen to anything yet. */
 	function connect(c: Config, native: NativeFita, device: Device, info: DeviceInfo, visit: Visit) {
-		const outbox = createOutbox(c, deps.transport ?? nativeTransport(native), device, guard);
+		const queue = createOutbox(c, deps.transport ?? nativeTransport(native), device, guard);
+		const burst = createBurst(c.burst);
+		const settleBurst = () => {
+			const dropped = burst.drain();
+			if (dropped) sayDropped(c, queue, dropped);
+		};
+		// a flush also says what the burst cap dropped until then
+		const outbox: Outbox = {
+			...queue,
+			flush(...args) {
+				settleBurst();
+				return queue.flush(...args);
+			}
+		};
 		const flags = createFlags(c, visit, device, guard, {
 			onSeen: shareContext,
 			onExposure: (flag, variant) => sendEvent({ type: 'exposure', flag, variant }, 1)
 		});
 		const app = createApp(visit, info, outbox, guard, sendEvent, shareContext);
 		const capture = createCapture(c, visit, flags, device, info, outbox);
-		return { config: c, device, visit, outbox, flags, app, capture };
+		return { config: c, burst, device, visit, outbox, flags, app, capture };
 	}
 
 	/**
@@ -259,8 +304,8 @@ export function createClient(deps: {
 		identify(id, traits) {
 			guard.run('identify', undefined, () => {
 				const on = live();
-				if (!on || (typeof id !== 'string' && typeof id !== 'number')) return;
-				const pid = cut(String(id), 128);
+				if (!on) return;
+				const pid = cut(personId(id), 128);
 				if (!pid) return;
 				const known = readTraits(traits);
 				// what is not text is left out
@@ -268,11 +313,12 @@ export function createClient(deps: {
 					if (typeof known[name] !== 'string') delete known[name];
 				const person = { ...known, id: pid };
 				// the same user with another plan may get other flags
+				const isOther = on.visit.person?.id !== pid;
 				const changed = decisive(on.visit.person) !== decisive(person);
 				on.visit.person = person;
 				on.device.call(undefined, (n) => n.identify(wellFormed(pid)));
 				sendEvent({ type: 'identify', traits: keptTraits(known, on.config.keepProperties) });
-				if (changed) on.flags.reload();
+				if (changed) on.flags.reload(isOther);
 			});
 		},
 

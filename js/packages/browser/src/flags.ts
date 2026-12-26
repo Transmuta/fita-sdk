@@ -20,8 +20,11 @@ const MAX_EXPOSED = 500;
 export type Flags = {
 	/** Asks Fita for the flags of whoever is on the page; their stored ones already apply. */
 	load(): void;
-	/** The user changed: theirs have not arrived yet. */
-	reload(): void;
+	/**
+	 * The user changed, or what is known of them: theirs have not arrived yet. The stored ones only apply to another
+	 * user (`isOther`): the same user's were decided for the old properties.
+	 */
+	reload(isOther: boolean): void;
 	/** The answer for this user, or `undefined` for the `fallback`. Counts the exposure. */
 	decide(name: string): FlagAnswer | undefined;
 	/** The variants already read (`flag.<name>`), which go in every log and error. */
@@ -66,12 +69,12 @@ export function createFlags(
 		gate.open();
 	}
 
-	function load(): void {
+	function load(saved = true): void {
 		if (c.dryRun || stopped) return;
 		const key = keyOf();
 		const turn = ++asked;
 		// the device's answers are older than the server's of this very page
-		if (visit.consented && !c.bootstrap.size) remembered(key);
+		if (saved && visit.consented && !c.bootstrap.size) remembered(key);
 		const context = contextOf({ ...visit.person, id: visit.who });
 		const body = attempt(() => JSON.stringify({ env: c.env, context }), undefined);
 		if (body === undefined) return;
@@ -130,10 +133,10 @@ export function createFlags(
 	}
 
 	return {
-		load,
-		reload() {
+		load: () => load(),
+		reload(isOther) {
 			gate.shut();
-			load();
+			load(isOther);
 		},
 		decide(name) {
 			const answer = answers.get(name);

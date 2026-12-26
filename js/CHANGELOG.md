@@ -23,6 +23,7 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 
 ### Added
 
+- Browser: `burst` (at most 10,000 logs per 5 s by default, and one log says how many were dropped; `false` turns it off) and `ignoreErrors` (errors never sent, by a text or an expression), as in Node.
 - `@fita-sh/edge`, for Cloudflare Workers, Vercel Edge and Deno: logs, errors, events and flags decided from the rules, through the request's `waitUntil`. An error that escapes `withFita` goes with the request's method, not its path.
 - SvelteKit hooks in `@fita-sh/node`.
 - The browser's half of the frameworks, in `@fita-sh/browser`: what SvelteKit, Nuxt and Next catch while rendering or navigating in the browser never escaped to the page, so it was never sent. `@fita-sh/browser/sveltekit` (the client `handleError`), `@fita-sh/browser/nuxt` (`fitaNuxt`, through Nuxt's `vue:error` and `app:error`) and `@fita-sh/browser/next` (`captureBoundaryError`, in `app/error.tsx` and `app/global-error.tsx`) send it once, as unhandled, with the route's template in place of the page's address. Answers the site chose (a 404) stay out, and so does the browser's copy of a Next server error, which the server sends.
@@ -56,6 +57,7 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 
 ### Fixed
 
+- Browser: `identify(undefined)` sends nothing (it made a user called "undefined"), `fita.error('failed', err)` carries the error, and a `tracePropagationTargets` of `https://api.example.com` no longer matches `https://api.example.com.other.site`.
 - `fita.withHeartbeat` and `fita.span` wait for a query that only runs when awaited (knex, Prisma, Mongoose). Before, the heartbeat said `ok` before the job ran, even when it then failed, and the span measured nothing.
 - `withUser(undefined, fn)`, with nobody signed in, runs `fn` with no user, and `identify(undefined)` sends nothing. Before, every visitor became one user called "undefined" (`contract/person.json`, `ids`).
 - A flag with a rule by cohort no longer counts the exposure before Fita says the user's cohorts: it counted in the variant the user was about to leave.

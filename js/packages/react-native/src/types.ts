@@ -34,7 +34,7 @@ export type Options = {
 	env?: string | undefined;
 	/** The region (`br`, `us`, `de`). The key already carries its own, and the key's applies. */
 	region?: Region | undefined;
-	/** The batch: `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }`. The maximums can only go down. */
+	/** The batch: `{ intervalMs: 1000, maxItems: 100, maxBytes: 61440 }`. The maximums can only go down (what Fita takes at once from a public key). */
 	batch?: BatchOptions | undefined;
 	/** The minimum log level: `info` in production, `debug` outside it. */
 	logLevel?: Level | undefined;
@@ -61,6 +61,16 @@ export type Options = {
 	tracePropagationTargets?: (string | RegExp)[] | undefined;
 	/** What to hide besides what is hidden by default, or what to let through. */
 	redact?: RedactRule[] | RedactOptions | undefined;
+	/**
+	 * The burst cap on logs: at most `max` logs per `periodMs`, so a loop that logs without stopping doesn't spend the
+	 * plan. Logs at `warn` and above count apart. `false` turns it off. Default: `{ max: 10000, periodMs: 5000 }`.
+	 */
+	burst?: { max?: number; periodMs?: number } | false | undefined;
+	/**
+	 * Errors never sent, by a text or a regular expression found in the message or in `Type: message`, as in Sentry:
+	 * `ignoreErrors: ['Network request failed', /^AbortError/]`.
+	 */
+	ignoreErrors?: (string | RegExp)[] | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. Redaction runs afterwards. */
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;
 	/** `false` turns everything off without removing the calls from the code. */
@@ -70,10 +80,10 @@ export type Options = {
 /** Contract 1 in React Native. */
 export interface Fita {
 	init(options: Options): void;
-	debug(message: string, fields?: Fields): void;
-	info(message: string, fields?: Fields): void;
-	warn(message: string, fields?: Fields): void;
-	error(message: string, fields?: Fields): void;
+	debug(message: string, fields?: Fields | Error): void;
+	info(message: string, fields?: Fields | Error): void;
+	warn(message: string, fields?: Fields | Error): void;
+	error(message: string, fields?: Fields | Error): void;
 	captureError(error: unknown, fields?: Fields): string | undefined;
 	identify(id: string | number, traits?: Traits): void;
 	track(event: string, properties?: Fields): void;

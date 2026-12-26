@@ -5,6 +5,7 @@
 
 import { withDebugIds } from '../../shared/src/debug-ids.ts';
 import { createSentErrors, envelope, eventId, exceptionValues } from '../../shared/src/errors.ts';
+import { isIgnored } from '../../shared/src/ignore.ts';
 import { readFields } from '../../shared/src/safe.ts';
 import type { Config } from './config.ts';
 import type { Trail } from './crumbs.ts';
@@ -21,7 +22,8 @@ const SDK = { name: 'fita-sh.browser', version: VERSION };
 export type Caught = { mechanism: string; route: string | undefined };
 
 /**
- * Sends the error and returns the event's id; an error already sent returns its earlier id. `handled`: the site handled
+ * Sends the error and returns the event's id; an error already sent returns its earlier id, and
+ * one the site ignores (`ignoreErrors`), none. `handled`: the site handled
  * it (`captureError`). `caught`: a framework caught it (`internal.ts`); it goes with the route's template in place of
  * the page's address.
  */
@@ -30,7 +32,7 @@ export type Capture = (
 	handled: boolean,
 	fields?: Fields,
 	caught?: Caught
-) => string;
+) => string | undefined;
 
 export function createCapture(
 	c: Config,
@@ -45,9 +47,10 @@ export function createCapture(
 		const before = sent.idOf(error);
 		if (before) return before;
 		const id = eventId();
-		sent.remember(error, id);
 		const values = exceptionValues(error, c.policy);
 		const last = values.at(-1);
+		if (isIgnored(c.ignoreErrors, last?.type ?? '', last?.value ?? '')) return undefined;
+		sent.remember(error, id);
 		const type = handled ? 'generic' : (caught?.mechanism ?? 'onerror');
 		if (last) Object.assign(last, { mechanism: { type, handled } });
 		const crumbs = trail.values();

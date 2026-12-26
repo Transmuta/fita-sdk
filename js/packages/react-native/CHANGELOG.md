@@ -13,6 +13,7 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Added
 
+- `burst` (at most 10,000 logs per 5 s by default, and one log says how many were dropped; `false` turns it off) and `ignoreErrors` (errors never sent, by a text or an expression), as in Node.
 - Properties of the user, for the flag rules by property: `fita.identify(id, { properties: { plan: 'pro' } })`. They only decide flags; those named in `keepProperties: ['plan']` also go to Fita, which shows them on the person's page.
 
 ### Changed
@@ -22,6 +23,10 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Fixed
 
+- Logs in a burst no longer get lost: a send goes with at most 100 lines and 60 KB, what Fita takes at once from a public key. It went with up to 500, and the ones over 100 were dropped.
+- A `tracePropagationTargets` of `https://api.example.com` no longer matches `https://api.example.com.other.site`.
+- `identify(undefined)` sends nothing (`"undefined"` and `NaN` became users), and `fita.error('failed', err)` carries the error, with its stack and cause.
+- When the same user's properties change, `ready` waits for the new flags, and not for the ones stored for the old properties.
 - The errors inside an `AggregateError` go with it, and `captureError(undefined)` arrives as `No error was given`, not as a blank error.
 
 ## [0.1.0] - 2026-12-20

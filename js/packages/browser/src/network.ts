@@ -8,6 +8,7 @@
 import { watchCalls } from '../../shared/src/calls.ts';
 import type { Guard } from '../../shared/src/guard.ts';
 import { attempt } from '../../shared/src/safe.ts';
+import { startsUrl } from '../../shared/src/targets.ts';
 import type { Config } from './config.ts';
 import { cleanUrl, type Trail } from './crumbs.ts';
 import type { Tracer } from './traces.ts';
@@ -16,7 +17,7 @@ import type { Tracer } from './traces.ts';
 function allowed(href: string, targets: Config['targets']): boolean {
 	if (new URL(href).origin === location.origin) return true;
 	return targets.some((target) => {
-		if (typeof target === 'string') return href.startsWith(target);
+		if (typeof target === 'string') return startsUrl(href, target);
 		// with the `g` flag, the expression remembers where it stopped, and would alternate between yes and no
 		target.lastIndex = 0;
 		return target.test(href);

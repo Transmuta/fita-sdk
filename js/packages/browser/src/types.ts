@@ -85,6 +85,16 @@ export type Options = {
 	traces?: boolean | undefined;
 	/** What to hide besides what is hidden by default, or what to let through, as on the server. */
 	redact?: RedactRule[] | RedactOptions | undefined;
+	/**
+	 * The burst cap on logs: at most `max` logs per `periodMs`, so a loop that logs without stopping doesn't spend the
+	 * plan. Logs at `warn` and above count apart. `false` turns it off. Default: `{ max: 10000, periodMs: 5000 }`.
+	 */
+	burst?: { max?: number; periodMs?: number } | false | undefined;
+	/**
+	 * Errors never sent, by a text or a regular expression found in the message or in `Type: message`, as in Sentry:
+	 * `ignoreErrors: ['Network request failed', /^AbortError/]`.
+	 */
+	ignoreErrors?: (string | RegExp)[] | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. */
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;
 	/** Session replay: `replay({ sampleRate: 0.1 })`, from `@fita-sh/browser-replay`. Off without it. */
@@ -96,10 +106,10 @@ export type Options = {
 /** Contract 1 in the browser. */
 export interface Fita {
 	init(options: Options): void;
-	debug(message: string, fields?: Fields): void;
-	info(message: string, fields?: Fields): void;
-	warn(message: string, fields?: Fields): void;
-	error(message: string, fields?: Fields): void;
+	debug(message: string, fields?: Fields | Error): void;
+	info(message: string, fields?: Fields | Error): void;
+	warn(message: string, fields?: Fields | Error): void;
+	error(message: string, fields?: Fields | Error): void;
 	captureError(error: unknown, fields?: Fields): string | undefined;
 	identify(id: string | number, traits?: Traits): void;
 	track(event: string, properties?: Fields): void;

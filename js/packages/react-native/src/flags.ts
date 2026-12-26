@@ -23,8 +23,11 @@ const MAX_EXPOSED = 10_000;
 export type Flags = {
 	/** Asks Fita for the flags of whoever is using the app; their stored ones already apply. */
 	load(): void;
-	/** The user changed: the previous user's no longer count for `ready`. */
-	reload(): void;
+	/**
+	 * The user changed, or what is known of them: the flags of before no longer count for `ready`. The stored ones
+	 * only apply to another user (`isOther`): the same user's were decided for the old properties.
+	 */
+	reload(isOther: boolean): void;
 	/** The answer for this user, or `undefined` for the `fallback`. Counts the exposure. */
 	decide(name: string): FlagAnswer | undefined;
 	/** The variants already read (`flag.<name>`), which go in every log and error. */
@@ -135,8 +138,8 @@ export function createFlags(
 		gate.open();
 	}
 
-	function load(): void {
-		if (visit.consented) useSaved();
+	function load(saved = true): void {
+		if (saved && visit.consented) useSaved();
 		wanted++;
 		if (timer) {
 			// the user changed: fetch now, without waiting for the rest of the backoff
@@ -158,10 +161,10 @@ export function createFlags(
 	}
 
 	return {
-		load,
-		reload() {
+		load: () => load(),
+		reload(isOther) {
 			gate.shut();
-			load();
+			load(isOther);
 		},
 		decide(name) {
 			const answer = answers.get(name);
