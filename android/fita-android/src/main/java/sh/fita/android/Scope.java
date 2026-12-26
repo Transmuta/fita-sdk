@@ -10,19 +10,6 @@ import java.util.Map;
  * ({@code fita-android-ndk}) receives from here, on each change, what it needs to carry.
  */
 final class Scope {
-    /** The user from {@code identify}. The email and the company are only for the flags. */
-    static final class Person {
-        final String id;
-        final String email;
-        final String company;
-
-        Person(String id, String email, String company) {
-            this.id = Text.cut(id, 128);
-            this.email = email;
-            this.company = company;
-        }
-    }
-
     private final Config config;
     private final Device device;
     private final Guard guard;
@@ -59,13 +46,12 @@ final class Scope {
         return screen;
     }
 
-    /** Says who the user is. {@code true} if it was another one (or nobody). */
-    boolean identify(Person now) {
+    /** Says who the user is, and returns who it was (or {@code null}). */
+    Person identify(Person now) {
         Person before = person;
-        boolean changed = before == null || !before.id.equals(now.id);
         person = now;
-        if (changed) changed();
-        return changed;
+        if (before == null || !before.id.equals(now.id)) changed();
+        return before;
     }
 
     /** The current screen, already as a path. */
@@ -86,7 +72,7 @@ final class Scope {
 
     /** Replaces everything at once: the outer SDK is the one that knows ({@link FitaBridge#scope}). */
     void replace(String userId, Map<String, String> flags, String screenName) {
-        person = userId == null || userId.isEmpty() ? null : new Person(userId, null, null);
+        person = Person.of(userId, null);
         synchronized (seen) {
             seen.clear();
             if (flags != null) {

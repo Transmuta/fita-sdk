@@ -61,7 +61,12 @@ final class Contract {
         redact(load(source, "redact.json"), r);
         keys(load(source, "keys.json"), r);
         errors(load(source, "errors.json"), r);
+        errorDetails(load(source, "error_details.json"), r);
+        ignoreErrors(load(source, "ignore_errors.json"), r);
         text(load(source, "text.json"), r);
+        person(load(source, "person.json"), r);
+        burst(load(source, "burst.json"), r);
+        r.expect(((Number) load(source, "sending.json").get("errors_at_once_device")).intValue(), Lanes.ERRORS_AT_ONCE, "errors at once");
         return r;
     }
 
@@ -110,8 +115,12 @@ final class Contract {
             r.expect(k.get("expected"), Redact.redactText((String) k.get("input"), new Redact.Policy(null, null, null, Boolean.TRUE.equals(k.get("patterns")))),
                     "text: " + k.get("name"));
         }
-        List<Map<String, Object>> objects = list(c, "objects");
-        r.expectTrue(objects.size() >= 46, "the cases of an object turned into text");
+        for (Map<String, Object> k : v2(c, "text", r)) {
+            r.expect(k.get("expected"), Redact.redactText((String) k.get("input"), policy((Map<String, Object>) or(k, "options", new LinkedHashMap<>()))),
+                    "text, version 2: " + k.get("name"));
+        }
+        List<Map<String, Object>> objects = v2(c, "objects", r);
+        r.expectTrue(objects.size() >= 50, "the cases of an object turned into text");
         for (Map<String, Object> k : objects) {
             Redact.Policy policy = policy((Map<String, Object>) or(k, "options", new LinkedHashMap<String, Object>()));
             String clean = Redact.redactText((String) k.get("input"), policy);
@@ -136,10 +145,10 @@ final class Contract {
             r.expectTrue(want.equals(got), "time, the result: " + k.get("name"));
             r.expectTrue(best <= max, "time: " + k.get("name") + " took " + best + " ms, and the cap is " + max);
         }
-        for (Map<String, Object> k : list(c, "fields")) {
+        for (Map<String, Object> k : v2(c, "fields", r)) {
             Redact.Policy policy = policy((Map<String, Object>) k.get("options"));
             r.expect(k.get("expected"), Redact.redact(k.get("input"), policy), "fields: " + k.get("name"));
-            r.expect(k.get("refused"), policy.refused, "refused: " + k.get("name"));
+            if (k.containsKey("released")) r.expect(k.get("released"), policy.released, "released: " + k.get("name"));
         }
         for (Map<String, Object> k : list(c, "limits")) {
             r.expect(k.get("expected"), Redact.redact(k.get("input"), Redact.Policy.defaults()), "limits: " + k.get("name"));
@@ -150,6 +159,18 @@ final class Contract {
             r.expect(k.get("expected"), Redact.redactItem(k.get("type"), (Map<String, Object>) k.get("input"), Redact.Policy.defaults()),
                     "ids: " + k.get("name"));
         }
+    }
+
+    // version 2 of the rule: its cases take the place of the ones it replaces. In the texts, none is replaced
+    private static List<Map<String, Object>> v2(Map<String, Object> c, String key, Result r) {
+        Map<String, Object> now = (Map<String, Object>) c.get("v2");
+        List<Object> replaced = (List<Object>) now.get("replaces");
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (!key.equals("text")) for (Map<String, Object> k : list(c, key)) if (!replaced.contains(k.get("name"))) out.add(k);
+        List<Map<String, Object>> added = list(now, key);
+        r.expectTrue(added.size() >= 4, "the cases of version 2: " + key);
+        out.addAll(added);
+        return out;
     }
 
     private static Redact.Policy policy(Map<String, Object> o) {
@@ -221,5 +242,132 @@ final class Contract {
             r.expect(want, (long) Json.writeBytes(event).length, "the event's bytes");
             r.expect("", lines[3], "the end of the envelope");
         }
+    }
+
+    /** An error of the app with what the case puts on it, each one in a getter. */
+    static final class Detailed extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        private final transient Map<String, Object> on;
+
+        Detailed(Map<String, Object> on, Throwable cause) {
+            super("failed", cause);
+            this.on = on;
+        }
+
+        public Object getCode() { return on.get("code"); }
+        public Object getErrno() { return on.get("errno"); }
+        public Object getSyscall() { return on.get("syscall"); }
+        public Object getHostname() { return on.get("hostname"); }
+        public Object getAddress() { return on.get("address"); }
+        public Object getPort() { return on.get("port"); }
+        public Object getStatus() { return on.get("status"); }
+        public Object getStatusCode() { return on.get("statusCode"); }
+        public Object getSeverity() { return on.get("severity"); }
+        public Object getSqlState() { return on.get("sqlState"); }
+        public Object getSchema() { return on.get("schema"); }
+        public Object getTable() { return on.get("table"); }
+        public Object getColumn() { return on.get("column"); }
+        public Object getConstraint() { return on.get("constraint"); }
+        public Object getDetail() { return on.get("detail"); }
+        public Object getSql() { return on.get("sql"); }
+        public Object getQuery() { return on.get("query"); }
+        public Object getConfig() { return on.get("config"); }
+    }
+
+    static void errorDetails(Map<String, Object> c, Result r) {
+        r.expect(c.get("names"), ErrorDetails.NAMES, "the names of an error's details");
+        r.expect(((Number) c.get("max_text")).intValue(), ErrorDetails.MAX_TEXT, "a detail's size");
+        r.expect(((Number) c.get("max_errors")).intValue(), ErrorDetails.MAX_ERRORS, "how many errors");
+        for (Map<String, Object> k : list(c, "cases")) {
+            Throwable error = null;
+            List<Map<String, Object>> links = list(k, "chain");
+            for (int i = links.size() - 1; i >= 0; i--) error = new Detailed(links.get(i), error);
+            Map<String, Object> got = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> e : ErrorDetails.of(error).entrySet()) got.put("error." + e.getKey(), e.getValue());
+            r.expect(k.get("expected"), got, "details: " + k.get("name"));
+        }
+        for (Map<String, Object> k : list(c, "groups")) {
+            Throwable group = new IllegalStateException((String) k.get("message"));
+            for (Object m : (List<Object>) k.get("errors")) group.addSuppressed(new RuntimeException((String) m));
+            r.expect(k.get("expected"), messages(group), "group: " + k.get("name"));
+        }
+        List<Object> nothing = new ArrayList<>();
+        nothing.add(c.get("nothing") + " (null)");
+        r.expect(nothing, messages(null), "capturing nothing");
+    }
+
+    private static List<Object> messages(Throwable error) {
+        List<Object> out = new ArrayList<>();
+        for (Map<String, Object> v : Errors.exceptionValues(error)) out.add(v.get("value"));
+        return out;
+    }
+
+    static void ignoreErrors(Map<String, Object> c, Result r) {
+        for (Map<String, Object> k : list(c, "cases")) {
+            List<Object> patterns = new ArrayList<>();
+            for (Object p : (List<Object>) k.get("patterns")) {
+                patterns.add(p instanceof String ? p : Pattern.compile((String) ((Map<String, Object>) p).get("regex")));
+            }
+            Map<String, Object> error = (Map<String, Object>) k.get("error");
+            r.expect(k.get("ignored"), new IgnoredErrors(patterns, null).matches((String) error.get("type"), (String) error.get("message")),
+                    "ignored: " + k.get("name"));
+        }
+    }
+
+    static void person(Map<String, Object> c, Result r) {
+        for (Map<String, Object> k : list(c, "ids")) {
+            Person got = Person.of(k.get("id") == null ? null : String.valueOf(k.get("id")), null);
+            r.expect(k.get("expected"), got == null ? null : got.id, "id: " + k.get("name"));
+        }
+        for (Map<String, Object> k : list(c, "contexts")) {
+            Map<String, Object> traits = (Map<String, Object>) k.get("traits");
+            // the device of a request is the server's: here, it is always the app
+            if (k.containsKey("request_device") || traits.containsKey("device")) continue;
+            Map<String, Object> want = new LinkedHashMap<>((Map<String, Object>) k.get("expected"));
+            want.put("device", "app");
+            r.expect(want, Person.context(Person.of((String) k.get("id"), traits), "visitor"), "context: " + k.get("name"));
+        }
+        for (Map<String, Object> k : list(c, "kept")) {
+            r.expect(k.get("expected"), Person.of("u1", (Map<String, Object>) k.get("traits")).kept((List<String>) k.get("keep_properties")),
+                    "kept: " + k.get("name"));
+        }
+    }
+
+    static void burst(Map<String, Object> c, Result r) {
+        Map<String, Object> byDefault = (Map<String, Object>) c.get("default");
+        r.expect(((Number) byDefault.get("max")).intValue(), Burst.MAX, "the burst cap");
+        r.expect(((Number) byDefault.get("period_ms")).longValue(), Burst.PERIOD_MS, "the burst period");
+        for (Map<String, Object> k : list(c, "cases")) {
+            Map<String, Object> limits = (Map<String, Object>) k.get("limits");
+            Burst burst = new Burst(((Number) limits.get("max")).intValue(), ((Number) limits.get("period_ms")).longValue());
+            List<Object> levels = (List<Object>) k.get("levels");
+            List<Object> kept = new ArrayList<>();
+            List<Object> summaries = new ArrayList<>();
+            List<Object> logs = (List<Object>) k.get("logs");
+            Number flushAt = (Number) k.get("flush_at");
+            boolean flushed = flushAt == null;
+            for (int i = 0; i < logs.size(); i++) {
+                long at = ((Number) logs.get(i)).longValue();
+                if (!flushed && at > flushAt.longValue()) {
+                    flushed = true;
+                    summary(summaries, "flush", burst.drain());
+                }
+                String level = levels == null ? "info" : (String) levels.get(i);
+                Burst.Entry entry = burst.admit(at, level.equals("warn") || level.equals("error"));
+                summary(summaries, (long) i, entry.dropped);
+                if (entry.keep) kept.add((long) i);
+            }
+            if (!flushed) summary(summaries, "flush", burst.drain());
+            r.expect(k.get("kept"), kept, "burst: " + k.get("name"));
+            r.expect(k.get("summaries"), summaries, "burst, what it says: " + k.get("name"));
+        }
+    }
+
+    private static void summary(List<Object> out, Object before, int dropped) {
+        if (dropped == 0) return;
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("before", before);
+        s.put("dropped", (long) dropped);
+        out.add(s);
     }
 }

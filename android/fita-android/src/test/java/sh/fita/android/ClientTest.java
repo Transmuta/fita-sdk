@@ -472,16 +472,21 @@ class ClientTest {
     void malformedOptionsStayAtTheDefaultAndWarn() throws Exception {
         Client c = client(new FitaOptions().key(KEY).host("http://127.0.0.1:9").logLevel("high").service("  ").env(" ").bufferBytes(-1)
                 .redact(new RedactOptions().allow("senha", "cpf", null, "!")));
-        assertTrue(device.printedText().contains("redact.allow does not release senha:"), device.printedText());
+        String said = device.printedText();
+        // version 2 of the rule (contract/redact.json): the app has the last word, and is warned
+        assertTrue(said.contains("redact.allow lets senha through: the value goes to Fita in the clear"), said);
+        assertTrue(said.contains("the log level high does not exist (debug, info, warn or error): using info"), said);
+        assertTrue(said.contains("bufferBytes must be above 0"), said);
         c.log("debug", "does not go", null);
-        c.log("info", "goes", map("cpf", "529.982.247-25", "senha", "must-not-leak"));
+        c.log("info", "goes", map("cpf", "529.982.247-25", "senha", "released", "password", "must-not-leak"));
         c.log("fatal", "this level does not exist", null);
         assertTrue(c.flush(2000));
         List<Map<String, Object>> logs = net.items("/v1/logs");
         assertEquals(1, logs.size());
         assertEquals("com.shop.app", logs.get(0).get("service"));
         assertEquals("production", logs.get(0).get("env"));
-        assertEquals("[redacted]", logs.get(0).get("senha"));
+        assertEquals("released", logs.get(0).get("senha"));
+        assertEquals("[redacted]", logs.get(0).get("password"));
     }
 
     @Test

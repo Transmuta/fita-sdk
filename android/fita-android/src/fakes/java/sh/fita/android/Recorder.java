@@ -10,8 +10,12 @@ public final class Recorder implements AutoCloseable {
     private final Client client;
 
     public Recorder(File dir) {
+        this(dir, "debug");
+    }
+
+    public Recorder(File dir, String logLevel) {
         client = new Client(new Fakes.FakePlatform(dir), net);
-        client.init(new FitaOptions().key("fita_br_pub_test1234567890").host("http://127.0.0.1:9").logLevel("debug"));
+        client.init(new FitaOptions().key("fita_br_pub_test1234567890").host("http://127.0.0.1:9").logLevel(logLevel));
         Fita.swap(client);
     }
 

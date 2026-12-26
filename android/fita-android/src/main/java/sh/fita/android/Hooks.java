@@ -50,7 +50,7 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
      * stopped" and ends the process) receives the error as it would without the SDK.
      */
     @SuppressWarnings("ReferenceEquality") // the handler has no equals: it is ours, or it is not
-    private static void uncaught(Client client) {
+    static void uncaught(Client client) {
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.UncaughtExceptionHandler handler = (t, e) -> {
             try {
@@ -58,12 +58,17 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
             } catch (Throwable ignored) {
                 // the SDK never changes how the app closes
             }
-            if (previous != null) {
-                previous.uncaughtException(t, e);
-            } else {
-                // with nobody there before, what Java would do: write the stack
-                System.err.print("Exception in thread \"" + t.getName() + "\" ");
-                e.printStackTrace(System.err);
+            client.closing(true);
+            try {
+                if (previous != null) {
+                    previous.uncaughtException(t, e);
+                } else {
+                    // with nobody there before, what Java would do: write the stack
+                    System.err.print("Exception in thread \"" + t.getName() + "\" ");
+                    e.printStackTrace(System.err);
+                }
+            } finally {
+                client.closing(false); // a handler of the app's that carries on: the watchdog counts again
             }
         };
         Thread.setDefaultUncaughtExceptionHandler(handler);

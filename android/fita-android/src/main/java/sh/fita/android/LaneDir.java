@@ -24,6 +24,7 @@ final class LaneDir {
         private final File file;
         private final byte[] inMemory;
         private final long createdAt;
+        boolean flying; // in a request that has not come back; the lock is the queue's
         final int priority;
         /** How many items. */
         final int count;
@@ -37,6 +38,10 @@ final class LaneDir {
             this.priority = priority;
             this.count = count;
             this.size = size;
+        }
+
+        boolean isSameFile(Batch other) {
+            return file != null && file.equals(other.file);
         }
 
         /** What to send, or {@code null} if there is nothing: the batch is past 24 h, or the file is gone. */

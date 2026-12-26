@@ -1,5 +1,7 @@
 package sh.fita.android;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -30,6 +32,15 @@ final class Config {
     final Redact.Policy policy;
     /** The cap on what waits on the device, in bytes, for the three queues together. */
     final long bufferBytes;
+    /** When what is collected leaves. */
+    final BatchOptions.Batch batch;
+    /** The burst cap on logs; 0 turns it off. */
+    final int burstMax;
+    final long burstPeriodMs;
+    /** The errors the app does not want in Fita. */
+    final IgnoredErrors ignored;
+    /** The user's properties Fita keeps; the others only decide flags. */
+    final List<String> keepProperties;
 
     /**
      * The configuration, or {@code null} if the SDK should not turn on: it was disabled, or the key or the host
@@ -61,22 +72,51 @@ final class Config {
         this.host = host;
         env = first(o.env, "production");
         dryRun = "development".equals(env);
-        String level = first(o.logLevel, "production".equals(env) ? "info" : "debug");
+        String byDefault = "production".equals(env) ? "info" : "debug";
+        String level = first(o.logLevel, byDefault);
         Integer min = Logs.LEVELS.get(level.toLowerCase(Locale.ROOT));
-        minLevel = min != null ? min : Logs.LEVELS.get("info");
+        if (min == null) {
+            guard.warn("init:logLevel", "the log level " + level + " does not exist (debug, info, warn or error): using " + byDefault + ".");
+        }
+        minLevel = min != null ? min : Logs.LEVELS.get(byDefault);
         policy = o.redact != null ? o.redact.policy() : Redact.Policy.defaults();
-        if (!policy.refused.isEmpty()) {
-            StringBuilder names = new StringBuilder();
-            for (String n : policy.refused) names.append(names.length() > 0 ? ", " : "").append(n);
-            guard.warn("init:allow", "redact.allow does not release " + names
-                    + ": passwords, tokens, keys, authorization and cookies never leave the app.");
+        if (!policy.released.isEmpty()) {
+            guard.warn("init:allow", "redact.allow lets " + list(policy.released) + " through: the value goes to Fita in the clear.");
         }
         service = first(o.service, device.packageName(), "android");
         release = first(o.release, device.appVersion());
+        if (release == null && !dryRun) {
+            guard.warn("init:release", "no release: give the app a versionName, or set release in FitaOptions, so Fita can tell "
+                    + "which version an error started in.");
+        }
         beforeSend = o.beforeSend;
         hybrid = o.hybrid;
-        consented = !o.hybrid && !"pending".equals(o.consent);
-        bufferBytes = o.bufferBytes > 0 ? Math.min(o.bufferBytes, MAX_BUFFER) : DEFAULT_BUFFER;
+        String consent = first(o.consent, "granted");
+        if (!"pending".equalsIgnoreCase(consent) && !"granted".equalsIgnoreCase(consent)) {
+            guard.warn("init:consent", "consent " + consent + " does not exist (granted or pending): using granted.");
+        }
+        consented = !o.hybrid && !"pending".equalsIgnoreCase(consent);
+        if (o.bufferBytes != null && o.bufferBytes <= 0) {
+            guard.warn("init:bufferBytes", "bufferBytes must be above 0: using " + DEFAULT_BUFFER + ".");
+        }
+        bufferBytes = o.bufferBytes != null && o.bufferBytes > 0 ? Math.min(o.bufferBytes, MAX_BUFFER) : DEFAULT_BUFFER;
+        batch = new BatchOptions.Batch(o.batch, guard);
+        boolean burstOk = (o.burstMax == null || o.burstMax >= 0) && (o.burstPeriodMs == null || o.burstPeriodMs > 0);
+        if (!burstOk) {
+            guard.warn("init:burst", "burst needs a maximum from 0 up and a period from 1 ms up: using " + Burst.MAX + " logs per "
+                    + Burst.PERIOD_MS + " ms.");
+        }
+        burstMax = burstOk && o.burstMax != null ? o.burstMax : Burst.MAX;
+        burstPeriodMs = burstOk && o.burstPeriodMs != null ? o.burstPeriodMs : Burst.PERIOD_MS;
+        ignored = new IgnoredErrors(o.ignoreErrors, guard);
+        keepProperties = new ArrayList<>();
+        for (String name : o.keepProperties) if (name != null && !name.trim().isEmpty()) keepProperties.add(name.trim());
+    }
+
+    private static String list(List<String> names) {
+        StringBuilder out = new StringBuilder();
+        for (String n : names) out.append(out.length() > 0 ? ", " : "").append(n);
+        return out.toString();
     }
 
     /** The first one that says something, trimmed; {@code null} if none does. */

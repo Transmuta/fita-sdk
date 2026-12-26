@@ -8,6 +8,8 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
+import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -22,9 +24,10 @@ import okhttp3.Response;
  *     .build();
  * }</pre>
  *
- * <p>It only goes to the hosts the app names: the exact name ({@code api.shop.com}) or a domain and
- * everything below it ({@code *.shop.com}). Sent to another server, it would hand over the trace id to
- * someone outside the app. A call that already has the {@code traceparent} goes as it came, and any defect
+ * <p>It only goes to the addresses the app names: an exact host ({@code api.shop.com}, with the port or not),
+ * everything below a domain ({@code *.shop.com}), the beginning of a URL ({@code https://api.shop.com/v2}, which ends
+ * where a part of the URL ends) or, in a list, an expression over the whole URL. Sent to another server, it would
+ * hand over the trace id to someone outside the app. A call that already has the {@code traceparent} goes as it came, and any defect
  * here lets the call leave without the header.
  */
 public final class FitaInterceptor implements Interceptor {
@@ -38,31 +41,58 @@ public final class FitaInterceptor implements Interceptor {
      */
     private static final String SPAN_ID_PREFIX = "f17af17a";
 
-    private final List<String> exact = new ArrayList<>();
-    private final List<String> suffixes = new ArrayList<>();
+    private final List<String> hosts = new ArrayList<>();
+    private final List<String> domains = new ArrayList<>(); // .shop.com
+    private final List<String> beginnings = new ArrayList<>();
+    private final List<Pattern> expressions = new ArrayList<>();
 
-    /** The {@code traceparent} only for these hosts ({@code api.shop.com} or {@code *.shop.com}). */
-    public FitaInterceptor(String... hosts) {
-        this(hosts == null ? Collections.<String>emptyList() : Arrays.asList(hosts));
+    /**
+     * The {@code traceparent} only for these: {@code api.shop.com}, {@code *.shop.com} or
+     * {@code https://api.shop.com/v2}.
+     */
+    public FitaInterceptor(String... targets) {
+        this(targets == null ? Collections.<String>emptyList() : Arrays.asList(targets));
     }
 
-    /** The {@code traceparent} only for these hosts ({@code api.shop.com} or {@code *.shop.com}). */
-    public FitaInterceptor(Collection<String> hosts) {
-        if (hosts == null) return;
-        for (String h : hosts) {
-            if (h == null) continue;
-            String host = h.trim().toLowerCase(Locale.ROOT);
-            if (host.startsWith("*.") && host.length() > 2) suffixes.add(host.substring(1));
-            else if (!host.isEmpty() && !host.contains("*")) exact.add(host);
+    /**
+     * The {@code traceparent} only for these: {@code api.shop.com}, {@code *.shop.com},
+     * {@code https://api.shop.com/v2} or a {@code Pattern} over the whole URL.
+     */
+    public FitaInterceptor(Collection<?> targets) {
+        if (targets == null) return;
+        for (Object t : targets) {
+            if (t instanceof Pattern) expressions.add((Pattern) t);
+            if (!(t instanceof String)) continue;
+            String target = ((String) t).trim().toLowerCase(Locale.ROOT);
+            if (target.contains("://")) beginnings.add(target);
+            else if (target.startsWith("*.") && target.length() > 2) domains.add(target.substring(1));
+            else if (!target.isEmpty() && !target.contains("*")) hosts.add(target);
         }
     }
 
-    boolean allowed(String host) {
-        if (host == null) return false;
-        String h = host.toLowerCase(Locale.ROOT);
-        if (exact.contains(h)) return true;
-        for (String s : suffixes) if (h.endsWith(s) && h.length() > s.length()) return true;
+    boolean allowed(HttpUrl url) {
+        String host = url.host().contains(":") ? "[" + url.host() + "]" : url.host(); // IPv6
+        if (hosts.contains(host) || hosts.contains(host + ":" + url.port())) return true;
+        for (String domain : domains) if (host.endsWith(domain) && host.length() > domain.length()) return true;
+        String whole = url.toString();
+        String lower = whole.toLowerCase(Locale.ROOT);
+        for (String beginning : beginnings) if (begins(lower, beginning)) return true;
+        for (Pattern expression : expressions) if (finds(expression, whole)) return true;
         return false;
+    }
+
+    // it ends where a part of the URL ends: https://api.shop.com is not the beginning of https://api.shop.com.other.site
+    private static boolean begins(String url, String beginning) {
+        if (!url.startsWith(beginning)) return false;
+        return beginning.endsWith("/") || url.length() == beginning.length() || "/?#".indexOf(url.charAt(beginning.length())) >= 0;
+    }
+
+    private static boolean finds(Pattern expression, String url) {
+        try {
+            return expression.matcher(url).find();
+        } catch (RuntimeException | StackOverflowError e) {
+            return false; // an app expression that fails matches nothing
+        }
     }
 
     static String traceparent() {
@@ -84,7 +114,7 @@ public final class FitaInterceptor implements Interceptor {
         Request request = chain.request();
         Request out = request;
         try {
-            if (request.header("traceparent") == null && allowed(request.url().host())) {
+            if (request.header("traceparent") == null && allowed(request.url())) {
                 out = request.newBuilder().header("traceparent", traceparent()).build();
             }
         } catch (RuntimeException e) {

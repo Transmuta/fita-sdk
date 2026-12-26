@@ -12,7 +12,10 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -58,7 +61,15 @@ class LaneTest {
 
     Lane lane(File dir) {
         // an interval the test does not reach: the limit, or the flush, is what decides
-        return lane(dir, new Lane.Limits(3, MB, MB, MB, 60_000), LaneTest::comma);
+        return lane(dir, new Lane.Limits(3, MB, MB, MB, 60_000, 1), LaneTest::comma);
+    }
+
+    static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     static byte[] comma(List<byte[]> items) {
@@ -88,7 +99,7 @@ class LaneTest {
 
     @Test
     void theBatchRespectsTheCapOnItemsAndOnBytes() throws Exception {
-        Lane l = lane(new File(tmp, "queue"), new Lane.Limits(2, 10, MB, MB, 60_000), LaneTest::comma);
+        Lane l = lane(new File(tmp, "queue"), new Lane.Limits(2, 10, MB, MB, 60_000, 1), LaneTest::comma);
         result = Transport.RETRY;
         for (String s : new String[] {"1", "2", "3", "0123456789abc", "4"}) l.push(bytes(s), 1);
         l.persistNow();
@@ -102,7 +113,7 @@ class LaneTest {
     void fullMemoryThrowsAwayTheLowestLevelFirst() {
         // without the thread, everything stays in memory: the queue only starts on the first push, and nothing
         // is delivered
-        Lane l = lane(null, new Lane.Limits(1000, MB, 100, MB, 60_000), LaneTest::comma);
+        Lane l = lane(null, new Lane.Limits(1000, MB, 100, MB, 60_000, 1), LaneTest::comma);
         l.push(bytes("e".repeat(30)), 3);
         for (int i = 0; i < 3; i++) l.push(bytes(i + "d".repeat(29)), 0);
         // past 100: the oldest debug ones go, down to 90
@@ -147,7 +158,7 @@ class LaneTest {
     @Test
     void aFailureInsideTheQueueOnlyLosesTheCurrentBatch() throws Exception {
         AtomicInteger calls = new AtomicInteger();
-        Lane l = lane(new File(tmp, "queue"), new Lane.Limits(1, MB, MB, MB, 0), items -> {
+        Lane l = lane(new File(tmp, "queue"), new Lane.Limits(1, MB, MB, MB, 0, 1), items -> {
             if (calls.incrementAndGet() == 1) throw new OutOfMemoryError("fake");
             return comma(items);
         });
@@ -216,7 +227,7 @@ class LaneTest {
         file(dir, (now - 4000) + "-0000000a-3-1.json", "e".repeat(40));
         file(dir, (now - 3000) + "-0000000b-0-5.json", "1".repeat(40));
         file(dir, (now - 2000) + "-0000000c-0-7.json", "2".repeat(40));
-        assertTrue(flush(lane(dir, new Lane.Limits(3, MB, MB, 100, 60_000), LaneTest::comma), 3000));
+        assertTrue(flush(lane(dir, new Lane.Limits(3, MB, MB, 100, 60_000, 1), LaneTest::comma), 3000));
         assertEquals(List.of("e".repeat(40), "2".repeat(40)), sent);
         assertEquals(5, dropped.get(), "it counts the batch's items, from the file name");
     }
@@ -228,5 +239,106 @@ class LaneTest {
         for (File f : dir.listFiles()) assertTrue(f.delete());
         assertEquals(null, gone.body());
         gone.discard(); // there is nothing left to delete
+    }
+
+    @Test
+    void anItemLargerThanTheMemoryDoesNotTakeTheOthersWithIt() throws Exception {
+        Lane l = lane(null, new Lane.Limits(1000, MB, 100, MB, 60_000, 1), LaneTest::comma);
+        l.push(bytes("a"), 0);
+        l.push(bytes("x".repeat(101)), 3);
+        l.push(bytes("b"), 0);
+        assertEquals(1, dropped.get());
+        assertTrue(flush(l, 3000));
+        assertEquals(Collections.singletonList("a,b"), new ArrayList<>(sent));
+    }
+
+    // ----- several requests at once (contract/sending.json) -----
+
+    /** A Fita that answers when the test lets it, and counts how many requests are with it. */
+    final class SlowFita {
+        final AtomicInteger now = new AtomicInteger();
+        final AtomicInteger most = new AtomicInteger();
+        final Semaphore answers = new Semaphore(0);
+
+        Lane lane(File dir) {
+            LaneTest.this.lane = new Lane("test", new LaneDir(dir), new Lane.Limits(1, MB, MB, MB, 0, 4), items -> items.get(0), body -> {
+                most.accumulateAndGet(now.incrementAndGet(), Math::max);
+                answers.acquireUninterruptibly();
+                now.decrementAndGet();
+                sent.add(text(body));
+                return result;
+            }, new Lane.Watcher() {
+                @Override
+                public void refused(int status, String code) {}
+
+                @Override
+                public void dropped(int count) {
+                    dropped.addAndGet(count);
+                }
+            }, device);
+            return LaneTest.this.lane;
+        }
+    }
+
+    @Test
+    void aBurstGoesFourAtATimeAndEachOneOnce() throws Exception {
+        SlowFita fita = new SlowFita();
+        Lane l = fita.lane(new File(tmp, "queue"));
+        for (int i = 0; i < 30; i++) l.push(bytes("e" + i), 3);
+        assertTrue(eventually(() -> fita.now.get() == 4), "requests at once: " + fita.now.get());
+        Thread.sleep(100);
+        assertEquals(4, fita.most.get());
+        fita.answers.release(100);
+        assertTrue(flush(l, 5000));
+        assertEquals(30, sent.size());
+        assertEquals(30, new HashSet<>(sent).size());
+        assertEquals(4, fita.most.get());
+    }
+
+    @Test
+    void afterAFailureASingleRequestTriesAgain() throws Exception {
+        SlowFita fita = new SlowFita();
+        Lane l = fita.lane(new File(tmp, "queue"));
+        result = Transport.RETRY;
+        for (int i = 0; i < 8; i++) l.push(bytes("e" + i), 3);
+        assertTrue(eventually(() -> fita.now.get() == 4));
+        fita.answers.release(4);
+        // the four that failed together count as one failure: the wait is the first one, of about a second
+        assertTrue(eventually(() -> sent.size() == 4 && fita.now.get() == 1), "with Fita again: " + fita.now.get());
+        Thread.sleep(200);
+        assertEquals(1, fita.now.get());
+        assertEquals(4, sent.size());
+        result = Transport.SENT;
+        fita.answers.release(100);
+        assertTrue(flush(l, 5000));
+        assertEquals(12, sent.size());
+        assertEquals(0, dropped.get());
+    }
+
+    @Test
+    void whatWasSavedBeforeTheQueueReadsItsFolderGoesOnce() throws Exception {
+        // the app that closes on launch saves the error before the queue's thread has read what was left
+        File dir = new File(tmp, "queue");
+        CountDownLatch read = new CountDownLatch(1);
+        Device slow = new Device(new Fakes.FakePlatform(null) {
+            @Override
+            public void senderThread() {
+                try {
+                    read.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        lane = new Lane("test", new LaneDir(dir), new Lane.Limits(1, MB, MB, MB, 0, 4), items -> items.get(0), body -> {
+            sent.add(text(body));
+            sleep(200); // time for a second copy, if there were one, to leave along with it
+            return Transport.SENT;
+        }, null, slow);
+        lane.push(bytes("crash"), 3);
+        lane.persistNow();
+        read.countDown();
+        assertTrue(flush(lane, 5000));
+        assertEquals(Collections.singletonList("crash"), new ArrayList<>(sent));
     }
 }

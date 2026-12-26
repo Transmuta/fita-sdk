@@ -7,16 +7,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import sh.fita.android.ContractFile;
 import sh.fita.android.LocalServer;
 
 /** The interceptor in a real OkHttp, against a server on the machine itself. */
@@ -63,14 +68,42 @@ class FitaInterceptorTest {
     @Test
     void aWildcardDomainMatchesWhatIsBelowItAndNothingElse() {
         FitaInterceptor i = new FitaInterceptor(List.of("*.shop.com", "API.example.com", "*", ""));
-        assertTrue(i.allowed("api.shop.com"));
-        assertTrue(i.allowed("a.b.shop.com"));
-        assertFalse(i.allowed("shop.com"));
-        assertFalse(i.allowed("myshop.com"));
-        assertTrue(i.allowed("api.example.com"));
-        assertFalse(i.allowed("in-br.fita.sh"));
-        assertFalse(new FitaInterceptor().allowed("api.shop.com"));
-        assertFalse(i.allowed(null));
+        assertTrue(i.allowed(url("https://api.shop.com/")));
+        assertTrue(i.allowed(url("https://a.b.shop.com/")));
+        assertFalse(i.allowed(url("https://shop.com/")));
+        assertFalse(i.allowed(url("https://myshop.com/")));
+        assertTrue(i.allowed(url("https://api.example.com/")));
+        assertFalse(i.allowed(url("https://in-br.fita.sh/")));
+        assertFalse(new FitaInterceptor().allowed(url("https://api.shop.com/")));
+    }
+
+    static HttpUrl url(String url) {
+        return HttpUrl.get(url);
+    }
+
+    /** contract/targets.json, whose rule is the server's: here, {@code *} is not a target (nor in the other SDKs of a device). */
+    @Test
+    @SuppressWarnings("unchecked")
+    void theTargetsAreTheContracts() throws Exception {
+        int ran = 0;
+        for (Map<String, Object> c : (List<Map<String, Object>>) ContractFile.read("targets.json").get("cases")) {
+            List<Object> targets = new ArrayList<>();
+            for (Object t : (List<Object>) c.get("targets")) targets.add(t instanceof Map ? Pattern.compile((String) ((Map<String, Object>) t).get("regex")) : t);
+            if (targets.contains("*")) continue;
+            ran++;
+            assertEquals(c.get("expected"), new FitaInterceptor(targets).allowed(url((String) c.get("url"))), (String) c.get("name"));
+        }
+        assertTrue(ran >= 20, "cases: " + ran);
+    }
+
+    @Test
+    void theOddAddressesOfADevice() {
+        // the emulator's host, by address and port, and an expression of the app that never ends
+        FitaInterceptor i = new FitaInterceptor(Arrays.asList("10.0.2.2:3000", "[::1]", Pattern.compile("(a|aa)+$"), null, 7));
+        assertTrue(i.allowed(url("http://10.0.2.2:3000/x")));
+        assertFalse(i.allowed(url("http://10.0.2.2:3001/x")));
+        assertTrue(i.allowed(url("http://[::1]:8080/x")));
+        assertFalse(i.allowed(url("https://other.site/" + "a".repeat(5000) + "!")));
     }
 
     /** The device's mark, from the contract: by it, Fita knows that the server's request is a root. */

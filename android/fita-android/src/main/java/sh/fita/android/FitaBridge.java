@@ -7,7 +7,7 @@ import java.util.Map;
 
 /**
  * For Fita's own packages that run on top of this one (the Flutter one, the React Native one,
- * {@code fita-android-ndk}), and not for the app.
+ * {@code fita-android-timber}, {@code fita-android-ndk}), and not for the app.
  *
  * <p>Those SDKs send Analytics, logs, errors and flags their own way. From here, they only want what cannot be
  * caught from outside Android: the error that takes the process down in the Java part of the app and the
@@ -37,6 +37,23 @@ public final class FitaBridge {
         } catch (Throwable e) {
             // never takes the app down
         }
+    }
+
+    // ----- for sh.fita:fita-android-timber -----
+
+    /** Would a log at this level leave? Then its text is worth writing. */
+    public static boolean logs(String level) {
+        Client c = Fita.current();
+        return c == null || c.logs(level);
+    }
+
+    /**
+     * An argument of a log's text, before it becomes one: a copy of a map, a list or an array without what never leaves
+     * the app. In the text, the end of a value with a comma could no longer be told.
+     */
+    public static Object clean(Object argument) {
+        Client c = Fita.current();
+        return c == null ? argument : c.clean(argument);
     }
 
     // ----- for sh.fita:fita-android-ndk -----

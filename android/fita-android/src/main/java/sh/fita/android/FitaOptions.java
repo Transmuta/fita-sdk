@@ -1,6 +1,10 @@
 package sh.fita.android;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * The configuration for {@link Fita#init(android.content.Context, FitaOptions)}. Only the key is required.
@@ -34,7 +38,12 @@ public final class FitaOptions {
     RedactOptions redact;
     BeforeSend beforeSend;
     Boolean enabled;
-    long bufferBytes;
+    Long bufferBytes;
+    BatchOptions batch;
+    Integer burstMax;
+    Long burstPeriodMs;
+    final List<Object> ignoreErrors = new ArrayList<>();
+    final List<String> keepProperties = new ArrayList<>();
     // set by FitaBridge: only crashes and ANRs, without Analytics, flags or screens
     boolean hybrid;
 
@@ -125,6 +134,53 @@ public final class FitaOptions {
     /** The cap on what waits on the device while offline, in bytes. Default: 5 MB. */
     public FitaOptions bufferBytes(long bytes) {
         this.bufferBytes = bytes;
+        return this;
+    }
+
+    /** When what is collected leaves: the interval, the items and the bytes. Default: 1 s, 100 items or 60 KB. */
+    public FitaOptions batch(BatchOptions batch) {
+        this.batch = batch;
+        return this;
+    }
+
+    /**
+     * The burst cap on logs: at most {@code max} logs within {@code periodMillis}; the ones over it are dropped, and a
+     * log of the SDK says how many. {@code warn} and {@code error} count apart. Default: 10,000 per 5 s.
+     */
+    public FitaOptions burst(int max, long periodMillis) {
+        this.burstMax = max;
+        this.burstPeriodMs = periodMillis;
+        return this;
+    }
+
+    /** {@code false} turns off the burst cap on logs. */
+    public FitaOptions burst(boolean on) {
+        this.burstMax = on ? null : 0;
+        this.burstPeriodMs = null;
+        return this;
+    }
+
+    /**
+     * Errors that never go to Fita, by a piece of the message or of {@code Type: message}
+     * ({@code "SocketTimeoutException"}), letter case included. Only the error itself is compared, not its causes. With
+     * R8, the type of an error of the app has another name: prefer the message.
+     */
+    public FitaOptions ignoreErrors(String... texts) {
+        if (texts != null) ignoreErrors.addAll(Arrays.asList(texts));
+        return this;
+    }
+
+    /** Errors that never go to Fita, by an expression over the message or over {@code Type: message}. */
+    public FitaOptions ignoreErrors(Pattern... expressions) {
+        if (expressions != null) ignoreErrors.addAll(Arrays.asList(expressions));
+        return this;
+    }
+
+    /**
+     * The user's properties Fita keeps and shows on the person's page. The others only decide flags. Default: none.
+     */
+    public FitaOptions keepProperties(String... names) {
+        if (names != null) keepProperties.addAll(Arrays.asList(names));
         return this;
     }
 }

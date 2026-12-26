@@ -18,7 +18,7 @@ final class Fakes {
     private Fakes() {}
 
     /** A device: the folder is a temporary one, and Logcat, a list. */
-    static final class FakePlatform implements Platform {
+    static class FakePlatform implements Platform {
         final File dir;
         final List<String> printed = Collections.synchronizedList(new ArrayList<String>());
 

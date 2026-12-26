@@ -20,13 +20,9 @@ final class Analytics {
         this.visit = visit;
     }
 
-    /** {@code email} and {@code company} as the app passed them, or {@code null}. */
-    void identify(Object email, Object company) {
-        Map<String, Object> traits = new LinkedHashMap<>();
-        if (email != null) traits.put("email", email);
-        if (company != null) traits.put("company", company);
+    void identify(Person person) {
         Map<String, Object> e = item("identify");
-        e.put("traits", traits);
+        e.put("traits", person.kept(config.keepProperties));
         send(e, 2);
     }
 
@@ -82,7 +78,7 @@ final class Analytics {
     private void send(Map<String, Object> e, int priority) {
         if (!visit.consented()) return;
         visit.touch();
-        Scope.Person person = scope.person();
+        Person person = scope.person();
         if (person != null) e.put("person_id", person.id);
         e.put("visitor_id", visit.visitorId());
         e.put("session_id", visit.sessionId());
@@ -91,6 +87,6 @@ final class Analytics {
         e.put("device", "app");
         String screen = scope.screen();
         if (screen != null && !e.containsKey("path")) e.put("path", screen);
-        outbox.send(lane, "event", e, priority, Json::writeBytes);
+        outbox.send(lane, "event", e, priority, outbox::fit);
     }
 }

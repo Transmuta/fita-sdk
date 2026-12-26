@@ -3,6 +3,7 @@
 package usage
 
 import android.app.Application
+import sh.fita.android.BatchOptions
 import sh.fita.android.Fita
 import sh.fita.android.FitaOptions
 import sh.fita.android.RedactOptions
@@ -22,7 +23,12 @@ class OtherApp : Application() {
             FitaOptions()
                 .key("fita_br_pub_test1234567890")
                 .consent("pending")
-                .redact(RedactOptions().allow("discard").patterns(false))
+                .redact(RedactOptions().fields("email").patterns(false))
+                .batch(BatchOptions().intervalMillis(5000).maxItems(50).maxBytes(30_000))
+                .burst(1000, 5000)
+                .ignoreErrors("Canceled")
+                .ignoreErrors(Regex("^HTTP 40[14]").toPattern())
+                .keepProperties("plan")
                 .beforeSend { item -> if (item["type"] == "log") item else null },
         )
     }
@@ -30,11 +36,13 @@ class OtherApp : Application() {
 
 fun use(id: String, email: String, error: Exception) {
     Fita.identify(id, mapOf("email" to email, "company" to "Shop X"))
+    Fita.identify(4932, mapOf("properties" to mapOf("plan" to "pro", "seats" to 3)))
     if (Fita.flag("free-shipping", false)) println("free shipping")
     val layout: String = Fita.variant("cart-layout", "old")
     Fita.track("purchased", mapOf("revenue" to 129.9, "order" to 88231))
     Fita.info("charging", mapOf("order" to 88231, "layout" to layout))
     Fita.warn("no fields")
+    Fita.error("payment failed", error)
     val event: String? = Fita.captureError(error, mapOf("order" to 88231))
     println(event)
     Fita.screen("checkout")

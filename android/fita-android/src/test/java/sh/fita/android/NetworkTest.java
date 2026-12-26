@@ -158,6 +158,7 @@ class NetworkTest {
             seen.append(other.printedText());
         }
         for (Thread t : Thread.getAllStackTraces().keySet()) seen.append(t.getName());
+        c.close(0); // what was being written finishes: a file does not change its name in the middle of the walk
         int files = 0;
         try (Stream<Path> all = Files.walk(device.dir.toPath())) {
             for (Path f : all.filter(Files::isRegularFile).toList()) {

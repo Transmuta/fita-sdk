@@ -21,6 +21,7 @@ final class Capture {
     private final Lane lane;
     private final Scope scope;
     private final Device device;
+    private final IdentityMemory<String> sent = new IdentityMemory<>();
     private volatile String symbolsId; // null before the first read; empty when the app has none
 
     Capture(Config config, Outbox outbox, Lane lane, Scope scope, Device device) {
@@ -33,10 +34,16 @@ final class Capture {
 
     /**
      * Sends the error and returns the event id. {@code mechanism} says what caught it, and {@code handled},
-     * whether the app handled it.
+     * whether the app handled it. One that was already sent is not sent again: the id is the earlier one. When nobody
+     * handled it, one whose cause was already sent is not either (the app reported it, and threw it again inside
+     * another). One the app chose to ignore gives {@code null}.
      */
     String send(Throwable error, Map<String, ?> fields, boolean handled, String mechanism) {
+        String before = error == null ? null : handled ? sent.get(error) : sent.ofChain(error);
+        if (before != null) return before;
+        if (error != null && config.ignored.matches(error)) return null;
         String id = Errors.eventId();
+        if (error != null) sent.put(error, id);
         List<Map<String, Object>> values = Errors.exceptionValues(error);
         Map<String, Object> how = new LinkedHashMap<>();
         how.put("type", mechanism);
@@ -51,13 +58,23 @@ final class Capture {
         event.put("environment", config.env);
         event.put("exception", exception(values));
         event.put("tags", scope.tags());
-        event.put("extra", Text.fields(fields));
+        event.put("extra", extra(error, fields));
         event.put("contexts", device.contexts());
         event.put("sdk", Errors.sdk());
         if (config.release != null) event.put("release", config.release);
         scope.putUser(event);
         enqueue(event, mapping());
         return id;
+    }
+
+    // the app's fields and, under them, what the error says besides its message
+    private static Map<String, Object> extra(Throwable error, Map<String, ?> fields) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (error != null) {
+            for (Map.Entry<String, Object> e : ErrorDetails.of(error).entrySet()) out.put("error." + e.getKey(), e.getValue());
+        }
+        out.putAll(Text.fields(fields));
+        return out;
     }
 
     /**

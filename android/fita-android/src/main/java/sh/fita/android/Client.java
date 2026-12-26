@@ -53,6 +53,7 @@ final class Client {
     private Lanes lanes;
     // this one still works after close, with the last response that arrived: it does not depend on config
     private volatile Flags flags;
+    private volatile boolean closing;
 
     Client(Platform platform, Transport transport) {
         this.device = new Device(platform);
@@ -75,20 +76,20 @@ final class Client {
         initialized = true;
         Config c = Config.read(o, device, guard);
         if (c == null) return false;
-        root = device.dir();
+        device.onDisk(() -> root = device.dir()); // Android looks at the disk to answer
         Store store = new Store(root);
         scope = new Scope(c, device, guard);
         visit = new Visit(store, c.consented);
         outbox = new Outbox(c, guard);
         lanes = new Lanes(c, root, transport, guard, device);
-        logs = new Logs(c, outbox, lanes.logs, scope);
+        logs = new Logs(c, outbox, lanes.logs, scope, guard);
         capture = new Capture(c, outbox, lanes.errors, scope, device);
         analytics = new Analytics(c, outbox, lanes.events, scope, visit);
         flags = new Flags(c, transport, guard, device, store, visit, scope, analytics);
         config = c;
         device.onDisk(visit::load);
         lanes.start();
-        if (!c.hybrid) flags.load(false);
+        if (!c.hybrid) flags.load();
         return true;
     }
 
@@ -100,7 +101,11 @@ final class Client {
     }
 
     boolean flush(long timeoutMs) {
-        return guard.call("flush", false, () -> config != null && lanes.flush(timeoutMs));
+        return guard.call("flush", false, () -> {
+            if (config == null) return false;
+            logs.sayDropped();
+            return lanes.flush(timeoutMs);
+        });
     }
 
     synchronized boolean close(long timeoutMs) {
@@ -147,6 +152,7 @@ final class Client {
     void background() {
         run("background", () -> {
             visit.touch();
+            logs.sayDropped();
             device.onDisk(() -> {
                 visit.save();
                 lanes.persist();
@@ -168,12 +174,22 @@ final class Client {
         if (error == null) return;
         run("uncaught", () -> {
             capture.send(error, null, false, "UncaughtExceptionHandler");
+            logs.sayDropped();
             device.onDisk(lanes::lastWords);
         });
     }
 
+    /**
+     * The app is closing with an error nobody handled. Android may hold the main thread for as long as the "keeps
+     * stopping" dialog is on the screen, and that is not a hang.
+     */
+    void closing(boolean now) {
+        closing = now;
+    }
+
     /** The main thread blocked (the ANR watchdog): sent as an unhandled error, without closing the app. */
     void anr(Throwable error) {
+        if (closing) return;
         run("anr", () -> capture.send(error, null, false, "ANR"));
     }
 
@@ -189,29 +205,18 @@ final class Client {
     }
 
     String captureError(Throwable error, Map<String, ?> fields) {
-        if (config == null || error == null) return null;
+        if (config == null) return null;
         return guard.call("captureError", null, () -> capture.send(error, fields, true, "generic"));
     }
 
     void identify(String id, Map<String, ?> traits) {
-        if (id == null || id.isEmpty()) return;
         run("identify", () -> {
-            Object email = trait(traits, "email");
-            Object company = trait(traits, "company");
-            boolean another = scope.identify(new Scope.Person(id, email instanceof String ? (String) email : null,
-                    company instanceof String ? (String) company : null));
-            analytics.identify(email, company);
-            if (another) flags.load(true);
+            Person person = Person.of(id, traits);
+            if (person == null) return;
+            Person before = scope.identify(person);
+            analytics.identify(person);
+            if (!Person.sameFlags(before, person)) flags.reload();
         });
-    }
-
-    // the map belongs to the app, and may break: the user still counts, without what cannot be read
-    private static Object trait(Map<String, ?> traits, String name) {
-        try {
-            return traits != null ? traits.get(name) : null;
-        } catch (Throwable e) {
-            return null;
-        }
     }
 
     void track(String event, Map<String, ?> properties) {
@@ -274,6 +279,20 @@ final class Client {
      */
     void scope(String userId, Map<String, String> seen, String screenName) {
         run("scope", () -> scope.replace(userId, seen, screenName));
+    }
+
+    /** Would a log at this level leave? */
+    boolean logs(String level) {
+        Config c = config;
+        Integer priority = Logs.LEVELS.get(level);
+        return c != null && priority != null && priority >= c.minLevel;
+    }
+
+    /** The object an app logger is about to write in a text, without what never leaves. */
+    Object clean(Object v) {
+        Config c = config;
+        if (c == null || v == null || !(v instanceof Map || v instanceof Iterable || v.getClass().isArray())) return v;
+        return guard.call("clean", v, () -> Redact.redact(v, c.policy));
     }
 
     /** The folder of the crash records, or {@code null} with the SDK off or with nowhere to write. */

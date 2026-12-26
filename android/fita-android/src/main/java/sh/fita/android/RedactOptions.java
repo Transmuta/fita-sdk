@@ -8,9 +8,10 @@ import java.util.regex.Pattern;
 /**
  * What else to hide, and what to release.
  *
- * <p>Passwords, tokens, keys, {@code authorization} and cookies never leave the app, with no option to release
- * them. CPF, CNPJ and card are hidden by default: {@link #allow(String...)} releases an exact field name, and
- * {@link #patterns(boolean) patterns(false)} turns off the search by format in text.
+ * <p>Passwords, tokens, keys, {@code authorization}, cookies, CPF, CNPJ and card are hidden by the field name.
+ * {@link #allow(String...)} releases an exact name, and {@link #patterns(boolean) patterns(false)} turns off the
+ * search for documents by format in text. {@code Bearer …} and a JWT never leave the app, with no option to release
+ * them.
  */
 public final class RedactOptions {
     final List<String> fields = new ArrayList<>();
@@ -33,7 +34,10 @@ public final class RedactOptions {
         return this;
     }
 
-    /** Releases an exact name from those hidden by default (CPF, card…). Credentials cannot be released. */
+    /**
+     * Lets the fields with one of these exact names through (ignoring case, hyphens and underscores). For a
+     * credential's name ({@code token_count}), the SDK warns once: the value goes to Fita in the clear.
+     */
     public RedactOptions allow(String... names) {
         if (names != null) allow.addAll(Arrays.asList(names));
         return this;

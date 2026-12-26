@@ -20,6 +20,8 @@ android {
 }
 
 dependencies {
+    // only to read the contract in the tests: the package itself does not depend on the main one
+    testImplementation(project(":fita-android"))
     api("com.squareup.okhttp3:okhttp:$okhttpVersion")
 }
 

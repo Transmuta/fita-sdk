@@ -1,9 +1,11 @@
 package sh.fita.android;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,13 +19,16 @@ import java.util.UUID;
  *
  * <p>The stack goes from the oldest frame to the newest, and the last one is where it broke (the opposite of
  * Java's order). The chain of causes ({@code getCause()}) goes from the deepest cause to the error the app saw,
- * which comes last. A Java stack only has class, method, file and line: no variables and no source code.
+ * which comes last; the errors each one gathers ({@link #inner}) go right before it. A Java stack only has class,
+ * method, file and line: no variables and no source code.
  */
 final class Errors {
     private Errors() {}
 
     private static final int MAX_FRAMES = 50;
     private static final int MAX_CAUSES = 5;
+    private static final int MAX_VALUES = 10; // with the errors inside
+    private static final String NOTHING = "No error was given";
 
     // the packages that are not the app's: Java, Android, Kotlin and the SDK itself
     private static final String[] LIBRARY = {
@@ -39,7 +44,7 @@ final class Errors {
     }
 
     /** The type name without the package, as Sentry shows it ({@code IllegalStateException}). */
-    private static String typeName(Throwable t) {
+    static String typeName(Throwable t) {
         String name = t.getClass().getName();
         int dot = name.lastIndexOf('.');
         return dot >= 0 ? name.substring(dot + 1) : name;
@@ -51,7 +56,7 @@ final class Errors {
         return dot >= 0 ? name.substring(0, dot) : "";
     }
 
-    private static String message(Throwable t) {
+    static String message(Throwable t) {
         try {
             String m = t.getMessage();
             return m == null ? "" : m;
@@ -104,7 +109,8 @@ final class Errors {
     private static Map<String, Object> one(Throwable t) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("type", typeName(t));
-        value.put("value", message(t));
+        String m = message(t);
+        value.put("value", m.isEmpty() ? innerMessages(t) : m);
         String pkg = packageName(t);
         if (!pkg.isEmpty()) value.put("module", pkg);
         List<Map<String, Object>> stack = frames(t);
@@ -116,7 +122,7 @@ final class Errors {
         return value;
     }
 
-    private static Throwable cause(Throwable t) {
+    static Throwable cause(Throwable t) {
         try {
             return t.getCause();
         } catch (Throwable e) {
@@ -124,25 +130,92 @@ final class Errors {
         }
     }
 
-    /** The error's chain, from the deepest cause up to it, in Sentry's {@code exception.values} format. */
-    static List<Map<String, Object>> exceptionValues(Throwable error) {
-        List<Map<String, Object>> chain = new ArrayList<>();
-        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        Throwable current = error;
-        while (current != null && chain.size() < MAX_CAUSES && seen.add(current)) {
-            chain.add(one(current));
-            current = cause(current);
+    /**
+     * The errors gathered in this one, the nearest Java has to a group: the suppressed ones ({@code getSuppressed()}:
+     * the {@code close()} that failed too in a try-with-resources, the other tasks of a coroutine scope) and the next
+     * ones of an {@code SQLException}. The error itself stays the last of the event, and is what groups it.
+     */
+    @SuppressWarnings("ReferenceEquality") // an error that is its own next one: the same object
+    static List<Throwable> inner(Throwable t) {
+        List<Throwable> out = new ArrayList<>();
+        try {
+            for (Throwable s : t.getSuppressed()) if (out.size() < MAX_VALUES && s != null && !isNote(s)) out.add(s);
+        } catch (Throwable e) {
+            // the app's error cannot be read: without them
         }
-        Collections.reverse(chain);
-        return chain;
+        SQLException next = t instanceof SQLException ? ((SQLException) t).getNextException() : null;
+        while (next != null && next != t && !out.contains(next) && out.size() < MAX_VALUES) {
+            out.add(next);
+            next = next.getNextException();
+        }
+        return out;
     }
 
-    /** An error that is a field of a log or of an event: the type, the message and the stack. */
+    // The coroutines hang on an error one that only says where it passed, without a message and without a stack. By what
+    // it lacks, and not by its class: R8 changes the name.
+    private static boolean isNote(Throwable t) {
+        return message(t).isEmpty() && trace(t).length == 0;
+    }
+
+    // a group without a message of its own says those of the errors inside
+    private static String innerMessages(Throwable t) {
+        Set<String> said = new LinkedHashSet<>();
+        for (Throwable inner : inner(t)) {
+            String m = message(inner);
+            if (!m.isEmpty() && said.size() < 3) said.add(m);
+        }
+        StringBuilder out = new StringBuilder();
+        for (String m : said) out.append(out.length() > 0 ? "; " : "").append(m);
+        return out.toString();
+    }
+
+    /** The error and its causes, from the error to the deepest, up to {@code max}. A cycle of causes stops here. */
+    static List<Throwable> chain(Throwable error, int max) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Throwable> out = new ArrayList<>();
+        for (Throwable t = error; t != null && out.size() < max && seen.add(t); t = cause(t)) out.add(t);
+        return out;
+    }
+
+    /** The error's chain, from the deepest cause up to it, in Sentry's {@code exception.values} format. */
+    static List<Map<String, Object>> exceptionValues(Throwable error) {
+        List<Map<String, Object>> values = new ArrayList<>();
+        if (error == null) {
+            // captureError(null): an event without an exception would be a blank error in Fita
+            Map<String, Object> value = new LinkedHashMap<>();
+            value.put("type", "Error");
+            value.put("value", NOTHING + " (null)");
+            values.add(value);
+            return values;
+        }
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable t : chain(error, MAX_CAUSES)) {
+            if (values.size() < MAX_VALUES && seen.add(t)) values.add(one(t));
+            for (Throwable inner : inner(t)) if (values.size() < MAX_VALUES && seen.add(inner)) values.add(one(inner));
+        }
+        Collections.reverse(values);
+        return values;
+    }
+
+    /**
+     * An error that is a field of a log or of an event: what it is, its details, what caused it and the errors inside.
+     */
     static Map<String, Object> field(Throwable t) {
+        return field(t, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private static Map<String, Object> field(Throwable t, Set<Throwable> seen) {
+        seen.add(t);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("name", typeName(t));
         out.put("message", message(t));
         out.put("stack", stackText(t));
+        out.putAll(ErrorDetails.own(t));
+        Throwable cause = cause(t);
+        if (cause != null && seen.size() < MAX_VALUES && !seen.contains(cause)) out.put("cause", field(cause, seen));
+        List<Object> errors = new ArrayList<>();
+        for (Throwable inner : inner(t)) if (seen.size() < MAX_VALUES && !seen.contains(inner)) errors.add(field(inner, seen));
+        if (!errors.isEmpty()) out.put("errors", errors);
         return out;
     }
 

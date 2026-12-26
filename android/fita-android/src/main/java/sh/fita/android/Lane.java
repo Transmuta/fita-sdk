@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * A send queue, kept on the device: logs, errors or events, each with its own folder ({@link LaneDir}).
  *
- * <p>An item arrives in memory and, every 1 s (or 500 items, or 1 MB, whichever comes first), the batch becomes
+ * <p>An item arrives in memory and, every 1 s (or 100 items, or 60 KB, whichever comes first), the batch becomes
  * a file in the queue's folder, already in the format it is sent in. Only then does the batch leave through the
  * network; the file is deleted when Fita confirms, or when Fita rejects it (a 4xx is not repeated). Offline,
  * the files wait, and sending is tried again after 1 s, 2 s, 4 s… up to 5 min, honoring {@code Retry-After}; if
@@ -15,6 +15,9 @@ import java.util.List;
  * <p>The folder has a cap: when full, the lowest priority batch goes first ({@code debug}, then {@code info}),
  * from oldest to newest; errors have a folder of their own and are the last to go. Memory has a cap too, with
  * the same order. Each queue sends on a daemon thread, which does not keep the process open.
+ *
+ * <p>The errors' queue has one request per error, and up to {@code parallel} threads: the ones besides the first
+ * come when all are busy, and end when there is nothing left. After a failure, a single request tries again.
  */
 final class Lane {
     /** Sends a body that is ready. Never throws. */
@@ -43,13 +46,15 @@ final class Lane {
         final long memory;
         final long disk;
         final long intervalNanos;
+        final int parallel; // requests at once
 
-        Limits(int items, int bytes, long memory, long disk, long intervalMillis) {
+        Limits(int items, int bytes, long memory, long disk, long intervalMillis, int parallel) {
             this.items = items;
             this.bytes = bytes;
             this.memory = memory;
             this.disk = disk;
             this.intervalNanos = intervalMillis * 1_000_000;
+            this.parallel = parallel;
         }
     }
 
@@ -80,7 +85,7 @@ final class Lane {
     private final List<LaneDir.Batch> batches = new ArrayList<>();
     private long diskBytes;
     private boolean loaded;
-    private boolean sending;
+    private int sending; // requests that have not come back
     private int persisting; // batches taken from memory that are not in the device's queue yet
     private boolean closed;
     private double backoff;
@@ -88,6 +93,8 @@ final class Lane {
     private Long due; // when what is in memory becomes a batch; null = nothing in memory
     private int failures;
     private Thread thread;
+    private boolean idle; // the first thread is waiting for something to do
+    private int extra; // the threads besides the first one
 
     Lane(String name, LaneDir dir, Limits limits, Joiner joiner, Sender sender, Watcher watcher, Device device) {
         this.name = name;
@@ -108,6 +115,11 @@ final class Lane {
 
     /** One more item, already in JSON. {@code priority}: 0 debug, 1 info, 2 warning, 3 error. */
     void push(byte[] data, int priority) {
+        if (data.length > limits.memory) {
+            // it would push out everything that is waiting, and Fita would not take it
+            report(1);
+            return;
+        }
         int dropped = 0;
         synchronized (lock) {
             if (closed) return;
@@ -170,7 +182,7 @@ final class Lane {
 
     // called with the lock: there is still something to send (or what was left from last time has not been read yet)
     private boolean busy() {
-        return !items.isEmpty() || persisting > 0 || !batches.isEmpty() || sending || (dir.exists() && !loaded);
+        return !items.isEmpty() || persisting > 0 || !batches.isEmpty() || (dir.exists() && !loaded);
     }
 
     /** Saves on the device, now, what is in memory (the app went to the background, or is about to close). */
@@ -238,16 +250,13 @@ final class Lane {
         return dropped;
     }
 
-    // Folder full: the lowest priority batch goes, from oldest to newest, except the one being sent now. Called
+    // Folder full: the lowest priority batch goes, from oldest to newest, except those being sent now. Called
     // with the lock.
     private int shedDisk() {
         int dropped = 0;
         while (diskBytes > limits.disk && batches.size() > 1) {
             LaneDir.Batch victim = null;
-            for (int i = sending ? 1 : 0; i < batches.size(); i++) {
-                LaneDir.Batch b = batches.get(i);
-                if (victim == null || b.priority < victim.priority) victim = b;
-            }
+            for (LaneDir.Batch b : batches) if (!b.flying && (victim == null || b.priority < victim.priority)) victim = b;
             if (victim == null) break;
             remove(victim);
             dropped += victim.count;
@@ -263,8 +272,50 @@ final class Lane {
 
     // called with the lock
     private void ensureThread() {
-        if (closed || (thread != null && thread.isAlive())) return;
-        thread = Threads.start(this::run, "fita-" + name);
+        if (closed) return;
+        if (thread == null || !thread.isAlive()) {
+            idle = false;
+            thread = Threads.start(this::run, "fita-" + name);
+        } else if (!idle) {
+            help();
+        }
+    }
+
+    // called with the lock: one more thread, if there is something it could do now
+    private void help() {
+        if (closed || !loaded || extra >= limits.parallel - 1 || !hasWork(System.nanoTime())) return;
+        extra++;
+        if (Threads.start(this::helper, "fita-" + name) == null) extra--;
+    }
+
+    private void helper() {
+        try {
+            device.senderThread();
+            work(false);
+        } finally {
+            synchronized (lock) {
+                extra--;
+                lock.notifyAll();
+            }
+        }
+    }
+
+    // called with the lock
+    private boolean hasWork(long now) {
+        return isDue(now) || nextToSend(now) != null;
+    }
+
+    // called with the lock: does what is in memory become a batch now?
+    private boolean isDue(long now) {
+        return !items.isEmpty() && (closed || (due != null && now - due >= 0));
+    }
+
+    // called with the lock: the oldest batch nobody is sending. Null too during the backoff and with as many requests as
+    // there can be, a single one after a failure
+    private LaneDir.Batch nextToSend(long now) {
+        if ((wakeAt != 0 && now - wakeAt < 0) || sending >= (backoff > 0 ? 1 : limits.parallel)) return null;
+        for (LaneDir.Batch b : batches) if (!b.flying) return b;
+        return null;
     }
 
     // called with the lock
@@ -325,14 +376,24 @@ final class Lane {
         }
         int dropped;
         synchronized (lock) {
-            batches.addAll(found);
+            for (LaneDir.Batch b : found) {
+                // one saved since the app opened (it closed on launch) is already here: read again, it would go twice
+                if (isKnown(b)) continue;
+                batches.add(b);
+                diskBytes += b.size;
+            }
             LaneDir.sort(batches);
-            for (LaneDir.Batch b : found) diskBytes += b.size;
             dropped = shedDisk();
             loaded = true;
             lock.notifyAll();
         }
         report(dropped);
+    }
+
+    // called with the lock
+    private boolean isKnown(LaneDir.Batch found) {
+        for (LaneDir.Batch b : batches) if (b.isSameFile(found)) return true;
+        return false;
     }
 
     private void run() {
@@ -342,45 +403,57 @@ final class Lane {
             first = !loaded;
         }
         if (first) load();
+        work(true);
+    }
+
+    /** What each thread does: saves what is due and sends. The first one waits for more; the others end. */
+    private void work(boolean first) {
         while (true) {
             List<Item> toPersist = null;
             LaneDir.Batch next = null;
+            int seen;
             synchronized (lock) {
                 while (true) {
                     long now = System.nanoTime();
-                    if (!items.isEmpty() && (closed || (due != null && now >= due))) {
+                    if (isDue(now)) {
                         toPersist = take();
                         persisting++;
                         break;
                     }
-                    if (closed && items.isEmpty()) {
-                        thread = null;
+                    if (closed) {
+                        if (first) thread = null;
                         lock.notifyAll();
                         return;
                     }
-                    if (!batches.isEmpty() && (wakeAt == 0 || now >= wakeAt)) {
-                        next = batches.get(0);
-                        sending = true;
+                    next = nextToSend(now);
+                    if (next != null) {
+                        next.flying = true;
+                        sending++;
                         break;
                     }
+                    if (!first) return;
                     long wait = IDLE_NANOS;
                     if (!items.isEmpty() && due != null) wait = Math.min(wait, due - now);
-                    if (!batches.isEmpty()) wait = Math.min(wait, wakeAt - now);
+                    if (!batches.isEmpty() && wakeAt != 0 && wakeAt - now > 0) wait = Math.min(wait, wakeAt - now);
                     lock.notifyAll();
+                    idle = true;
                     try {
                         lock.wait(Clock.waitMillis(wait));
                     } catch (InterruptedException e) {
                         // the thread is ours: carry on
                     }
+                    idle = false;
                 }
+                seen = failures;
+                help();
             }
             if (toPersist != null) persist(toPersist);
-            else deliver(next);
+            else deliver(next, seen);
         }
     }
 
-    /** Sends a batch and settles the queue. */
-    private void deliver(LaneDir.Batch batch) {
+    /** Sends a batch and settles the queue. {@code seen}: the failures there were when the request left. */
+    private void deliver(LaneDir.Batch batch, int seen) {
         Transport.Result result;
         try {
             byte[] body = batch.body();
@@ -392,19 +465,23 @@ final class Lane {
             result = Transport.RETRY;
         }
         synchronized (lock) {
-            sending = false;
-            if (result != null && result.retry) {
-                failures++;
-                backoff = Transport.nextBackoff(backoff);
-                double wait = result.retryAfter >= 0 ? result.retryAfter : backoff;
-                wakeAt = System.nanoTime() + (long) (wait * 1e9);
-                if (wakeAt == 0) wakeAt = 1;
-            } else {
-                if (result != null && result.ok) {
+            sending--;
+            batch.flying = false;
+            boolean retry = result != null && result.retry;
+            if (!retry) remove(batch);
+            // of the requests that were out together, the first failure is the one that counts: the others do not make
+            // the wait longer, and one that got through before it does not end it
+            if (seen == failures) {
+                if (retry) {
+                    failures++;
+                    backoff = Transport.nextBackoff(backoff);
+                    double wait = result.retryAfter >= 0 ? result.retryAfter : backoff;
+                    wakeAt = System.nanoTime() + (long) (wait * 1e9);
+                    if (wakeAt == 0) wakeAt = 1;
+                } else if (result != null && result.ok) {
                     backoff = 0;
                     wakeAt = 0;
                 }
-                remove(batch);
             }
             lock.notifyAll();
         }

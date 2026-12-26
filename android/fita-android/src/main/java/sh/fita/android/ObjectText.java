@@ -6,7 +6,7 @@ package sh.fita.android;
  * JSON in the message, the dump another language wrote.
  *
  * <p>The field name is there, in the middle of the text, and the value is hidden by the same rule as fields
- * ({@link Redact.Policy#isSecretName}). The rule is the one in {@code contract/redact.json}, under
+ * ({@link Redact.Policy#isSecret}). The rule is the one in {@code contract/redact.json}, under
  * {@code objects_about}. It is a single forward pass, with no regular expression: the cost is linear on a text
  * that comes from outside.
  */
@@ -45,6 +45,8 @@ final class ObjectText {
             String mark = quote < 0 ? "" : text.substring(value, quote + 1);
             int end = endOfValue(quote);
             if (end == value) continue;
+            // bare, it may be what cannot be a secret: true, or a count of tokens
+            if (quote < 0 && end > 0 && !policy.isSecret(text.substring(start, i), Redact.bareValue(text.substring(value, end)))) continue;
             if (out == null) out = new StringBuilder(text.length());
             out.append(text, from, value).append(mark).append(Redact.REDACTED);
             // without the closing quote, the text was cut in the middle of the value

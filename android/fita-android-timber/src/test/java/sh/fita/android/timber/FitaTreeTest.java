@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -83,5 +85,43 @@ class FitaTreeTest {
         Timber.e(new RuntimeException("only the error"));
         Map<String, Object> log = fita.logs().get(0);
         assertEquals("only the error", log.get("message"));
+    }
+
+    @Test
+    void anObjectAmongTheArgumentsLosesItsSecretsBeforeItIsText() throws Exception {
+        Map<String, Object> login = new LinkedHashMap<>();
+        login.put("user", "ana");
+        login.put("password", "a, b) c");
+        Timber.i("login %s, order %d, %s", login, 88231, new Object[] {login});
+        assertEquals("login {user=ana, password=[redacted]}, order 88231, [{user=ana, password=[redacted]}]", fita.logs().get(0).get("message"));
+        assertFalse(fita.logs().toString().contains("b) c"));
+        // the app's own object stays as it was
+        assertEquals("a, b) c", login.get("password"));
+    }
+
+    @Test
+    void aLogBelowTheLevelIsNotEvenWritten() throws Exception {
+        fita.close();
+        fita = new Recorder(tmp, "info");
+        AtomicInteger written = new AtomicInteger();
+        Object counts = new Object() {
+            @Override
+            public String toString() {
+                written.incrementAndGet();
+                return "x";
+            }
+        };
+        Timber.d("detail %s", counts);
+        Timber.v("detail %s", counts);
+        assertEquals(0, written.get());
+        Timber.i("info %s", counts);
+        assertEquals(1, written.get());
+        assertEquals(1, fita.logs().size());
+    }
+
+    @Test
+    void anErrorWithNoMessageAtAllStillSaysWhichOne() throws Exception {
+        Timber.e(new NullPointerException());
+        assertEquals("java.lang.NullPointerException", fita.logs().get(0).get("message"));
     }
 }

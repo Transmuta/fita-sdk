@@ -29,20 +29,25 @@ import java.util.regex.Pattern;
  * <p>Every log, error, event and span goes through here before entering the queue. Two layers:
  *
  * <ul>
- *   <li><b>always hidden</b>, with no option to turn it off: passwords, secrets, tokens, API keys, private
- *       keys, credentials, {@code authorization}, cookies and CSRF, by the field name, and, in text,
- *       {@code Bearer …}, a JWT, the value of a URL parameter with a secret name ({@code ?token=…}) and that
- *       of the field of an object the app wrote into the text ({@link ObjectText});
- *   <li><b>hidden by default, the app chooses</b>: CPF, CNPJ, card and CVV, by the field name and by the
- *       format in any text (a card that passes Luhn, a CPF or a CNPJ with the right check digits).
- *       {@code allow} lets an exact name through, and {@code patterns(false)} turns off the search by
- *       format.
+ *   <li><b>credentials</b>: passwords, secrets, tokens, API keys, private keys, {@code authorization}, cookies and
+ *       CSRF, anywhere in the field name; and, in the middle of any text, {@code Bearer …}, a JWT, the value of a URL
+ *       parameter with a secret name ({@code ?token=…}) and that of the field of an object the app wrote into the
+ *       text ({@link ObjectText}). {@code Bearer …} and a JWT have no option that releases them;
+ *   <li><b>personal data</b>: CPF, CNPJ, card and CVV, as a whole word of the field name and by the format in any
+ *       text (a card that passes Luhn, a CPF or a CNPJ with the right check digits). {@code patterns(false)} turns off
+ *       the search by format.
  * </ul>
  *
- * <p>The field name goes through the same search as the text. It is compared ignoring case and without
- * {@code -} and {@code _} ({@code accessToken}, {@code X-Api-Key}, {@code user_password}). And the size is
- * capped: text up to 32,768 characters, 10 levels, 200 fields per object (in a log, not counting those the
- * SDK itself adds) and 100 items per list. The rules are those in {@code contract/redact.json}.
+ * <p>What cannot be a secret stays: {@code true}, {@code false} and a count of tokens ({@code prompt_tokens: 812}).
+ * And {@code allow} lets any exact name through, credentials included, with a warning. The SQL that Android writes
+ * in the message of a database error leaves the text too ({@link SqlText}).
+ *
+ * <p>The field name goes through the same redaction as the text, and the search is linear in its size.
+ *
+ * <p>The name is compared ignoring case and without {@code -} and {@code _} ({@code accessToken},
+ * {@code X-Api-Key}, {@code user_password}). And the size is capped: text up to 32,768 characters, 10
+ * levels, 200 fields per object (in a log, not counting those the SDK itself adds), 100 items per list and 50
+ * thousand objects in all. The rules are those in {@code contract/redact.json}, version 2.
  */
 final class Redact {
     private Redact() {}
@@ -53,14 +58,21 @@ final class Redact {
     static final int MAX_KEYS = 200;
     static final int MAX_ITEMS = 100;
 
-    // The names that never leave: no option removes one of them. "senha" is Portuguese for password.
-    private static final String[] ALWAYS = {
+    // Only for a graph where everything points to everything (the entities of an ORM): within the other limits, a dozen
+    // such objects would already take hundreds of millions of steps, with the app stopped.
+    static final int MAX_OBJECTS = 50_000;
+
+    // The names of credentials, which count anywhere in the field name (accesstoken).
+    private static final String[] CREDENTIALS = {
         "senha", "password", "passwd", "secret", "token", "apikey", "privatekey", "credential",
         "authorization", "cookie", "csrf", "xsrf",
     };
 
-    // The names hidden by default, which the app can release with `allow`. "cartao" is Portuguese for card.
-    private static final String[] BY_DEFAULT = {"cartao", "card", "cvv", "cpf", "cnpj"};
+    // The names of personal data, which count as a whole word of the field name: card_number and cardNumber, and not
+    // discard. "cartao" is Portuguese for card. The last three are the ones people write together.
+    private static final Set<String> PERSONAL = new HashSet<>(Arrays.asList(
+            "cartao", "cartoes", "card", "cards", "cvv", "cvvs", "cpf", "cpfs", "cnpj", "cnpjs",
+            "creditcard", "creditcards", "debitcard", "debitcards", "cardnumber", "cardnumbers"));
 
     private static final Pattern NOT_NAME = Pattern.compile("[^a-z0-9]");
 
@@ -73,13 +85,13 @@ final class Redact {
     // A URL parameter: after ?, &, ; or a space, or at the start of the text. The start matters: OpenTelemetry
     // records the query without the ? (url.query = "token=…&id=7"), and a log writes "token=abc".
     //
-    // The expression matches only the name and the equals sign, and the secret word is looked up afterwards, in
-    // the name: with it in here, a 33 KB text with "key" repeated made the search backtrack for seconds, with
-    // the app's thread stopped. "*+" does not backtrack.
+    // The expression matches only the name and the equals sign, and the secret word is looked up in the name, in
+    // hideParams. With the word inside it, a URL with "key" repeated and no equals sign made the search backtrack
+    // on each letter: 33 KB, from a single request, stalled an app thread for seconds.
     private static final Pattern PARAM = Pattern.compile("(?:^|[?&;\\s])([A-Za-z0-9_-]*+)=");
-    private static final Pattern SECRET_WORD = Pattern.compile(
-            "token|key|senha|secret|password|passwd|code|signature|sig|auth", Pattern.CASE_INSENSITIVE);
-
+    private static final String[] SECRET_WORDS = {
+        "token", "key", "senha", "secret", "password", "passwd", "code", "signature", "sig", "auth",
+    };
     // "Bearer <token>": 8 token characters or more. What is only letters, and short, is a word ("Bearer
     // authentication failed"), and stays.
     private static final Pattern BEARER = Pattern.compile(
@@ -94,57 +106,107 @@ final class Redact {
         return NOT_NAME.matcher(name.toLowerCase(Locale.ROOT)).replaceAll("");
     }
 
-    static boolean always(String normalized) {
-        for (String item : ALWAYS) if (normalized.contains(item)) return true;
+    static boolean isCredential(String normalized) {
+        for (String item : CREDENTIALS) if (normalized.contains(item)) return true;
         return false;
     }
 
+    private static boolean upper(char c) {
+        return c >= 'A' && c <= 'Z';
+    }
+
+    private static boolean lower(char c) {
+        return c >= 'a' && c <= 'z';
+    }
+
+    /** The words of a name: {@code cardNumber}, {@code CPFCliente} and {@code user.card_2} have card, cpf and card. */
+    static List<String> words(String name) {
+        List<String> out = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i <= name.length(); i++) {
+            char c = i < name.length() ? name.charAt(i) : ' ';
+            boolean letter = upper(c) || lower(c);
+            // a capital opens a word after a small letter and, in a run of capitals, before one
+            boolean opens = upper(c) && i > start
+                    && (lower(name.charAt(i - 1)) || (i + 1 < name.length() && lower(name.charAt(i + 1))));
+            if (letter && !opens) continue;
+            if (i > start) out.add(name.substring(start, i).toLowerCase(Locale.ROOT));
+            start = letter ? i : i + 1;
+        }
+        return out;
+    }
+
     /**
-     * The redaction policy: what counts as a secret name, whether to look for documents in text, and what
-     * {@code allow} tried to release and could not.
+     * Can the value not be a secret? {@code hasPassword: true}, and a count: a number under {@code tokens}, in the
+     * plural, with nothing else of a credential in the name. Any other number may be one ({@code reset_token:
+     * 482913}).
+     */
+    private static boolean harmless(String name, Object value, Check secret) {
+        if (value instanceof Boolean) return true;
+        if (!(value instanceof Number)) return false;
+        StringBuilder rest = new StringBuilder();
+        boolean count = false;
+        for (String word : words(name)) {
+            if (word.equals("tokens")) count = true;
+            else rest.append(word);
+        }
+        return count && !secret.hide(rest.toString());
+    }
+
+    private static final Pattern BARE_NUMBER = Pattern.compile("-?[0-9]{1,30}(?:\\.[0-9]{1,30})?");
+
+    /**
+     * The value written bare in a text: the boolean or the number, without the comma, semicolon or closing bracket at
+     * its end; any other is the text itself.
+     */
+    static Object bareValue(String text) {
+        int end = text.length();
+        while (end > 0 && ",;)}]".indexOf(text.charAt(end - 1)) >= 0) end--;
+        String value = text.substring(0, end);
+        if (value.equalsIgnoreCase("true")) return true;
+        if (value.equalsIgnoreCase("false")) return false;
+        return BARE_NUMBER.matcher(value).matches() ? (Object) 0 : text;
+    }
+
+    /**
+     * The redaction policy: what counts as a secret name, whether to look for documents in text, and which
+     * credentials {@code allow} released.
      */
     static final class Policy {
         final boolean patterns;
-        final List<String> refused;
-        private final Set<String> allowed;
-        private final List<String> added;
-        private final List<Pattern> expressions;
+        /** The names in {@code allow} that are a credential's: the app chose to send them, and the SDK warns. */
+        final List<String> released;
+        private final Set<String> allowed = new LinkedHashSet<>();
+        private final List<String> added = new ArrayList<>();
+        private final List<Pattern> expressions = new ArrayList<>();
 
         Policy(List<String> fields, List<Pattern> expressions, List<String> allow, boolean patterns) {
             this.patterns = patterns;
-            List<String> addedList = new ArrayList<>();
             for (String f : fields == null ? Collections.<String>emptyList() : fields) {
-                if (f == null) continue;
-                String n = normalize(f);
-                if (!n.isEmpty()) addedList.add(n);
+                String n = f == null ? "" : normalize(f);
+                if (!n.isEmpty()) added.add(n);
             }
-            this.added = addedList;
-            List<Pattern> exprs = new ArrayList<>();
-            for (Pattern p : expressions == null ? Collections.<Pattern>emptyList() : expressions) if (p != null) exprs.add(p);
-            this.expressions = exprs;
-            Set<String> allowedSet = new LinkedHashSet<>();
-            List<String> refusedList = new ArrayList<>();
+            for (Pattern p : expressions == null ? Collections.<Pattern>emptyList() : expressions) {
+                if (p != null) this.expressions.add(p);
+            }
+            List<String> credentials = new ArrayList<>();
             for (String name : allow == null ? Collections.<String>emptyList() : allow) {
-                if (name == null) continue;
-                String n = normalize(name);
+                String n = name == null ? "" : normalize(name);
                 if (n.isEmpty()) continue;
-                if (always(n)) refusedList.add(name);
-                else allowedSet.add(n);
+                allowed.add(n);
+                if (isCredential(n)) credentials.add(name);
             }
-            this.allowed = allowedSet;
-            this.refused = Collections.unmodifiableList(refusedList);
+            released = Collections.unmodifiableList(credentials);
         }
 
         static Policy defaults() {
             return new Policy(null, null, null, true);
         }
 
-        boolean isSecretName(String name) {
-            String n = normalize(name);
-            if (always(n)) return true;
-            if (allowed.contains(n)) return false;
-            for (String item : BY_DEFAULT) if (n.contains(item)) return true;
-            for (String item : added) if (n.contains(item)) return true;
+        // what the app chose comes first: the name it lets through, and the one it hides whatever the value
+        private Boolean chosen(String name, String normalized) {
+            if (allowed.contains(normalized)) return false;
+            for (String item : added) if (normalized.contains(item)) return true;
             for (Pattern p : expressions) {
                 try {
                     if (p.matcher(name).find()) return true;
@@ -152,7 +214,32 @@ final class Redact {
                     // an app expression that fails hides nothing, and does not stop the sending
                 }
             }
+            return null;
+        }
+
+        /** Does the name alone, or with a text, hide the value? */
+        boolean isSecretName(String name) {
+            return isSecret(name, null);
+        }
+
+        /** Is {@code value} hidden by the field name? */
+        boolean isSecret(String name, Object value) {
+            String n = normalize(name);
+            Boolean app = chosen(name, n);
+            if (app != null) return app;
+            return (isCredential(n) || isPersonal(name)) && !harmless(name, value, Redact::isCredential);
+        }
+
+        private static boolean isPersonal(String name) {
+            for (String word : words(name)) if (PERSONAL.contains(word)) return true;
             return false;
+        }
+
+        /** The same for a parameter in a text ({@code ?code=…}), whose list of names is longer. */
+        boolean isSecretParam(String name, String value) {
+            if (!secretParam(name)) return false;
+            Boolean app = chosen(name, normalize(name));
+            return app != null ? app : !harmless(name, bareValue(value), Redact::secretParam);
         }
     }
 
@@ -223,9 +310,9 @@ final class Redact {
         return false;
     }
 
-    /** Whether what the expression found is really something to hide. */
+    /** Is this text something to hide? Java's {@code Predicate} only exists on Android from API 24 on. */
     private interface Check {
-        boolean hide(String found);
+        boolean hide(String text);
     }
 
     private static String hide(String text, Pattern pattern, int group, Check check) {
@@ -241,21 +328,10 @@ final class Redact {
         return sb == null ? text : sb.append(text, last, text.length()).toString();
     }
 
-    /** The value of each parameter with a secret name, up to the {@code &}, the {@code #}, the space or the quote. */
-    private static String hideParams(String text) {
-        Matcher m = PARAM.matcher(text);
-        StringBuilder sb = null;
-        int last = 0;
-        int at = 0;
-        while (at <= text.length() && m.find(at)) {
-            at = m.end();
-            if (!SECRET_WORD.matcher(m.group(1)).find() || alreadyHidden(text, at)) continue;
-            if (sb == null) sb = new StringBuilder(text.length());
-            sb.append(text, last, at).append(REDACTED);
-            while (at < text.length() && !endsValue(text.charAt(at))) at++;
-            last = at;
-        }
-        return sb == null ? text : sb.append(text, last, text.length()).toString();
+    private static boolean secretParam(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String word : SECRET_WORDS) if (lower.contains(word)) return true;
+        return false;
     }
 
     /**
@@ -267,6 +343,25 @@ final class Redact {
         if (!text.startsWith(REDACTED, i)) return false;
         int after = i + REDACTED.length();
         return after == text.length() || ",}])".indexOf(text.charAt(after)) >= 0 || endsValue(text.charAt(after));
+    }
+
+    /** The text with the value of each parameter with a secret name hidden. */
+    private static String hideParams(String text, Policy policy) {
+        Matcher m = PARAM.matcher(text);
+        StringBuilder out = null;
+        int from = 0;
+        for (int at = 0; at <= text.length() && m.find(at); ) {
+            at = m.end();
+            if (!secretParam(m.group(1)) || alreadyHidden(text, at)) continue;
+            // the separator of the next one is not part of the value
+            int end = at;
+            while (end < text.length() && !endsValue(text.charAt(end))) end++;
+            if (!policy.isSecretParam(m.group(1), text.substring(at, end))) continue;
+            if (out == null) out = new StringBuilder(text.length());
+            out.append(text, from, at).append(REDACTED);
+            from = at = end;
+        }
+        return out == null ? text : out.append(text, from, text.length()).toString();
     }
 
     private static boolean endsValue(char c) {
@@ -289,25 +384,16 @@ final class Redact {
         if (out.length() > MAX_STRING && out.codePointCount(0, out.length()) > MAX_STRING) {
             out = out.substring(0, out.offsetByCodePoints(0, MAX_STRING)) + "…";
         }
+        out = SqlText.clean(out);
         if (hasBearer(out)) {
-            out = hide(out, BEARER, 1, new Check() {
-                @Override
-                public boolean hide(String token) {
-                    return !WORD.matcher(token).matches();
-                }
-            });
+            out = hide(out, BEARER, 1, token -> !WORD.matcher(token).matches());
         }
         if (out.contains("eyJ")) out = hide(out, JWT, 1, null);
         if (out.indexOf(':') >= 0 || out.indexOf('=') >= 0) out = ObjectText.hide(out, policy);
         if (policy.patterns && hasDigit(out)) {
-            out = hide(out, DIGIT_RUN, 2, new Check() {
-                @Override
-                public boolean hide(String run) {
-                    return isDocument(run);
-                }
-            });
+            out = hide(out, DIGIT_RUN, 2, Redact::isDocument);
         }
-        return out.indexOf('=') >= 0 ? hideParams(out) : out;
+        return out.indexOf('=') >= 0 ? hideParams(out, policy) : out;
     }
 
     /**
@@ -389,6 +475,7 @@ final class Redact {
         private final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 
         private final boolean log;
+        private int objects;
 
         Walker(Policy policy, boolean log) {
             this.policy = policy;
@@ -408,7 +495,7 @@ final class Redact {
             }
             if (v instanceof CharSequence || v instanceof Character) return redactText(Text.of(v), policy);
             if (v instanceof Enum) return ((Enum<?>) v).name();
-            if (depth >= MAX_DEPTH) return "[…]";
+            if (depth >= MAX_DEPTH || ++objects > MAX_OBJECTS) return "[…]";
             if (!seen.add(v)) return "[circular]";
             try {
                 return container(v, depth);
@@ -438,7 +525,7 @@ final class Redact {
                     }
                     // the name is app text just as much as the value; what decides whether to hide the value is
                     // the name from before
-                    Object clean = policy.isSecretName(key) ? REDACTED : walk(e.getValue(), depth + 1);
+                    Object clean = policy.isSecret(key, e.getValue()) ? REDACTED : walk(e.getValue(), depth + 1);
                     out.put(redactText(key, policy), clean);
                 }
                 return out;

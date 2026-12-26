@@ -1,5 +1,9 @@
 package sh.fita.android;
 
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -48,7 +52,7 @@ final class Flags {
     private int done; // up to which of them is settled
     private boolean closed;
     private Thread thread;
-    // when each user last saw each flag; the lock is the map itself
+    // when each user last saw each variant of each flag; the lock is the map itself
     private final Map<String, Long> exposures = new HashMap<>();
 
     Flags(Config config, Transport transport, Guard guard, Device device, Store store, Visit visit, Scope scope, Analytics analytics) {
@@ -80,12 +84,13 @@ final class Flags {
         Answer a = name == null ? null : answers.get(name);
         if (a == null) return null;
         scope.see(name, a.variant);
-        if (visit.consented() && firstToday(name)) analytics.exposure(name, a.variant);
+        if (visit.consented() && firstToday(name, a.variant)) analytics.exposure(name, a.variant);
         return a;
     }
 
-    private boolean firstToday(String flag) {
-        String key = flag + '\0' + personId();
+    // the user whose variant changed counts in the new one too
+    private boolean firstToday(String flag, String variant) {
+        String key = flag + '\0' + personId() + '\0' + variant;
         long now = System.currentTimeMillis();
         synchronized (exposures) {
             Long last = exposures.get(key);
@@ -119,25 +124,43 @@ final class Flags {
     // ----- whose they are -----
 
     private String personId() {
-        Scope.Person p = scope.person();
+        Person p = scope.person();
         return p != null ? p.id : visit.visitorId();
     }
 
+    // whose the flags are and what they were decided with: the same user on another plan may get others. The traits go
+    // as a hash, because this is written on the device
     private String key() {
-        return config.env + ":" + personId();
+        Person p = scope.person();
+        String whose = config.env + ":" + personId();
+        return p == null ? whose : whose + ":" + hash(Json.write(Person.context(p, "")));
     }
 
-    /**
-     * Takes the current user's saved flags (up to 24 h old) and asks Fita for theirs. {@code another}: the user
-     * changed, and the response in memory is not theirs.
-     */
-    void load(boolean another) {
-        Map<String, Answer> saved = visit.consented() ? readSaved() : null;
+    private static String hash(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return new BigInteger(1, digest).toString(16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // every Android has it
+        }
+    }
+
+    /** Takes the current user's saved flags (up to 24 h old) and asks Fita for theirs. */
+    void load() {
+        ask(visit.consented() ? readSaved() : null, false);
+    }
+
+    /** The user changed, or what is known of them, and the response in memory no longer counts for {@link #ready}. */
+    void reload() {
+        ask(visit.consented() ? readSaved() : null, true);
+    }
+
+    private void ask(Map<String, Answer> saved, boolean changed) {
         synchronized (lock) {
             if (saved != null) {
                 answers = saved;
                 loaded = true;
-            } else if (another) {
+            } else if (changed) {
                 loaded = false;
             }
             wanted++;
@@ -267,15 +290,9 @@ final class Flags {
     }
 
     private Map<String, Object> question() {
-        Scope.Person p = scope.person();
-        Map<String, Object> context = new LinkedHashMap<>();
-        context.put("id", personId());
-        if (p != null && p.email != null) context.put("email", p.email);
-        if (p != null && p.company != null) context.put("company", p.company);
-        context.put("device", "app");
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("env", config.env);
-        payload.put("context", context);
+        payload.put("context", Person.context(scope.person(), visit.visitorId()));
         return payload;
     }
 

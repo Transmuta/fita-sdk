@@ -52,6 +52,11 @@ final class Outbox {
         }
     }
 
+    /** A log or an event, in the size Fita takes ({@link Fit}). */
+    byte[] fit(Map<String, Object> clean) {
+        return Fit.encode(clean, guard);
+    }
+
     /** Nothing else enters the queues, or Logcat. */
     void close() {
         closed = true;

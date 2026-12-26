@@ -13,6 +13,9 @@ final class Lanes {
     /** How long the error that closes the app waits for the first attempt to send it. */
     static final long CRASH_WAIT_MS = 2000;
 
+    /** How many errors go at once from a device ({@code contract/sending.json}). */
+    static final int ERRORS_AT_ONCE = 4;
+
     private static final int MB = 1024 * 1024;
 
     final Lane errors;
@@ -31,12 +34,13 @@ final class Lanes {
         this.device = device;
         Map<String, String> bearer = Transport.bearer(c.key);
         long buffer = c.bufferBytes;
-        // an error goes alone and right away; logs and events are collected for 1 s
-        errors = lane("errors", "errors", root, new Lane.Limits(1, MB, MB, buffer / 5, 0), items -> items.get(0),
+        // an error goes alone and right away, and logs and events, together: what the app asked in batch, up to what
+        // Fita takes in a request with the public key. Error by error, a burst would take longer than the app lives.
+        errors = lane("errors", "errors", root, new Lane.Limits(1, MB, MB, buffer / 5, 0, ERRORS_AT_ONCE), items -> items.get(0),
                 c.host + "/api/1/envelope/", Transport.sentry(c.key));
-        logs = lane("logs", "logs", root, new Lane.Limits(500, MB, MB, buffer * 3 / 5, 1000), Lanes::array,
+        logs = lane("logs", "logs", root, new Lane.Limits(c.batch.items, c.batch.bytes, MB, buffer * 3 / 5, c.batch.intervalMs, 1), Lanes::array,
                 c.host + "/v1/logs", bearer);
-        events = lane("events", "events", root, new Lane.Limits(500, MB, MB / 2, buffer / 5, 1000), Lanes::array,
+        events = lane("events", "events", root, new Lane.Limits(c.batch.items, c.batch.bytes, MB / 2, buffer / 5, c.batch.intervalMs, 1), Lanes::array,
                 c.host + "/v1/events", bearer);
         all = new Lane[] {errors, logs, events};
     }

@@ -3,6 +3,7 @@ package sh.fita.android;
 import android.app.Application;
 import android.content.Context;
 import android.util.Log;
+import java.util.Collections;
 import java.util.Map;
 
 /**
@@ -40,6 +41,7 @@ public final class Fita {
 
     private static final Object LOCK = new Object();
     private static volatile Client client;
+    static volatile boolean early; // a call before init was already warned about
 
     /** Turns the SDK on with the project's public key. Call it in {@code Application.onCreate}. */
     public static void init(Context context, String key) {
@@ -84,6 +86,11 @@ public final class Fita {
         log("debug", message, fields);
     }
 
+    /** A {@code debug} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void debug(String message, Throwable error) {
+        log("debug", message, error == null ? null : Collections.singletonMap("error", error));
+    }
+
     /** An {@code info} log. */
     public static void info(String message) {
         log("info", message, null);
@@ -92,6 +99,11 @@ public final class Fita {
     /** An {@code info} log, with fields. */
     public static void info(String message, Map<String, ?> fields) {
         log("info", message, fields);
+    }
+
+    /** An {@code info} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void info(String message, Throwable error) {
+        log("info", message, error == null ? null : Collections.singletonMap("error", error));
     }
 
     /** A {@code warn} log. */
@@ -104,6 +116,11 @@ public final class Fita {
         log("warn", message, fields);
     }
 
+    /** A {@code warn} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void warn(String message, Throwable error) {
+        log("warn", message, error == null ? null : Collections.singletonMap("error", error));
+    }
+
     /** An {@code error} log. */
     public static void error(String message) {
         log("error", message, null);
@@ -114,14 +131,34 @@ public final class Fita {
         log("error", message, fields);
     }
 
+    /** An {@code error} log, with an error in the {@code error} field: its type, message, stack and causes. */
+    public static void error(String message, Throwable error) {
+        log("error", message, error == null ? null : Collections.singletonMap("error", error));
+    }
+
     private static void log(String level, String message, Map<String, ?> fields) {
-        Client c = client;
+        Client c = on(level);
         if (c != null) c.log(level, message, fields);
+    }
+
+    // The client, or null before init: said once, because the call that came too early leaves no other trace.
+    private static Client on(String call) {
+        Client c = client;
+        if (c == null && !early) {
+            early = true;
+            try {
+                Log.w(AndroidPlatform.TAG, "Fita." + call + " was called before Fita.init: until then, nothing is sent and flags "
+                        + "answer the fallback. Call Fita.init in Application.onCreate.");
+            } catch (Throwable e) {
+                // not even the warning takes the app down
+            }
+        }
+        return c;
     }
 
     /**
      * Sends an error, with the chain of causes and the stack. Returns the event id (the same one Fita shows),
-     * or {@code null}.
+     * or {@code null}. An error that was already sent is not sent again: the id is the earlier one.
      */
     public static String captureError(Throwable error) {
         return captureError(error, null);
@@ -129,7 +166,7 @@ public final class Fita {
 
     /** Sends an error with fields. */
     public static String captureError(Throwable error, Map<String, ?> fields) {
-        Client c = client;
+        Client c = on("captureError");
         return c != null ? c.captureError(error, fields) : null;
     }
 
@@ -139,12 +176,23 @@ public final class Fita {
     }
 
     /**
-     * Says who the user is, with {@code email} and {@code company}: the device's anonymous history becomes
-     * theirs, and the flags are fetched again for them.
+     * Says who the user is, with {@code email}, {@code company} and {@code properties} (a map of texts, numbers and
+     * booleans, for the flag rules by property): the device's anonymous history becomes theirs, and the flags are
+     * fetched again for them. Of the properties, only those in {@link FitaOptions#keepProperties} are kept in Fita.
      */
     public static void identify(String id, Map<String, ?> traits) {
-        Client c = client;
+        Client c = on("identify");
         if (c != null) c.identify(id, traits);
+    }
+
+    /** Says who the user is, by a number. */
+    public static void identify(long id) {
+        identify(String.valueOf(id), null);
+    }
+
+    /** Says who the user is, by a number, with {@code email}, {@code company} and {@code properties}. */
+    public static void identify(long id, Map<String, ?> traits) {
+        identify(String.valueOf(id), traits);
     }
 
     /** An event of your own. */
@@ -154,7 +202,7 @@ public final class Fita {
 
     /** An event of your own, with properties. The {@code revenue} property, in reais, becomes revenue. */
     public static void track(String event, Map<String, ?> properties) {
-        Client c = client;
+        Client c = on("track");
         if (c != null) c.track(event, properties);
     }
 
@@ -163,19 +211,19 @@ public final class Fita {
      * {@code Activity} already counts by itself.
      */
     public static void screen(String name) {
-        Client c = client;
+        Client c = on("screen");
         if (c != null) c.screen(name);
     }
 
     /** On or off. It answers right away, with the user's flags; without them, the {@code fallback}. */
     public static boolean flag(String name, boolean fallback) {
-        Client c = client;
+        Client c = on("flag");
         return c != null ? c.flag(name, fallback) : fallback;
     }
 
     /** The variant or the configuration value. Without the flags, the {@code fallback}. */
     public static String variant(String name, String fallback) {
-        Client c = client;
+        Client c = on("variant");
         return c != null ? c.variant(name, fallback) : fallback;
     }
 
@@ -184,7 +232,7 @@ public final class Fita {
      * holds it again and deletes from the device its id, the visit and the saved flags.
      */
     public static void consent(boolean granted) {
-        Client c = client;
+        Client c = on("consent");
         if (c != null) c.consent(granted);
     }
 
@@ -198,7 +246,7 @@ public final class Fita {
 
     /** Waits up to {@code timeoutMillis} for the user's flags. {@code true} if they arrived. */
     public static boolean ready(long timeoutMillis) {
-        Client c = client;
+        Client c = on("ready");
         return c != null && c.ready(timeoutMillis);
     }
 
