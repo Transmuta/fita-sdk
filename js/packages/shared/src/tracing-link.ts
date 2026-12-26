@@ -4,6 +4,8 @@
  * in the app, so what was added later is optional, and the caller guards every call.
  */
 
+import type { Target } from './targets.ts';
+
 /** Where the tracing package puts the `TracingBridge`. */
 export const TRACING: unique symbol = Symbol.for('fita.sh/node-tracing') as never;
 /** Where the main package puts the `SpanSink`. */
@@ -41,6 +43,8 @@ export type SpanSink = {
 	ignoresStaticAssets?(): boolean;
 	/** The app asked for the whole path of each URL (`breadcrumbs: { fullPaths: true }`); added in 0.3. */
 	fullPaths?(): boolean;
+	/** Where the `traceparent` goes in outgoing calls (`tracePropagationTargets`); added in 0.3. */
+	propagationTargets?(): readonly Target[];
 	/** Warns on the console, at most once a minute for each topic. */
 	warn?(topic: string, message: string): void;
 };

@@ -42,6 +42,14 @@ export type Options = {
 	 * tracing package's option.
 	 */
 	sampleRate?: number | undefined;
+	/**
+	 * Which addresses get the `traceparent` in the app's outgoing calls, with `@fita-sh/node-tracing`, so the service
+	 * there continues the trace: an exact host (`'api.example.com'`, `'localhost:3001'`), the subdomains of one
+	 * (`'*.example.com'`), the beginning of a URL (`'https://api.example.com/v2'`), a regular expression over the URL,
+	 * or `'*'`, all of them. None by default: name your own services, and the trace's id stays out of the others.
+	 * `FITA_TRACE_PROPAGATION_TARGETS` (separated by commas) wins over this.
+	 */
+	tracePropagationTargets?: (string | RegExp)[] | undefined;
 	/** The minimum log level: `info` in production, `debug` elsewhere. */
 	logLevel?: Level | undefined;
 	/**

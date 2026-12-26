@@ -14,6 +14,7 @@ const pgApp = fileURLToPath(new URL('./fixtures/pg.mjs', import.meta.url));
 const routineApp = fileURLToPath(new URL('./fixtures/routine.mjs', import.meta.url));
 const liveApp = fileURLToPath(new URL('./fixtures/live-binding.mjs', import.meta.url));
 const routeApp = fileURLToPath(new URL('./fixtures/route.mjs', import.meta.url));
+const targetsApp = fileURLToPath(new URL('./fixtures/targets.mjs', import.meta.url));
 const register = fileURLToPath(new URL('../dist/register.js', import.meta.url));
 
 type Attr = { key: string; value: Record<string, unknown> };
@@ -140,6 +141,23 @@ describe('real tracing', () => {
 		expect(line).toMatchObject({ message: 'inside the request', trace_id: server!.traceId });
 		const event = JSON.parse((await ingest.waitFor('/api/1/envelope/'))[0]!.body.split('\n')[2]!);
 		expect(event.contexts.trace.trace_id).toBe(server!.traceId);
+	}, 30_000);
+
+	test('the traceparent goes only to the targets, in fetch and in http; every call is a span all the same', async () => {
+		const parent = expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/) as unknown;
+		const result = await run(['--import', register, targetsApp]);
+		expect(result.stderr).toBe('');
+		expect(JSON.parse(result.stdout)).toEqual([parent, parent, 'none', 'none']);
+		expect((await receivedSpans()).filter((s) => s.kind === 3)).toHaveLength(4);
+	}, 30_000);
+
+	test('without targets, it goes nowhere; the environment variable names them', async () => {
+		const [none, all] = await Promise.all([
+			run(['--import', register, targetsApp], { FITA_TRACE_PROPAGATION_TARGETS: 'other.example' }),
+			run(['--import', register, targetsApp], { FITA_TRACE_PROPAGATION_TARGETS: '*' })
+		]);
+		expect(JSON.parse(none.stdout)).toEqual(['none', 'none', 'none', 'none']);
+		expect(JSON.parse(all.stdout)).not.toContain('none');
 	}, 30_000);
 
 	test("the request's span carries the route the framework left on the request, never the filled-in path", async () => {

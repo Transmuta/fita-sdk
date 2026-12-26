@@ -71,6 +71,7 @@ Every call carries `Authorization: Bearer <key>` (except the envelope, which car
 - [ ] inside `with_user`, the variant goes on every log, error and span of that user.
 
 ### Traces
+- [ ] on a server, an outgoing HTTP call carries the `traceparent` only to the addresses in `trace_propagation_targets` (an exact host, `*.domain`, the beginning of a URL, a regular expression or `*`), and to none by default; the call is a span all the same, and a job in the app's own queue always carries it (`js/packages/shared/src/targets.ts`, `php/fita-tracing/src/Targets.php`);
 - [ ] a block or a job that returns something that only runs when awaited (a lazy query, a future not started yet) is measured until it ends, and its failure marks the span and the heartbeat;
 - [ ] in a separate, optional package (in Python, the extra `fita-sh[tracing]`), through the language's OpenTelemetry;
 - [ ] spans go out through the main package's queue, key and redaction, without a second network path;

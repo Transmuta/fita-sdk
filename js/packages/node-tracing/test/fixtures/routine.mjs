@@ -12,7 +12,9 @@ fita.init({
 	host,
 	service: 'app-routine',
 	console: false,
-	ignorePaths: ['/saude']
+	ignorePaths: ['/saude'],
+	// the call the probe makes continues its trace: without the header, it would be a request of its own
+	tracePropagationTargets: ['127.0.0.1']
 });
 
 let base = '';

@@ -23,7 +23,6 @@
 
 import { context, propagation, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
-import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import { registerInstrumentations, type Instrumentation } from '@opentelemetry/instrumentation';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici';
@@ -38,6 +37,7 @@ import {
 	warnUnsupported
 } from './instrumentations.ts';
 import { fitaSpanProcessor } from './processor.ts';
+import { FitaPropagator } from './propagator.ts';
 import { FitaSampler } from './sampling.ts';
 import { sampleRate, warn } from './sink.ts';
 
@@ -149,7 +149,7 @@ export function startTracing(options: TracingOptions = {}): Tracing {
 
 	const manager = new AsyncLocalStorageContextManager().enable();
 	context.setGlobalContextManager(manager);
-	propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+	propagation.setGlobalPropagator(new FitaPropagator());
 
 	const unregister = instrument(provider, options.instrumentations);
 

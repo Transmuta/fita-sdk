@@ -1,6 +1,6 @@
 // Tracing without another process: what comes out of the exporter and of the link with the main package when
 // something around them fails. The whole path, with `--import` and the libraries, is in tracing.test.ts.
-import { context, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
+import { context, propagation, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
 import type { Instrumentation } from '@opentelemetry/instrumentation';
 import type { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -160,6 +160,25 @@ describe('the span linked to the main package', () => {
 			) / 1e6;
 		expect(ms).toBeGreaterThanOrEqual(25);
 		expect(failed!['status']).toEqual({ code: SpanStatusCode.ERROR, message: 'no table' });
+	});
+
+	test('the traceparent of a call goes only to a target; that of a job in a queue always goes', () => {
+		publishSink({ propagationTargets: () => ['api.example.com'] });
+		const header = (kind: SpanKind, attributes: Record<string, string>) => {
+			const span = tracer().startSpan('x', { kind, attributes });
+			const carrier: Record<string, string> = {};
+			propagation.inject(trace.setSpan(context.active(), span), carrier);
+			span.end();
+			return carrier['traceparent'];
+		};
+		expect(header(SpanKind.CLIENT, { 'url.full': 'https://api.example.com/x' })).toBeDefined();
+		expect(header(SpanKind.CLIENT, { 'http.url': 'https://api.example.com/x' })).toBeDefined();
+		expect(header(SpanKind.CLIENT, { 'url.full': 'https://other.site/x' })).toBeUndefined();
+		expect(header(SpanKind.CLIENT, { 'http.request.method': 'GET' })).toBeUndefined();
+		expect(header(SpanKind.PRODUCER, { 'messaging.system': 'bullmq' })).toBeDefined();
+		// before `fita.init`, or with a main package from before the option, nowhere
+		publishSink();
+		expect(header(SpanKind.CLIENT, { 'url.full': 'https://api.example.com/x' })).toBeUndefined();
 	});
 
 	test("the SDK's own request does not become a span", async () => {

@@ -16,6 +16,7 @@ import { keepNames } from '../../shared/src/person.ts';
 import { burstLimits, type BurstLimits } from '../../shared/src/burst.ts';
 import { ignoreMatchers, type Matcher } from '../../shared/src/ignore.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
+import { readTargets, type Target } from '../../shared/src/targets.ts';
 import { ignoredPaths, readPathList, readStaticSwitch } from '../../shared/src/routine.ts';
 import { discoverRelease, discoverService, env } from './discover.ts';
 import type { Guard } from './guard.ts';
@@ -54,6 +55,8 @@ export type Config = {
 	breadcrumbs: boolean;
 	/** The steps keep the whole path of a URL, with what can be a secret in it. */
 	breadcrumbPaths: 'masked' | 'full';
+	/** Where the `traceparent` goes in outgoing calls; nowhere by default. */
+	propagationTargets: Target[];
 	/** The user's properties Fita keeps; the others only decide flags. */
 	keepProperties: string[];
 };
@@ -183,6 +186,10 @@ export function readConfig(o: Options, warn: Guard['warn']): Config | undefined 
 		burst: burstLimits(o.burst, (m) => warn(`init:burst:${m}`, m)),
 		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn(`init:ignoreErrors:${m}`, m)),
 		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
+		propagationTargets: readTargets(
+			env('FITA_TRACE_PROPAGATION_TARGETS') ?? o.tracePropagationTargets,
+			(m) => warn('init:tracePropagationTargets', m)
+		),
 		breadcrumbs: o.breadcrumbs !== false,
 		breadcrumbPaths:
 			typeof o.breadcrumbs === 'object' && o.breadcrumbs?.fullPaths === true ? 'full' : 'masked'

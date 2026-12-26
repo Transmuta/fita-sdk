@@ -18,6 +18,7 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
   - CPF, CNPJ, card and CVV count as a whole word of the name: `card_number` and `cardNumber` are still hidden, and `discard` and `cardinality` go out.
   - `allow` lets any exact name through, credentials included, with a warning. Before, a credential's name there was ignored: **check your `allow` list before updating**, because a `password` or `token` in it now goes out in the clear. `Bearer …` and a JWT never do.
 
+- `@fita-sh/node-tracing`: the `traceparent` no longer goes in every outgoing call, only to the addresses in the new `tracePropagationTargets` (`FITA_TRACE_PROPAGATION_TARGETS`), and to none by default: the trace's id was going to every company the app calls. **To keep a trace whole across your services, name them** (`['api.example.com', '*.internal.example']`), or `['*']` for what it did before. A job in a queue continues the trace as before.
 - `flagsIntervalMs` goes from 1 s to 1 h. `0`, `NaN` and `Infinity` made hundreds of requests a second.
 
 ### Added

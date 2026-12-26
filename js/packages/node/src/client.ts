@@ -92,6 +92,7 @@ function publishSink(c: Config, outbox: Outbox, guard: Guard): () => void {
 		ignoredPaths: () => c.ignorePaths,
 		ignoresStaticAssets: () => c.ignoreStaticAssets,
 		fullPaths: () => c.breadcrumbPaths === 'full',
+		propagationTargets: () => c.propagationTargets,
 		warn: guard.warn
 	};
 	registry[SINK] = sink;

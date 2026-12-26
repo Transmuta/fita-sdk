@@ -187,13 +187,14 @@ The plugin puts an id in each file, and the SDK sends the ids of the files in th
 
 ## Configuration
 
-Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_METRICS`, `FITA_IGNORE_PATHS`, `FITA_TRACE_ROUTINE`, `FITA_IGNORE_STATIC_ASSETS`, `FITA_REGION`, `FITA_HOST`), which wins over the code. `FITA_ENABLED=false` turns everything off, as `enabled: false` does.
+Everything can also be set by environment variable (`FITA_KEY`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_SAMPLE_RATE`, `FITA_TRACE_PROPAGATION_TARGETS`, `FITA_METRICS`, `FITA_IGNORE_PATHS`, `FITA_TRACE_ROUTINE`, `FITA_IGNORE_STATIC_ASSETS`, `FITA_REGION`, `FITA_HOST`), which wins over the code. `FITA_ENABLED=false` turns everything off, as `enabled: false` does.
 
 - `release`: the deploy's version, so Fita can tell which deploy an error started in. Without it, `FITA_RELEASE` or the commit the deploy platform reports (Vercel, Render, Railway, Heroku, GitHub Actions, GitLab CI); with none, the SDK warns once on the console and sends no version. See [The release in Kubernetes](#the-release-in-kubernetes).
 - `service`: without it, `OTEL_SERVICE_NAME`, the `name` in the app's `package.json`, or `node`.
 - `env`: `production` by default. In `development`, it writes to the console what it would send, and sends nothing.
 - `logLevel`: `info` in production, `debug` elsewhere.
 - `sampleRate`: the fraction of requests that become traces (with `@fita-sh/node-tracing`); a request with an error is always sent whole.
+- `tracePropagationTargets`: which addresses get the `traceparent` in outgoing calls (with `@fita-sh/node-tracing`), so your other services continue the trace: `['api.example.com', '*.internal.example', 'https://example.com/v2', /regex/]`, or `['*']` for all. **None by default**: the trace's id doesn't go to other companies.
 - `flagsIntervalMs`: how often to fetch the flag rules: `30000` by default, from 1 s to 1 h.
 - `metrics`: `all` (the default), `app` (only those from `fita.metric`) or `off`.
 - `ignorePaths`: more paths whose requests become neither a trace nor a point of the request duration. The health probes and the metrics scrape (`/health`, `/healthz`, `/ready`, `/readyz`, `/livez`, `/metrics`) are always left out, with the paths under them; `ignorePaths: ['/saude']` adds yours, and so does `FITA_IGNORE_PATHS=/saude,/ping`.

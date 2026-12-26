@@ -11,7 +11,8 @@ fita.init({
 	host,
 	service: 'app-sample',
 	console: false,
-	sampleRate: 0
+	sampleRate: 0,
+	tracePropagationTargets: ['127.0.0.1']
 });
 
 let base = '';
