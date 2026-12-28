@@ -19,6 +19,7 @@
  * per object (in a log, not counting the SDK's own), 100 items per list and 50 thousand objects in all.
  */
 
+import { hideDriverText } from './driver-text.ts';
 import { bareValue, hideFields, REDACTED } from './redact-objects.ts';
 import { plainError } from './error-details.ts';
 import { attempt, UNREADABLE } from './safe.ts';
@@ -257,6 +258,7 @@ function hideParams(text: string, policy: Policy): string {
 export function redactText(value: string, policy: Policy): string {
 	const { isSecretName, patterns } = policy;
 	let out = value.length > MAX_STRING ? `${cut(value, MAX_STRING)}…` : value;
+	out = hideDriverText(out);
 	if (/bearer/i.test(out))
 		out = out.replace(BEARER, (all, before: string, word: string, token: string) =>
 			WORD.test(token) ? all : before + word + REDACTED

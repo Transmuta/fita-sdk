@@ -68,6 +68,36 @@ test('the password of an object that became text does not go out in the name, th
 	expect(all.split('[redacted]').length).toBeGreaterThanOrEqual(7);
 });
 
+test('the values in the query of a database span do not go out, in its name either', async () => {
+	publishSink({
+		clean: (a) => redact(a, makePolicy({ patterns: false })) as Record<string, unknown>
+	});
+	tracing = startTracing({ instrumentations: [] });
+	const query = "select\n'ana@example.com', 7 from `users`";
+	tracer()
+		.startSpan("select\n'ana@example.com',", {
+			kind: SpanKind.CLIENT,
+			attributes: { 'db.system': 'mysql', 'db.statement': query, 'net.peer.name': 'db' }
+		})
+		.end();
+	// a value past the cut of a long text, which would lose the quote that closes it
+	tracer()
+		.startSpan('SELECT', {
+			attributes: { 'db.query.text': `select '${'ana '.repeat(20_000)}', name` }
+		})
+		.end();
+	await registry[TRACING]!.flush!();
+	const [short, long] = spansSent() as { name: string; attributes: unknown }[];
+	expect(short!.name).toBe('select\n?,');
+	expect(short!.attributes).toContainEqual({
+		key: 'db.statement',
+		value: { stringValue: 'select\n?, ? from `users`' }
+	});
+	expect(long!.attributes).toEqual([
+		{ key: 'db.query.text', value: { stringValue: 'select ?, name' } }
+	]);
+});
+
 describe('the span linked to the main package', () => {
 	beforeEach(() => {
 		publishSink();

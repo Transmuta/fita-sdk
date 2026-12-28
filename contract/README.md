@@ -23,6 +23,7 @@ The cases every Fita SDK has to pass, in JSON, so the languages do not decide di
 | `ignore_errors.json` | which errors `ignoreErrors` keeps from being sent                                                                                            | Sentry's `ignoreErrors`                                                                               |
 | `flag_rules.json`    | which bodies of `GET /v1/flags/rules` a server SDK uses: the `schema` it knows, and what it does with one it doesn't                         | the promise in `docs/versioning.md`: an SDK never evaluates rules it was not written for              |
 | `targets.json`       | which addresses get the `traceparent` in a server's outgoing calls                                                                           | the Node SDK, after Sentry's `tracePropagationTargets`, with none by default                          |
+| `driver_text.json`   | the passwords in connection addresses, the row values databases write in their messages and the values in a repeated statement, hidden in every text; the values in the query of a span | what each driver and database writes, and the cost cases                                              |
 | `error_details.json` | what an error says besides its message: the driver's code and names, the errors inside one that gathers others, and capturing nothing        | the Node SDK                                                                                          |
 | `heartbeats.json`    | the check-in that says a job ran                                                                                                             | the Sentry check-in, which Fita reads                                                                 |
 
@@ -61,6 +62,10 @@ Trace sampling: the `trace_id`, the rate and whether it is in. The cutoff is the
 In `names`, the span name, the event name and the status message go through redaction, like the attributes. The name is deceptive: it looks fixed, and there is instrumentation that puts the whole URL in it, `?token=` included.
 
 The rest of the rule for traces (the wait of the unsampled one, what counts as an error and the caps) depends on each language's OpenTelemetry types and stays in each package's tests, following the list in `docs/new-language.md`.
+
+## `driver_text.json`
+
+`passwords`, `rows` and `statements` are texts that go through the redaction, where a value becomes `[redacted]`. `queries`, `query_names` and `query_spans` are for the languages with traces: the query attributes, the operation and the name of a database span, where a value becomes `?`, as in OpenTelemetry's own sanitised queries. They run on every span on its way out, before the redaction, because the app may have written the values in the query. `redis_commands`, `redis_modules`, `mongodb_commands` and `mongodb_on_collection` are the lists the rule uses: the SDK has its own copy, and the test compares them. A language may hide more for the libraries of its own world, and the cases here still give the same result. A language that already cleaned the query in an instrumentation of its own does it here instead.
 
 ## `metrics.json`
 

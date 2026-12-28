@@ -5,6 +5,7 @@
  * Before sending, everything still goes through the SDK's redaction with the rest of the event.
  */
 
+import { hideDriverText } from './driver-text.ts';
 import { cut } from './text.ts';
 
 export type Crumb = {
@@ -41,6 +42,15 @@ export function short(text: string, max: number = MAX_TEXT): string {
 	const clean = text.replace(/\s+/g, ' ').trim();
 	return clean.length > max ? `${cut(clean, max - 1)}…` : clean;
 }
+
+const MAX_READ = 32 * 1024;
+
+/**
+ * The text of a log as a step. What a driver writes in it is hidden first: in one line and cut, a password would lose
+ * the `@` that ends it, and Postgres's lines the break that starts them, and the redaction before sending would let
+ * them through.
+ */
+export const logStep = (text: string): string => short(hideDriverText(cut(text, MAX_READ)));
 
 /** The hosts that carry the secret in the path (contract/breadcrumbs.json, `secret_hosts`); `*.` takes the subdomains. */
 const SECRET_HOSTS = [

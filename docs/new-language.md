@@ -16,7 +16,7 @@ What is shared by all of them (`contract/`, `e2e/README.md`, `scripts/public-che
 ## Ready when
 
 ### The contract
-- [ ] it reads `contract/flags.json`, `redact.json`, `keys.json`, `errors.json`, `text.json`, `traces.json`, `person.json`, `sending.json`, `burst.json`, `ignore_errors.json`, `error_details.json` and, on the server, `devices.json`, `metrics.json`, `routine.json`, `static-assets.json`, `breadcrumbs.json`, `targets.json` and `heartbeats.json` in the test (the file, not a copy) and passes every case; where the language has a console or a logger that writes text, `log-lines.json` too; where it decides flags on the server, `flag_rules.json`;
+- [ ] it reads `contract/flags.json`, `redact.json`, `keys.json`, `errors.json`, `text.json`, `traces.json`, `person.json`, `sending.json`, `burst.json`, `ignore_errors.json`, `error_details.json`, `driver_text.json` and, on the server, `devices.json`, `metrics.json`, `routine.json`, `static-assets.json`, `breadcrumbs.json`, `targets.json` and `heartbeats.json` in the test (the file, not a copy) and passes every case; where the language has a console or a logger that writes text, `log-lines.json` too; where it decides flags on the server, `flag_rules.json`;
 - [ ] the names are the contract's, in the language's style: `init`, `debug/info/warn/error`, `capture_error`, `identify`, `track`, `metric` (server), `flag`, `variant`, `with_user`, `ready`, `flush`, `close`;
 - [ ] the environment variables win over the code: `FITA_KEY`, `FITA_HOST`, `FITA_SERVICE`, `FITA_ENV`, `FITA_RELEASE`, `FITA_LOG_LEVEL`, `FITA_ENABLED`, `FITA_SAMPLE_RATE`, `FITA_METRICS` and, on the server, `FITA_IGNORE_PATHS` and `FITA_TRACE_ROUTINE`;
 - [ ] without a release (none given and none the deploy platform reports), it warns once at the start, outside `development`, and sends no version of its own: a fixed version (the package's, the build's) looks real and never changes, and Fita can't tell which deploy an error started in.
@@ -76,6 +76,8 @@ Every call carries `Authorization: Bearer <key>` (except the envelope, which car
 - [ ] in a separate, optional package (in Python, the extra `fita-sh[tracing]`), through the language's OpenTelemetry;
 - [ ] spans go out through the main package's queue, key and redaction, without a second network path;
 - [ ] the span name, the event name and the status message go through redaction too, not only the attributes (`names` in `traces.json`, from the span to the request body);
+- [ ] the values in the query of a database span (`db.query.text`, `db.statement`, and the name when it is taken from the query, and the commands of Redis and MongoDB that don't exist, also in `db.operation.name`) become `?`, for every span whatever made it, before the redaction and before any cut (`queries`, `query_names` and `query_spans` in `driver_text.json`; `js/packages/shared/src/query-text.ts`);
+- [ ] the cases of `driver_text.json`, and any comparison with the JS SDK on random texts, go through the whole redaction of a text, and not only through the driver's rule: a shortcut before it (a short text, a first character that no sentence has) skips a sentence without the test seeing it (`it started at position 7 in SQL select ana`);
 - [ ] the SDK's own sends run outside tracing;
 - [ ] the user (`enduser.id`) and the variant (`flag.<name>`) go on the active span and on the request's root span.
 

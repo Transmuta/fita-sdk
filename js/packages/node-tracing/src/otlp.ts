@@ -5,12 +5,13 @@
  *
  * The attributes, the span name and the event name go through the main package's redaction (`clean`) before becoming
  * OTLP: a `?token=` in a URL, a CPF in an error message, a credential in an attribute with a secret name come out as
- * `[redacted]`, as in the logs.
+ * `[redacted]`, as in the logs. Before that, the values in a database's query become `?` (query-text.ts).
  */
 
 import { SpanKind, type HrTime } from '@opentelemetry/api';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 
+import { hideSpanQuery } from '../../shared/src/query-text.ts';
 import { attempt } from '../../shared/src/safe.ts';
 import { cleanUrl } from '../../shared/src/trail.ts';
 
@@ -89,15 +90,16 @@ export function safeAddress(attributes: Record<string, unknown>): Record<string,
 
 function span(s: ReadableSpan, clean: Clean, fullPaths: boolean): Record<string, unknown> {
 	const context = s.spanContext();
+	const own = hideSpanQuery(s.name, s.attributes);
 	const out: Record<string, unknown> = {
 		traceId: context.traceId,
 		spanId: context.spanId,
-		name: text(s.name, clean),
+		name: text(own.name, clean),
 		kind: s.kind + 1,
 		startTimeUnixNano: nanos(s.startTime),
 		endTimeUnixNano: nanos(s.endTime),
 		attributes: attributes(
-			s.kind === SpanKind.CLIENT && !fullPaths ? safeAddress(s.attributes) : s.attributes,
+			s.kind === SpanKind.CLIENT && !fullPaths ? safeAddress(own.attributes) : own.attributes,
 			clean
 		),
 		events: s.events.map((e) => ({

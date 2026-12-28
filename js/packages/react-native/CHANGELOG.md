@@ -23,6 +23,8 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Fixed
 
+- The password in a connection address and the values of the row a database quotes in its error become `[redacted]` in every text (`contract/driver_text.json`).
+- The values written by hand in a statement that a library repeats in its error become `[redacted]` too (`statements` in `contract/driver_text.json`).
 - Logs in a burst no longer get lost: a send goes with at most 100 lines and 60 KB, what Fita takes at once from a public key. It went with up to 500, and the ones over 100 were dropped.
 - A `tracePropagationTargets` of `https://api.example.com` no longer matches `https://api.example.com.other.site`.
 - `identify(undefined)` sends nothing (`"undefined"` and `NaN` became users), and `fita.error('failed', err)` carries the error, with its stack and cause.

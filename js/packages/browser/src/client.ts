@@ -29,9 +29,10 @@ import { LEVELS } from '../../shared/src/options.ts';
 import { decisive, keptTraits, personId, readTraits } from '../../shared/src/person.ts';
 import { attempt, isError, readFields } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
+import { logStep } from '../../shared/src/trail.ts';
 import { fetchTransport, type Transport } from '../../shared/src/transport.ts';
 import { readConfig, type Config } from './config.ts';
-import { short, Trail } from './crumbs.ts';
+import { Trail } from './crumbs.ts';
 import { createCapture, type Capture } from './errors.ts';
 import { INTERNAL, type Internal } from './internal.ts';
 import { createFlags, type Flags } from './flags.ts';
@@ -265,7 +266,7 @@ export function createClient(
 						trail.add({
 							category: 'console',
 							level: level === 'warn' ? 'warning' : level,
-							message: short(message)
+							message: logStep(message)
 						});
 					if (sends)
 						gate.auto({ kind: 'console', level }, () =>

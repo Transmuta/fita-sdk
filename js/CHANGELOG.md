@@ -57,6 +57,11 @@ All notable changes to `@fita-sh/node`, `@fita-sh/node-tracing`, `@fita-sh/brows
 
 ### Fixed
 
+- The password in a connection address (`postgres://shop:password@db/shop`) and the values of the row a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`, Drizzle's and knex's too) become `[redacted]` in every text, plain logs included. No option lets them through (`contract/driver_text.json`).
+- The values written by hand in a statement that a library repeats in its error (knex, Drizzle, SQLAlchemy, Spring, jOOQ, Hibernate, MyBatis, Laravel, Ruby's sqlite3 and Java's Postgres driver) become `[redacted]` too: texts, numbers and dollar quotes, wherever the statement is in the text, the stack included; the statement stays.
+- More sentences that quote a value become `[redacted]`: MySQL's and Postgres's about a variable, an XPath, a time zone or a text search, SQLite's about a column or a JSON path, MongoDB's about a conversion or an operator, Redis's about a command it doesn't know, and the object Prisma shows in a call it refuses.
+- `@fita-sh/node-tracing`: the values in the query of a database span (`db.query.text`, `db.statement`) become `?`, whatever instrumentation made the span. A MongoDB command keeps its collection and its fields, and a Redis command only its name and the start of the key (`GET session:?`). A command that Redis or MongoDB doesn't have becomes `?` in the query, in the span's name and in `db.operation.name`. The names, the `$1` and the rest of the query stay.
+- A log kept as a breadcrumb is hidden before it is joined in one line and cut at 300 characters. Before, half of a password in an address could be left at the cut.
 - Browser: `identify(undefined)` sends nothing (it made a user called "undefined"), `fita.error('failed', err)` carries the error, and a `tracePropagationTargets` of `https://api.example.com` no longer matches `https://api.example.com.other.site`.
 - `fita.withHeartbeat` and `fita.span` wait for a query that only runs when awaited (knex, Prisma, Mongoose). Before, the heartbeat said `ok` before the job ran, even when it then failed, and the span measured nothing.
 - `withUser(undefined, fn)`, with nobody signed in, runs `fn` with no user, and `identify(undefined)` sends nothing. Before, every visitor became one user called "undefined" (`contract/person.json`, `ids`).

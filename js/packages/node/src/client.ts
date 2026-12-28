@@ -20,7 +20,7 @@ import { keptTraits, mergeTraits, personId, readTraits } from '../../shared/src/
 import { plainError } from '../../shared/src/error-details.ts';
 import { attempt, isError, readFields, whenEnds } from '../../shared/src/safe.ts';
 import { cut } from '../../shared/src/text.ts';
-import { short } from '../../shared/src/trail.ts';
+import { logStep } from '../../shared/src/trail.ts';
 import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
 import { registry, SINK, TRACING, type SpanSink } from '../../shared/src/tracing-link.ts';
 import { waitMs } from '../../shared/src/transport.ts';
@@ -177,7 +177,7 @@ export function createClient(
 		const context = scopes.context();
 		// the step is the log's level and message, without its fields (contract/breadcrumbs.json)
 		if (on.config.breadcrumbs)
-			context?.trail.add({ category: 'log', level: CRUMB_LEVEL[level], message: short(text) });
+			context?.trail.add({ category: 'log', level: CRUMB_LEVEL[level], message: logStep(text) });
 		const { keep, summary } = on.burst.admit(Date.now(), LEVELS[level] >= LEVELS.warn);
 		if (summary) sayDropped(on, summary);
 		if (!keep) return;

@@ -1,0 +1,2078 @@
+{
+  "version": 1,
+  "about": "What a driver writes in a text, and never leaves the app: the password in a connection address, the values of the row a database quotes in the message of its error, and the values the app wrote by hand in a statement, both the one a library repeats in an error (`statements`) and the one in a span (`queries`). The app repeats that text in its own errors and in its logs, so it is looked for in every text the redaction reads (messages, fields, names, breadcrumbs), before anything else in it, and no option lets it through, `patterns: false` included. The value becomes [redacted], and what says where it broke stays: the user and the host, the constraint, the table, the columns. An SDK that takes more out of its driver's own error (the whole DETAIL line, the SQL) goes on doing it: these cases are for a text that reaches the redaction as it is here. Every search is linear and case-sensitive, except the statement's. A language may hide more, for the libraries of its own world (Hibernate, H2, EF Core), and says so in its own tests: the cases here must still give exactly the same result. A text the app raises itself (`raise exception`, `redis.error_reply`, a MongoDB `$where`) follows no shape and stays.",
+  "passwords_about": "After `://`: the user, up to the first of / ? # @ : (a space, a quote \" ' `, < and > end the address). When what follows is a colon, and the user does not start with [ (an IPv6 host), the value goes from the colon to the first @ before the end of the address, and on to any other @ that comes before / ? #. It is not a password when it is empty, or only digits (or nothing) followed by the end of the text or one of / ? # , ; ) ] } a space, a quote, < or >: that is a port. When there is no @ before the end of the address, the password may have spaces in it: it goes up to an @ at most 100 characters further on, on the same line and with no quote, < or > before it.",
+  "passwords": [
+    {
+      "name": "the password of a database",
+      "input": "connect failed: postgres://shop:test@db.example:5432/shop",
+      "expected": "connect failed: postgres://shop:[redacted]@db.example:5432/shop"
+    },
+    {
+      "name": "without a user, as in Redis",
+      "input": "redis://:test@cache:6379/0",
+      "expected": "redis://:[redacted]@cache:6379/0"
+    },
+    {
+      "name": "an at sign in the password",
+      "input": "https://shop:p@ss@queue.example/orders",
+      "expected": "https://shop:[redacted]@queue.example/orders"
+    },
+    {
+      "name": "a slash in the password",
+      "input": "postgres://shop:pa/ss?#1@db/shop",
+      "expected": "postgres://shop:[redacted]@db/shop"
+    },
+    {
+      "name": "a password that is only digits",
+      "input": "ftp://root:123456@db/shop",
+      "expected": "ftp://root:[redacted]@db/shop"
+    },
+    {
+      "name": "a scheme with a plus and several hosts",
+      "input": "mongodb+srv://shop:test@a.example,b.example/shop",
+      "expected": "mongodb+srv://shop:[redacted]@a.example,b.example/shop"
+    },
+    {
+      "name": "two addresses in one text",
+      "input": "from \"http://ana:um@a.example/x\" to 'http://ana:dois@b.example/y'",
+      "expected": "from \"http://ana:[redacted]@a.example/x\" to 'http://ana:[redacted]@b.example/y'"
+    },
+    {
+      "name": "a port is not a password",
+      "input": "GET http://shop.example:8080/@ana/orders and http://shop.example:3000",
+      "expected": "GET http://shop.example:8080/@ana/orders and http://shop.example:3000"
+    },
+    {
+      "name": "an at sign in the path",
+      "input": "https://social.example/@ana:7",
+      "expected": "https://social.example/@ana:7"
+    },
+    {
+      "name": "only the user",
+      "input": "ssh://git@code.example/shop.git",
+      "expected": "ssh://git@code.example/shop.git"
+    },
+    {
+      "name": "an empty password",
+      "input": "ftp://ana:@files.example/",
+      "expected": "ftp://ana:@files.example/"
+    },
+    {
+      "name": "an IPv6 host",
+      "input": "http://[::1]:8080/a@b",
+      "expected": "http://[::1]:8080/a@b"
+    },
+    {
+      "name": "a stack's address, with its line",
+      "input": "at pay (http://localhost:3000/assets/@shop/pay.js:10:5)",
+      "expected": "at pay (http://localhost:3000/assets/@shop/pay.js:10:5)"
+    },
+    {
+      "name": "an e-mail after the address",
+      "input": "see https://shop.example/help or write to ana@example.com",
+      "expected": "see https://shop.example/help or write to ana@example.com"
+    },
+    {
+      "name": "hidden already",
+      "input": "postgres://shop:[redacted]@db/shop",
+      "expected": "postgres://shop:[redacted]@db/shop"
+    },
+    {
+      "name": "a password with a space, which only a wrong address has",
+      "input": "parse \"http://shop:pass word@db/shop\": invalid userinfo",
+      "expected": "parse \"http://shop:[redacted]@db/shop\": invalid userinfo"
+    },
+    {
+      "name": "words after an address without a password",
+      "input": "open http://shop:x and write",
+      "expected": "open http://shop:x and write"
+    }
+  ],
+  "rows_about": "The sentences, in this order, with where the value ends; `…` is the value. `The last X of the line` is the last one before a line break, real or written as \\n in a repr, and without one the rest of the text. A quote that opens a value may have backslashes before it (a repr), which stay; those before the one that closes it go with the value. Postgres: `(columns)=(…)`, where the columns start at the last parenthesis with a space before it, at most 1000 characters back and on the same line, up to the first of `) already exists`, `) is not present in`, `) is still referenced`, `) conflicts with`, or else the last ) of the line; `Failing row contains (…`, up to a ) or ). followed by the end, a line break, a quote, \\ or ]; `invalid input syntax for T: \"…` and `invalid input value for T: \"…` (T with at most 300 characters), `malformed array literal: \"…`, `malformed record literal: \"…` and `field value out of range: \"…`, up to the last \" of the line; `value \"…\" is out of range`; ` at or near \"…\"`, up to a \" followed by the end, a space, \\ or one of ) , . : ; ' ] }, unless it is one word of letters and _, or only signs without quotes; `column \"…\" does not exist`, unless it is a name (letters, digits, _ . $ - and spaces). SQLite: `near \"…\": syntax error`, with the same exception as `at or near`; `unrecognized token: \"…`, up to the last \" of the line. MySQL: `Duplicate entry '…' for key`, the last `' for key` of the line, or else the first one after it, or else the rest of the text; `Truncated incorrect T value: '…`, up to the last ' of the line; ` value: '…' for column` or `for function`; ` near '…' at line `. SQL Server: `The duplicate key value is (…).`; `varchar value '…' to data type`; `Truncated value: '…`, up to the last ' of the line. Oracle: `row with column values (…`, up to the last ) of the line. MongoDB: `dup key: {…`, up to the last } of the line. Drizzle: a line break (or \\n written out) and `params: …`, to the end. SQLAlchemy: `[parameters: …`, up to the last ] of the line. Go: `invalid port \"…\" after host` and `invalid URL escape \"…`. After those, in the same order: `invalid value \"…\" for \"` (Postgres, a value that does not fit its format); the Postgres driver of Java: `Bad value for type T : …` (T with at most 300 characters) and `Bad value for type timestamp/date/time: …`, up to the line break, and ` started at position N in SQL …` (N with at most 300 characters), the whole statement, up to `. Expected ` or to the end; Laravel: ` (Connection: C, SQL: …` (C with at most 300 characters) and ` (SQL: …`, the whole statement, because it writes the values there with no quotes, up to the last ) of the text or to the end. Then: Postgres: `role`, `database` and `relation \"…\" does not exist`, with the same exception as `column`; `invalid value for parameter \"P\": \"…` (P with at most 300 characters, as everything that comes between two pieces of a sentence from here on) and ` in tsquery: \"…`, up to the last \" of the line; `time zone \"…\" not recognized`. SQLite: `no such column: \"…\" - should this be`, unless it is a name; `no such column: …` with no quote or backslash at the start, the rest of the line, unless it is only a name (letters, digits, _ . $ - and spaces) up to the end of the line or up to one of \" ' ) ] } , ; : \\ … that has no ASCII letter, digit, _ or character that is not ASCII right after it; `bad JSON path: '…`, up to the last ' of the line. MySQL: `XPATH syntax error: '…` and ` can't be set to the value of '…`, up to the last ' of the line; `Unknown column '…' in '` and `Unknown database '…` (the last ' of the line), unless it is a name. MongoDB: `Failed to parse T '…' in $convert`; `Error parsing date string '…'; `; `unrecognized time zone identifier: \"…`, up to the last \" of the line; ` with non-numeric argument: {…` and `Cannot create field F in element {…`, up to the last } of the line; ` of non-numeric type. {…} has the field `; `unknown operator: …` and `Unknown expression …`, as SQLite's column with no quotes; `no such command: '…`, up to the last ' of the line. Redis: `unknown command '…', with args beginning` and `with args beginning with: '…`, up to the last ' of the line, both also with ` in the place of '; `unknown subcommand '…'. Try `; ` for CONFIG SET - '…`, up to the last ' of the line; `Error in ACL SETUSER modifier '…': `; `user_script:N near '…`, up to the last ' of the line; and redis-py's `Command # N (…) of pipeline caused error`. Prisma: \"` invocation\", at most 2000 characters, { and a line break: from there to the first blank line (two line breaks, real or written out as the first one is), or to the end. Before all of them, the statements (`statements_about`). Last, Postgres's lines: after a line break, or \\n written out, DETAIL, CONTEXT, QUERY or STATEMENT (also DETALHE, DETALLE, CONTEXTO, CONSULTA, COMANDO, SENTENCIA) with a colon and two spaces, or LINE n (LINHA, LINEA, LÍNEA) with a colon and one space: the rest is hidden up to a line that starts with another label in capitals, [, (, an indented `at ` or `... `, or `Caused by: `. A line whose value one of the sentences already hid (`)=([redacted]` or `contains ([redacted]`) stays.",
+  "rows": [
+    {
+      "name": "Postgres, a unique key",
+      "input": "Key (email)=(ana@example.com) already exists.",
+      "expected": "Key (email)=([redacted]) already exists."
+    },
+    {
+      "name": "two columns and a parenthesis in the value",
+      "input": "Key (tenant_id, lower(name))=(7, Ana (loja)) already exists.",
+      "expected": "Key (tenant_id, lower(name))=([redacted]) already exists."
+    },
+    {
+      "name": "a foreign key",
+      "input": "Key (user_id)=(4932) is not present in table \"users\".",
+      "expected": "Key (user_id)=([redacted]) is not present in table \"users\"."
+    },
+    {
+      "name": "a server that speaks Portuguese",
+      "input": "Chave (email)=(ana@example.com) já existe.",
+      "expected": "Chave (email)=([redacted]) já existe."
+    },
+    {
+      "name": "the lines of Postgres",
+      "input": "duplicate key value violates unique constraint \"users_email_key\"\nDETAIL:  Key (email)=(ana@example.com) already exists.\nHINT:  try another",
+      "expected": "duplicate key value violates unique constraint \"users_email_key\"\nDETAIL:  Key (email)=([redacted]) already exists.\nHINT:  try another"
+    },
+    {
+      "name": "a row with a line break in it",
+      "input": "null value in column \"total\"\nDETAIL:  Failing row contains (7, Rua A\nCasa 2, null).",
+      "expected": "null value in column \"total\"\nDETAIL:  Failing row contains ([redacted])."
+    },
+    {
+      "name": "a detail with another sentence",
+      "input": "invalid json\nDETAIL:  Token \"ana@example.com\" is invalid.\nCONTEXT:  JSON data, line 1: ana@example.com",
+      "expected": "invalid json\nDETAIL:  [redacted]\nCONTEXT:  [redacted]"
+    },
+    {
+      "name": "the piece of the query",
+      "input": "syntax error at end of input\nLINE 1: SELECT * FROM users WHERE email = 'ana@example.com' AND\n                                                               ^",
+      "expected": "syntax error at end of input\nLINE 1: [redacted]"
+    },
+    {
+      "name": "the lines, and the stack after them",
+      "input": "oops\nCONTEXT:  COPY users, line 1: \"ana\"\n    at Pay.run (pay.js:1:2)",
+      "expected": "oops\nCONTEXT:  [redacted]\n    at Pay.run (pay.js:1:2)"
+    },
+    {
+      "name": "a value of the wrong type",
+      "input": "invalid input syntax for type integer: \"ana@example.com\"",
+      "expected": "invalid input syntax for type integer: \"[redacted]\""
+    },
+    {
+      "name": "the same, with the code after",
+      "input": "ERROR: invalid input value for enum status: \"ana\" (SQLSTATE 22P02)",
+      "expected": "ERROR: invalid input value for enum status: \"[redacted]\" (SQLSTATE 22P02)"
+    },
+    {
+      "name": "a number too large",
+      "input": "value \"99999999999\" is out of range for type integer",
+      "expected": "value \"[redacted]\" is out of range for type integer"
+    },
+    {
+      "name": "a value where a word was expected",
+      "input": "syntax error at or near \"'ana@example\"",
+      "expected": "syntax error at or near \"[redacted]\""
+    },
+    {
+      "name": "a word of SQL",
+      "input": "syntax error at or near \"FORM\"",
+      "expected": "syntax error at or near \"FORM\""
+    },
+    {
+      "name": "a sign",
+      "input": "syntax error at or near \")\"",
+      "expected": "syntax error at or near \")\""
+    },
+    {
+      "name": "MySQL, a repeated value",
+      "input": "Duplicate entry 'ana@example.com' for key 'users.email'",
+      "expected": "Duplicate entry '[redacted]' for key 'users.email'"
+    },
+    {
+      "name": "a quote in the repeated value",
+      "input": "Duplicate entry 'D'Ana' for key 'users.name'",
+      "expected": "Duplicate entry '[redacted]' for key 'users.name'"
+    },
+    {
+      "name": "MySQL, a value of the wrong type",
+      "input": "Incorrect integer value: 'ana' for column 'age' at row 1",
+      "expected": "Incorrect integer value: '[redacted]' for column 'age' at row 1"
+    },
+    {
+      "name": "MySQL, the piece of the query",
+      "input": "check the manual for the right syntax to use near 'FORM users WHERE email = 'ana@example.com'' at line 1",
+      "expected": "check the manual for the right syntax to use near '[redacted]' at line 1"
+    },
+    {
+      "name": "SQL Server",
+      "input": "Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (ana@example.com).",
+      "expected": "Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is ([redacted])."
+    },
+    {
+      "name": "MongoDB",
+      "input": "E11000 duplicate key error collection: shop.users index: email_1 dup key: { email: \"ana@example.com\" }",
+      "expected": "E11000 duplicate key error collection: shop.users index: email_1 dup key: {[redacted]}"
+    },
+    {
+      "name": "Drizzle",
+      "input": "Failed query: insert into \"users\" (\"email\") values ($1)\nparams: ana@example.com,7",
+      "expected": "Failed query: insert into \"users\" (\"email\") values ($1)\nparams: [redacted]"
+    },
+    {
+      "name": "SQLAlchemy",
+      "input": "UNIQUE constraint failed: users.email\n[SQL: INSERT INTO users (email) VALUES (?)]\n[parameters: ('ana@example.com',)]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)",
+      "expected": "UNIQUE constraint failed: users.email\n[SQL: INSERT INTO users (email) VALUES (?)]\n[parameters: [redacted]]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)"
+    },
+    {
+      "name": "knex, the statement with the values",
+      "input": "insert into \"users\" (\"email\", \"name\") values ('ana@example.com', 'D''Ana') - duplicate key value violates unique constraint \"users_email_key\"",
+      "expected": "insert into \"users\" (\"email\", \"name\") values ('[redacted]', '[redacted]') - duplicate key value violates unique constraint \"users_email_key\""
+    },
+    {
+      "name": "a statement that did not fail",
+      "input": "select 'open' as status from orders",
+      "expected": "select 'open' as status from orders"
+    },
+    {
+      "name": "SQLite writes no value",
+      "input": "UNIQUE constraint failed: users.email",
+      "expected": "UNIQUE constraint failed: users.email"
+    },
+    {
+      "name": "an app's own lines",
+      "input": "report\nDETAIL: 3 orders\nQUERY: orders of today",
+      "expected": "report\nDETAIL: 3 orders\nQUERY: orders of today"
+    },
+    {
+      "name": "a formula",
+      "input": "f(x)=(a+b)",
+      "expected": "f(x)=(a+b)"
+    },
+    {
+      "name": "hidden already",
+      "input": "Key (email)=([redacted]) already exists.",
+      "expected": "Key (email)=([redacted]) already exists."
+    },
+    {
+      "name": "a quote in the value where a word was expected",
+      "input": "syntax error at or near \"'ana\"maria'\" (SQLSTATE 42601)",
+      "expected": "syntax error at or near \"[redacted]\" (SQLSTATE 42601)"
+    },
+    {
+      "name": "the end of the sentence in the repeated value",
+      "input": "Duplicate entry 'o'hara' for key 'x' for key 'users.name'",
+      "expected": "Duplicate entry '[redacted]' for key 'users.name'"
+    },
+    {
+      "name": "a list Postgres could not read",
+      "input": "malformed array literal: \"{ana@example.com\"",
+      "expected": "malformed array literal: \"[redacted]\""
+    },
+    {
+      "name": "a date that does not exist",
+      "input": "date/time field value out of range: \"2026-99-99\"",
+      "expected": "date/time field value out of range: \"[redacted]\""
+    },
+    {
+      "name": "a value read as a column",
+      "input": "column \"ana@example.com\" does not exist",
+      "expected": "column \"[redacted]\" does not exist"
+    },
+    {
+      "name": "a column that does not exist",
+      "input": "column \"e_mail\" does not exist",
+      "expected": "column \"e_mail\" does not exist"
+    },
+    {
+      "name": "MySQL, a truncated value",
+      "input": "Truncated incorrect DOUBLE value: 'ana@example.com'",
+      "expected": "Truncated incorrect DOUBLE value: '[redacted]'"
+    },
+    {
+      "name": "SQLite, a value where a word was expected",
+      "input": "near \"'ana@example.com'\": syntax error",
+      "expected": "near \"[redacted]\": syntax error"
+    },
+    {
+      "name": "SQLite, a word",
+      "input": "near \"FORM\": syntax error",
+      "expected": "near \"FORM\": syntax error"
+    },
+    {
+      "name": "SQLite, a quote that does not close",
+      "input": "unrecognized token: \"'ana@example.com\"",
+      "expected": "unrecognized token: \"[redacted]\""
+    },
+    {
+      "name": "SQL Server, a value of the wrong type",
+      "input": "Conversion failed when converting the nvarchar value 'ana' to data type int.",
+      "expected": "Conversion failed when converting the nvarchar value '[redacted]' to data type int."
+    },
+    {
+      "name": "SQL Server, a value too long",
+      "input": "String or binary data would be truncated in table 'shop.users', column 'name'. Truncated value: 'Ana Ma'.",
+      "expected": "String or binary data would be truncated in table 'shop.users', column 'name'. Truncated value: '[redacted]'."
+    },
+    {
+      "name": "Oracle",
+      "input": "ORA-00001: unique constraint (SHOP.USERS_EMAIL) violated on table SHOP.USERS columns (EMAIL)\nORA-03301: row with column values (EMAIL:'ana@example.com') already exists",
+      "expected": "ORA-00001: unique constraint (SHOP.USERS_EMAIL) violated on table SHOP.USERS columns (EMAIL)\nORA-03301: row with column values ([redacted]) already exists"
+    },
+    {
+      "name": "the lines in a repr",
+      "input": "UndefinedColumn('no column\\nLINE 1: select * from users whre e = \\'ana@example.com\\'\\n          ^\\n')",
+      "expected": "UndefinedColumn('no column\\nLINE 1: [redacted]"
+    },
+    {
+      "name": "a detail in a repr, after the query",
+      "input": "E('oops\\nLINE 1: select 1\\nDETAIL:  Key (email)=(ana@example.com) already exists.\\n')",
+      "expected": "E('oops\\nLINE 1: [redacted]\\nDETAIL:  Key (email)=([redacted]) already exists.\\n')"
+    },
+    {
+      "name": "an escaped quote",
+      "input": "(1062, \"Duplicate entry \\'D\\\"ana@example.com\\' for key \\'users.email\\'\")",
+      "expected": "(1062, \"Duplicate entry \\'[redacted]' for key \\'users.email\\'\")"
+    },
+    {
+      "name": "SQLAlchemy, a statement with the values",
+      "input": "no such column\n[SQL: insert into users values (1, 'ana@example.com')]\n(Background on this error at: https://sqlalche.me/e/20/e3q8)",
+      "expected": "no such column\n[SQL: insert into users values ([redacted], '[redacted]')]\n(Background on this error at: https://sqlalche.me/e/20/e3q8)"
+    },
+    {
+      "name": "Go, the password it took for a port",
+      "input": "invalid port \":pa\" after host",
+      "expected": "invalid port \"[redacted]\" after host"
+    },
+    {
+      "name": "Go, a wrong escape in the password",
+      "input": "invalid URL escape \"%zz\"",
+      "expected": "invalid URL escape \"[redacted]\""
+    },
+    {
+      "name": "an app's own values",
+      "input": "the value \"blue\" is not a color, and the column \"size\" is empty",
+      "expected": "the value \"blue\" is not a color, and the column \"size\" is empty"
+    },
+    {
+      "name": "a role",
+      "input": "role \"ana@example.com\" does not exist",
+      "expected": "role \"[redacted]\" does not exist"
+    },
+    {
+      "name": "a role with the look of a name",
+      "input": "role \"ana\" does not exist",
+      "expected": "role \"ana\" does not exist"
+    },
+    {
+      "name": "a database and a table",
+      "input": "database \"ana@x\" does not exist, relation \"ana@x\" does not exist",
+      "expected": "database \"[redacted]\" does not exist, relation \"[redacted]\" does not exist"
+    },
+    {
+      "name": "the value of a parameter",
+      "input": "invalid value for parameter \"TimeZone\": \"ana\"",
+      "expected": "invalid value for parameter \"TimeZone\": \"[redacted]\""
+    },
+    {
+      "name": "a time zone",
+      "input": "time zone \"ana\" not recognized",
+      "expected": "time zone \"[redacted]\" not recognized"
+    },
+    {
+      "name": "a text search",
+      "input": "syntax error in tsquery: \"ana maria\"",
+      "expected": "syntax error in tsquery: \"[redacted]\""
+    },
+    {
+      "name": "SQLite, a column",
+      "input": "no such column: ana maria@example.com",
+      "expected": "no such column: [redacted]"
+    },
+    {
+      "name": "SQLite, a column with the look of a name",
+      "input": "OperationalError('no such column: u.nam')",
+      "expected": "OperationalError('no such column: u.nam')"
+    },
+    {
+      "name": "SQLite, a column between double quotes",
+      "input": "no such column: \"ana@example.com\" - should this be a string literal in single-quotes?",
+      "expected": "no such column: \"[redacted]\" - should this be a string literal in single-quotes?"
+    },
+    {
+      "name": "SQLite, a name between double quotes",
+      "input": "no such column: \"nam\" - should this be a string literal in single-quotes?",
+      "expected": "no such column: \"nam\" - should this be a string literal in single-quotes?"
+    },
+    {
+      "name": "SQLite, a JSON path",
+      "input": "bad JSON path: 'ana'",
+      "expected": "bad JSON path: '[redacted]'"
+    },
+    {
+      "name": "MySQL, an XPath",
+      "input": "XPATH syntax error: '~ana'",
+      "expected": "XPATH syntax error: '[redacted]'"
+    },
+    {
+      "name": "MySQL, a variable",
+      "input": "Variable 'sql_mode' can't be set to the value of 'ana'",
+      "expected": "Variable 'sql_mode' can't be set to the value of '[redacted]'"
+    },
+    {
+      "name": "MySQL, a column",
+      "input": "Unknown column 'ana@example.com' in 'where clause'",
+      "expected": "Unknown column '[redacted]' in 'where clause'"
+    },
+    {
+      "name": "MySQL, a column with the look of a name",
+      "input": "Unknown column 'u.nam' in 'where clause'",
+      "expected": "Unknown column 'u.nam' in 'where clause'"
+    },
+    {
+      "name": "MySQL, a database",
+      "input": "Unknown database 'ana@example.com'",
+      "expected": "Unknown database '[redacted]'"
+    },
+    {
+      "name": "MySQL, a database with the look of a name",
+      "input": "Unknown database 'shop-2'",
+      "expected": "Unknown database 'shop-2'"
+    },
+    {
+      "name": "MongoDB, a number",
+      "input": "Failed to parse number 'ana' in $convert with no onError value: Did not consume whole string.",
+      "expected": "Failed to parse number '[redacted]' in $convert with no onError value: Did not consume whole string."
+    },
+    {
+      "name": "MongoDB, a date",
+      "input": "Error parsing date string 'ana'; 0: Unexpected character",
+      "expected": "Error parsing date string '[redacted]'; 0: Unexpected character"
+    },
+    {
+      "name": "MongoDB, a time zone",
+      "input": "unrecognized time zone identifier: \"ana\"",
+      "expected": "unrecognized time zone identifier: \"[redacted]\""
+    },
+    {
+      "name": "MongoDB, an increment",
+      "input": "Cannot increment with non-numeric argument: {n: \"ana\"}",
+      "expected": "Cannot increment with non-numeric argument: {[redacted]}"
+    },
+    {
+      "name": "MongoDB, the document of an increment",
+      "input": "Cannot apply $inc to a value of non-numeric type. {_id: \"ana\"} has the field 'n' of non-numeric type string",
+      "expected": "Cannot apply $inc to a value of non-numeric type. {[redacted]} has the field 'n' of non-numeric type string"
+    },
+    {
+      "name": "MongoDB, an element",
+      "input": "Cannot create field 'a' in element {nick: \"ana\"}",
+      "expected": "Cannot create field 'a' in element {[redacted]}"
+    },
+    {
+      "name": "MongoDB, an operator",
+      "input": "unknown operator: $ana@example.com",
+      "expected": "unknown operator: [redacted]"
+    },
+    {
+      "name": "MongoDB, an operator with the look of a name",
+      "input": "unknown operator: $regx",
+      "expected": "unknown operator: $regx"
+    },
+    {
+      "name": "MongoDB, an expression",
+      "input": "Invalid $project :: caused by :: Unknown expression $ana@example.com",
+      "expected": "Invalid $project :: caused by :: Unknown expression [redacted]"
+    },
+    {
+      "name": "MongoDB, a command",
+      "input": "no such command: 'ana'",
+      "expected": "no such command: '[redacted]'"
+    },
+    {
+      "name": "Redis, a command",
+      "input": "ERR unknown command 'NOPE', with args beginning with: 'ana' 'maria' ",
+      "expected": "ERR unknown command '[redacted]', with args beginning with: '[redacted]' "
+    },
+    {
+      "name": "an older Redis",
+      "input": "ERR unknown command `NOPE`, with args beginning with: `ana`, `maria`, ",
+      "expected": "ERR unknown command `[redacted]`, with args beginning with: `[redacted]`, "
+    },
+    {
+      "name": "the command of the app's own program",
+      "input": "error: unknown command 'deploy'",
+      "expected": "error: unknown command 'deploy'"
+    },
+    {
+      "name": "Redis, a subcommand",
+      "input": "ERR unknown subcommand 'ana'. Try CONFIG HELP.",
+      "expected": "ERR unknown subcommand '[redacted]'. Try CONFIG HELP."
+    },
+    {
+      "name": "Redis, an option",
+      "input": "ERR Unknown option or number of arguments for CONFIG SET - 'ana'",
+      "expected": "ERR Unknown option or number of arguments for CONFIG SET - '[redacted]'"
+    },
+    {
+      "name": "Redis, a user",
+      "input": "ERR Error in ACL SETUSER modifier 'ana': Syntax error",
+      "expected": "ERR Error in ACL SETUSER modifier '[redacted]': Syntax error"
+    },
+    {
+      "name": "Redis, a script",
+      "input": "ERR Error compiling script (new function): user_script:1: '=' expected near 'ana'",
+      "expected": "ERR Error compiling script (new function): user_script:1: '=' expected near '[redacted]'"
+    },
+    {
+      "name": "Redis's client for Python",
+      "input": "Command # 2 (LPUSH a ana (b)) of pipeline caused error: WRONGTYPE",
+      "expected": "Command # 2 ([redacted]) of pipeline caused error: WRONGTYPE"
+    },
+    {
+      "name": "Prisma",
+      "input": "\nInvalid `prisma.people.findMany()` invocation:\n\n{\n  where: {\n    age: \"ana\"\n         ~~~~~\n  }\n}\n\nArgument `age`: Invalid value provided. Expected Int, provided String.",
+      "expected": "\nInvalid `prisma.people.findMany()` invocation:\n\n{\n[redacted]\n\nArgument `age`: Invalid value provided. Expected Int, provided String."
+    },
+    {
+      "name": "Prisma, in an inspect",
+      "input": "\"Invalid `prisma.a.findMany()` invocation:\\n\\n{\\n  age: \\\"ana\\\"\\n}\\n\\nArgument `age`: Invalid\"",
+      "expected": "\"Invalid `prisma.a.findMany()` invocation:\\n\\n{\\n[redacted]\\n\\nArgument `age`: Invalid\""
+    },
+    {
+      "name": "Prisma, with no object",
+      "input": "\nInvalid `prisma.a.create()` invocation:\n\n\nUnique constraint failed on the fields: (`email`)",
+      "expected": "\nInvalid `prisma.a.create()` invocation:\n\n\nUnique constraint failed on the fields: (`email`)"
+    }
+  ],
+  "statements_about": "The statement a library repeats in its error, or a log beside it, with the values the app wrote in it by hand. The statement stays and its values become [redacted]: they are looked for only inside it, in this order. (1) From `[SQL: ` (SQLAlchemy) to the first ] followed by a line break; from `Failed query: ` (Drizzle) to a line break and `params: `; from `### SQL: ` (MyBatis) to a line break and `###`; from the line break after a colon (Ruby's sqlite3), when a statement starts there or when `\": syntax error` is before the colon, to the end. Each one goes to the end of the text when its end is not there, and is looked for again after it. (2) Before a dash (knex, `statement - message`), wherever the statement starts. The text is read in pieces, each one up to a line break, 1 to 20 spaces and `at ` (the stack), or to the end. In each piece the end of the statement is the last ` - `, and without one there is nothing to do. The statement starts at the first place before that dash where a statement starts, when no ASCII letter, digit, _ or character that is not ASCII comes right before it (the n, r or t of a \\n, \\r or \\t written out may). When the database says it did not understand it (a ` - ` of the piece followed, on the same line, by at most 250 characters without quotes and ` near ` with a quote, as in `near \"x\": syntax error`, `syntax error at or near \"x\"` and MySQL's `to use near 'x …'`), the first word of a statement is enough, and so is the word after that quote (letters and _), the first time it is in the piece as a whole word: the statement starts at the earliest of them. What comes after the dash is the driver's message, and stays for the sentences of `rows`. (3) Between brackets (Spring, jOOQ, Hibernate): after `SQL [`, unless `executing ` is before it, after `SQL grammar [`, and after `] [` when a statement starts there, up to the ] that closes it, counting the ones that open inside and outside a value. A statement starts, in any case and after at most 20 spaces, with more than its first word, because an app also writes `select a plan - then pay`. T is a table: up to 300 pieces, each one a character that is not a space, a double quote, ` , ( or [, or up to 100 characters between double quotes, ` or [ ] on the same line. A space is a real one or \\n, \\r or \\t written out, 1 to 20 of them, and at most 20 before a sign. The shapes: `insert` (with at most three words after it) or `replace`, `into T` and then ( or one of as, values, select, with, default, set, overriding; `merge into T` (and an alias) `using`; `update`, at most 300 characters on the same line, `set`, up to 300 characters that are neither a space nor =, and =; `delete from T` (and an alias) and one of where, using, order, limit, returning; `with` (and recursive) `T`, maybe columns between parentheses, `as`, maybe materialized or not materialized, and (; `call` and a name (letters, digits, _ and dots) right before (; `create` or `alter`, `user` or `role` and, at most 300 characters further on in the same line, password or identified. `select` needs one of two things. Either what follows it is a quote or $ (maybe after a backslash); a ( followed by a quote, a digit, ( or select; a number followed by a comma, ), ::, `as`, or one of - + * / % between spaces and then a quote or a digit; or a word (letters, digits, _ and dots) followed by one of , ( = < > | != :: or by one of + * / % ~ between spaces. Or, before the end of the statement, there is a `from` followed by a letter, _, a character that is not ASCII, a double quote, `, [, ( or a backslash. The end of a line is a real one or \\n written out. The values: between single quotes, up to the quote that closes, where '' and \\' are part of the value, and so is a quote right before an ASCII letter, a digit, _ or any character that is not ASCII ('O'Brien', which nobody escaped); between double quotes, up to the next one (or the next \\\" when the first has a backslash before it), unless it is a name (letters, digits, _ . $ - and spaces, at most 300 characters), which MySQL would take for a text and nobody can tell; between $$ or $tag$, with the marks; and a number, by the same rule as in `queries`, #7 included, where the sign and the # stay. The digits of a word, of a placeholder ($1, ?1, :1, @p1) and of what follows a \\n written out are not numbers. An empty value stays. A value that starts inside the statement goes to its own end, even past the statement's. A quote that never closes and has no letter, digit, _ or character that is not ASCII after it opens no value (the end of an inspect). Any other goes to the end of the text; before a dash, to that dash; between brackets, to the last `]; `, or else the last ], so that what the database said stays, unless the text was cut or that bracket is the one of a [redacted]. The same goes for a $tag$ that never closes.",
+  "statements": [
+    {
+      "name": "Spring",
+      "input": "StatementCallback; SQL [select 'ana@example.com'::int]; ERROR: invalid",
+      "expected": "StatementCallback; SQL [select '[redacted]'::int]; ERROR: invalid"
+    },
+    {
+      "name": "Spring, a wrong statement",
+      "input": "StatementCallback; bad SQL grammar [selec 'ana@example.com']",
+      "expected": "StatementCallback; bad SQL grammar [selec '[redacted]']"
+    },
+    {
+      "name": "a bracket in the value and a quote after the statement",
+      "input": "x; uncategorized SQLException for SQL [call f('a', 'it''s ]; b')]; SQL state [42]; it's 'c'",
+      "expected": "x; uncategorized SQLException for SQL [call f('[redacted]', '[redacted]')]; SQL state [42]; it's 'c'"
+    },
+    {
+      "name": "a bracket in the statement",
+      "input": "SQL [select a[1], 'ana' from u]; can't, 'b'",
+      "expected": "SQL [select a[[redacted]], '[redacted]' from u]; can't, 'b'"
+    },
+    {
+      "name": "an empty value",
+      "input": "SQL [select '' from u]",
+      "expected": "SQL [select '' from u]"
+    },
+    {
+      "name": "a name and a value between double quotes",
+      "input": "bad SQL grammar [select \"o\".\"full name\" from o where email = \"ana@example.com\" and n = 'it']",
+      "expected": "bad SQL grammar [select \"o\".\"full name\" from o where email = \"[redacted]\" and n = '[redacted]']"
+    },
+    {
+      "name": "a value nobody escaped",
+      "input": "SQL [select 1 where n = 'O'Brien']; ERROR: oops",
+      "expected": "SQL [select [redacted] where n = '[redacted]']; ERROR: oops"
+    },
+    {
+      "name": "a value that never closes",
+      "input": "SQL [select 1 where n = 'ana]; ERROR: oops [x]",
+      "expected": "SQL [select [redacted] where n = '[redacted]]; ERROR: oops [x]"
+    },
+    {
+      "name": "escaped double quotes",
+      "input": "E('SQL [select \\\"id\\\", \\\"ana@example.com\\\"]; \\\"y@z\\\"')",
+      "expected": "E('SQL [select \\\"id\\\", \\\"[redacted]\\\"]; \\\"y@z\\\"')"
+    },
+    {
+      "name": "Hibernate",
+      "input": "JDBC exception executing SQL [Table 'shop.u' doesn't exist] [select 'ana' from u] [n/a]",
+      "expected": "JDBC exception executing SQL [Table 'shop.u' doesn't exist] [select '[redacted]' from u] [n/a]"
+    },
+    {
+      "name": "brackets with no statement",
+      "input": "[a] ['b'] and ['c']",
+      "expected": "[a] ['b'] and ['c']"
+    },
+    {
+      "name": "Ruby's sqlite3",
+      "input": "SQLite3::SQLException: near \"whre\": syntax error:\nselect * from t whre 'ana@example.com'",
+      "expected": "SQLite3::SQLException: near \"whre\": syntax error:\nselect * from t whre '[redacted]'"
+    },
+    {
+      "name": "Ruby's sqlite3, the first word wrong",
+      "input": "near \"selec\": syntax error:\nselec 'ana@example.com'",
+      "expected": "near \"selec\": syntax error:\nselec '[redacted]'"
+    },
+    {
+      "name": "Ruby's sqlite3, another error",
+      "input": "no such column: nam:\nselect nam from t\nwhere email = 'ana@example.com'",
+      "expected": "no such column: nam:\nselect nam from t\nwhere email = '[redacted]'"
+    },
+    {
+      "name": "the same in an inspect",
+      "input": "#<SQLite3::SQLException: \"no such table: t:\\nselect 1 from t where e = 'ana@example.com'\">",
+      "expected": "#<SQLite3::SQLException: \"no such table: t:\\nselect [redacted] from t where e = '[redacted]'\">"
+    },
+    {
+      "name": "Drizzle",
+      "input": "Failed query: select 1 from u where email = 'ana@example.com' and id = $1\nparams: 7",
+      "expected": "Failed query: select [redacted] from u where email = '[redacted]' and id = $1\nparams: [redacted]"
+    },
+    {
+      "name": "MyBatis",
+      "input": "### Error querying database.\n### SQL: select * from u where name = 'ana'\n### Cause: java.sql.SQLException: can't read 'u'",
+      "expected": "### Error querying database.\n### SQL: select * from u where name = '[redacted]'\n### Cause: java.sql.SQLException: can't read 'u'"
+    },
+    {
+      "name": "SQLAlchemy, a value between double quotes",
+      "input": "no such column\n[SQL: select \"id\" from u where e = \"ana@example.com\"]\n(Background: \"a@b\")",
+      "expected": "no such column\n[SQL: select \"id\" from u where e = \"[redacted]\"]\n(Background: \"a@b\")"
+    },
+    {
+      "name": "knex, a value between double quotes",
+      "input": "select `id` from `u` where e = \"ana@example.com\" - Unknown column 'x' in 'where clause'",
+      "expected": "select `id` from `u` where e = \"[redacted]\" - Unknown column 'x' in 'where clause'"
+    },
+    {
+      "name": "Laravel, which writes the values with no quotes",
+      "input": "SQLSTATE[42703]: Undefined column: 7 ERROR:  column \"nope\" does not exist (Connection: pgsql, SQL: select nope from \"users\" where email = ana@example.com and f(1))",
+      "expected": "SQLSTATE[42703]: Undefined column: 7 ERROR:  column \"nope\" does not exist (Connection: pgsql, SQL: [redacted])"
+    },
+    {
+      "name": "an older Laravel",
+      "input": "SQLSTATE[HY000]: General error: 1 no such table: users (SQL: select * from users where email = ana@example.com)",
+      "expected": "SQLSTATE[HY000]: General error: 1 no such table: users (SQL: [redacted])"
+    },
+    {
+      "name": "the Postgres driver of Java, a quote that does not close",
+      "input": "Unterminated string literal started at position 7 in SQL select 'ana@example.com\n. Expected  char",
+      "expected": "Unterminated string literal started at position 7 in SQL [redacted]. Expected  char"
+    },
+    {
+      "name": "the Postgres driver of Java, a value of the wrong type",
+      "input": "Bad value for type int : ana@example.com\n\tat x",
+      "expected": "Bad value for type int : [redacted]\n\tat x"
+    },
+    {
+      "name": "the Postgres driver of Java, a date",
+      "input": "Bad value for type timestamp/date/time: ana@example.com",
+      "expected": "Bad value for type timestamp/date/time: [redacted]"
+    },
+    {
+      "name": "a value that does not fit its format",
+      "input": "ERROR: invalid value \"ana\" for \"YYYY\"",
+      "expected": "ERROR: invalid value \"[redacted]\" for \"YYYY\""
+    },
+    {
+      "name": "an app's own text after a colon",
+      "input": "the choices:\n'blue' or 'red'",
+      "expected": "the choices:\n'blue' or 'red'"
+    },
+    {
+      "name": "numbers and dollar quotes in a statement",
+      "input": "Failed query: insert into t1 (a2) values (7, -1.5e-3, 0xFF, $1, ?2, :3, $x$ana$x$, $$ana$$, #42)\nparams: ",
+      "expected": "Failed query: insert into t1 (a2) values ([redacted], -[redacted], [redacted], $1, ?2, :3, [redacted], [redacted], #[redacted])\nparams: "
+    },
+    {
+      "name": "a dollar quote that never closes",
+      "input": "### SQL: select $$ana\n### Cause: 7",
+      "expected": "### SQL: select [redacted]"
+    },
+    {
+      "name": "knex, in the stack",
+      "input": "SqliteError: insert into `people` (`email`, `age`) values ('ana@example.com', 41) - UNIQUE constraint failed: people.email\n    at Database.prepare (/app/a - b.js:10:5)",
+      "expected": "SqliteError: insert into `people` (`email`, `age`) values ('[redacted]', [redacted]) - UNIQUE constraint failed: people.email\n    at Database.prepare (/app/a - b.js:10:5)"
+    },
+    {
+      "name": "knex, after words, and a number before the statement",
+      "input": "order 88: the query said insert into \"public\".\"full name\"\n(a) values (7) - code 23505",
+      "expected": "order 88: the query said insert into \"public\".\"full name\"\n(a) values ([redacted]) - code 23505"
+    },
+    {
+      "name": "knex, two errors in one text",
+      "input": "error: delete from a where b = 5 - x\n    at f (/a.js:1:2)\n[cause]: error: delete from a where b = 6 - y\n    at g (/a.js:3:4)",
+      "expected": "error: delete from a where b = [redacted] - x\n    at f (/a.js:1:2)\n[cause]: error: delete from a where b = [redacted] - y\n    at g (/a.js:3:4)"
+    },
+    {
+      "name": "knex, the mark in a value",
+      "input": "error: update people set name = 'ana - maria', t1.a2 = 5 where id = 9 - deadlock detected",
+      "expected": "error: update people set name = '[redacted]', t1.a2 = [redacted] where id = [redacted] - deadlock detected"
+    },
+    {
+      "name": "knex, in an inspect",
+      "input": "{\"message\":\"select * from \\\"users\\\" where \\\"id\\\" = 5\\n and e = 'ana' - boom\"}",
+      "expected": "{\"message\":\"select * from \\\"users\\\" where \\\"id\\\" = [redacted]\\n and e = '[redacted]' - boom\"}"
+    },
+    {
+      "name": "knex, a select with no table",
+      "input": "error: select 'ana@example.com'::int - invalid input syntax for type integer: \"ana@example.com\"",
+      "expected": "error: select '[redacted]'::int - invalid input syntax for type integer: \"[redacted]\""
+    },
+    {
+      "name": "knex, a with",
+      "input": "error: with x as (select 'ana') select * from x - boom",
+      "expected": "error: with x as (select '[redacted]') select * from x - boom"
+    },
+    {
+      "name": "knex, a password in a statement",
+      "input": "error: create user shop with password 'test' - permission denied",
+      "expected": "error: create user shop with password '[redacted]' - permission denied"
+    },
+    {
+      "name": "knex, a value that never closes",
+      "input": "select 'ana - unrecognized token: \"'ana\"",
+      "expected": "select '[redacted] - unrecognized token: \"[redacted]\""
+    },
+    {
+      "name": "knex, the first word wrong",
+      "input": "SqliteError: selec 'ana@example.com', 7 from people - near \"selec\": syntax error",
+      "expected": "SqliteError: selec '[redacted]', [redacted] from people - near \"selec\": syntax error"
+    },
+    {
+      "name": "knex, another word wrong",
+      "input": "error: select nope 'ana' frm people limit 3 - syntax error at or near \"frm\"",
+      "expected": "error: select nope '[redacted]' frm people limit [redacted] - syntax error at or near \"frm\""
+    },
+    {
+      "name": "knex, the first word wrong, in MySQL",
+      "input": "Error: selec 'ana' - You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'selec 'ana'' at line 1",
+      "expected": "Error: selec '[redacted]' - You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '[redacted]' at line 1"
+    },
+    {
+      "name": "an app's own text: select",
+      "input": "Please select a plan - then pay 10",
+      "expected": "Please select a plan - then pay 10"
+    },
+    {
+      "name": "an app's own text: select and a number",
+      "input": "Select 2 plans - 3 left, 'gold' or 'silver'",
+      "expected": "Select 2 plans - 3 left, 'gold' or 'silver'"
+    },
+    {
+      "name": "an app's own text: update",
+      "input": "update your plan - it's 'free' for 30 days",
+      "expected": "update your plan - it's 'free' for 30 days"
+    },
+    {
+      "name": "an app's own text: update and set",
+      "input": "we update the app and set 'dark' for 5 users - done in 7 s",
+      "expected": "we update the app and set 'dark' for 5 users - done in 7 s"
+    },
+    {
+      "name": "an app's own text: delete",
+      "input": "delete from the list 3 items - ok",
+      "expected": "delete from the list 3 items - ok"
+    },
+    {
+      "name": "an app's own text: insert",
+      "input": "insert into the form 'name' and 2 more - ok",
+      "expected": "insert into the form 'name' and 2 more - ok"
+    },
+    {
+      "name": "an app's own text: with",
+      "input": "with 3 items as a gift - 'thanks'",
+      "expected": "with 3 items as a gift - 'thanks'"
+    },
+    {
+      "name": "an app's own text: the end of another word",
+      "input": "preselect * from users where id = 5 - ok",
+      "expected": "preselect * from users where id = 5 - ok"
+    },
+    {
+      "name": "an app's own text: a statement after the mark",
+      "input": "job 7 - insert into people (a) values (5)",
+      "expected": "job 7 - insert into people (a) values (5)"
+    },
+    {
+      "name": "an app's own text: a misspelt word with no syntax error",
+      "input": "selec 'ana', 7 - try again",
+      "expected": "selec 'ana', 7 - try again"
+    }
+  ],
+  "steps_about": "A log as a step of the trail (breadcrumbs.json), in one line and cut at 300 characters. The value is hidden before that: afterwards, a password would have lost the @ that ends it, and Postgres's lines the break that starts them.",
+  "steps": [
+    {
+      "name": "a password that would be cut",
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://shop:a-long-secret-of-the-shop@db.example/shop",
+      "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://shop:[redac…"
+    },
+    {
+      "name": "a line that would be joined to the one before",
+      "input": "oops\nDETAIL:  Token \"ana\" is invalid.",
+      "expected": "oops DETAIL: [redacted]"
+    }
+  ],
+  "queries_about": "The query of a database span: the attributes `db.query.text` and `db.statement`, whatever instrumentation made the span, before the redaction and before any cut. No option lets a value through. `system` is the span's `db.system.name`, or else `db.system`, in lower case; the names here are how it starts. A query longer than the longest text the SDK sends may stop being read when what goes out has that size. Every scan goes only forward. SQL, for any other system or none: each literal becomes ?, and the rest stays as it was written. A text between single quotes, with '' in it, up to a quote that is not right before an ASCII letter, a digit, _ or a character that is not ASCII. A backslash before a quote is part of the text in `mysql`, `mariadb`, `bigquery`, `gcp.bigquery` and `neo4j` (the ones like MySQL) and after E; it is not in `postgres`, `sqlite`, `mssql`, `microsoft.sql_server`, `oracle`, `cockroachdb`, `db2`, `ibm.db2`, `h2`, `hsqldb` and `derby`; in any other, nobody knows where that text ends, and everything from its start goes. The prefixes E, N, X, B and U& go with the text, and so do Oracle's q'[…]' and nq'[…]'; another word before it stays. A text between $$ or $tag$. A number (digits, or a dot and digits, with the letters, digits, _ and dots that follow, and the exponent's sign), but not the digits of a word, of a name after a dot, or of a placeholder: $1, ?1, @p1, and :1 when no letter, digit, _ or character that is not ASCII is before the colon. The sign before a number stays, and so does the # right before one (#7), which is a comment in the ones like MySQL; #tmp1 is a name. Double quotes are a text in the ones like MySQL. Elsewhere, and between backticks in any, they are a name, which stays when it has only letters, digits, _ . $ - and spaces, at most 300 characters, and becomes ? otherwise: SQLite takes a value there. What is in a comment becomes ?: `--?` up to the line break, `/*?*/` counting the ones inside it, and in the ones like MySQL `#?` and `-- ?`, where `--` is only a comment before a space or the end. A text, a name or a comment that never closes goes to the end. Documents, for `mongodb`, `elasticsearch`, `opensearch`, `dynamodb`, `aws.dynamodb` and `couchdb`, and for a text that starts with { or [ after any spaces: each text between single or double quotes (with \\ before what is escaped) and each number, with its minus sign, becomes \"?\". A text before a colon is the name of a field, and stays by the same rule as a name in SQL. The other words, `true`, `false` and `null` stay. In `mongodb`, the first text of a query that starts with { or [ (after only spaces, { and [) is the name of the command when it is a field and is the `operation` of the span (`db.operation.name`, or else `db.operation`), or when the span says no operation. If it is in `mongodb_on_collection` and its value is a text by the rule of a name, that value is the collection, and stays. If the span says that operation and it is not in `mongodb_commands`, it becomes \"?\". Any other `mongodb` query starts with a word, up to a space, { or [: when what is after its last dot (without what comes from a ( on) is not in `mongodb_commands`, the word becomes ?. Commands, for `redis`, `valkey` and `memcached`: the command stays when it is in `redis_commands`, or is one of `redis_modules`, a dot and 1 to 20 letters or _ (`JSON.SET`), and all its arguments become one ?. The start of the first one stays when it is a letter and up to 39 letters, _ or -, followed by a colon (`GET session:?`), except in AUTH. A text in which every line is only a command and ? marks stays. What is not a command becomes ?: somebody may have sent a value in its place. The lists are compared without case. What stays, on purpose: a word with no quotes in SQL, a name between double quotes, the field names of a document, and the end of a text with a quote nobody escaped before a space ('O' Brien' gives ? Brien?), which cannot be told from valid SQL.",
+  "redis_commands": [
+    "acl",
+    "add",
+    "append",
+    "asking",
+    "auth",
+    "batch",
+    "bgrewriteaof",
+    "bgsave",
+    "bitcount",
+    "bitfield",
+    "bitfield_ro",
+    "bitop",
+    "bitpos",
+    "blmove",
+    "blmpop",
+    "blpop",
+    "brpop",
+    "brpoplpush",
+    "bzmpop",
+    "bzpopmax",
+    "bzpopmin",
+    "cas",
+    "client",
+    "close",
+    "cluster",
+    "command",
+    "commandlog",
+    "config",
+    "connect",
+    "copy",
+    "dbsize",
+    "debug",
+    "decr",
+    "decrby",
+    "del",
+    "delete",
+    "delex",
+    "delifeq",
+    "digest",
+    "discard",
+    "disconnect",
+    "dump",
+    "echo",
+    "eval",
+    "eval_ro",
+    "evalsha",
+    "evalsha_ro",
+    "exec",
+    "execute",
+    "exists",
+    "expire",
+    "expireat",
+    "expiretime",
+    "failover",
+    "fcall",
+    "fcall_ro",
+    "flush_all",
+    "flushall",
+    "flushdb",
+    "function",
+    "gat",
+    "gats",
+    "geoadd",
+    "geodist",
+    "geohash",
+    "geopos",
+    "georadius",
+    "georadius_ro",
+    "georadiusbymember",
+    "georadiusbymember_ro",
+    "geosearch",
+    "geosearchstore",
+    "get",
+    "getbit",
+    "getdel",
+    "getex",
+    "getrange",
+    "gets",
+    "getset",
+    "hdel",
+    "hello",
+    "hexists",
+    "hexpire",
+    "hexpireat",
+    "hexpiretime",
+    "hget",
+    "hgetall",
+    "hgetdel",
+    "hgetex",
+    "hincrby",
+    "hincrbyfloat",
+    "hkeys",
+    "hlen",
+    "hmget",
+    "hmset",
+    "hotkeys",
+    "hpersist",
+    "hpexpire",
+    "hpexpireat",
+    "hpexpiretime",
+    "hpttl",
+    "hrandfield",
+    "hscan",
+    "hset",
+    "hsetex",
+    "hsetnx",
+    "hstrlen",
+    "httl",
+    "hvals",
+    "incr",
+    "incrby",
+    "incrbyfloat",
+    "info",
+    "keys",
+    "lastsave",
+    "latency",
+    "lcs",
+    "lindex",
+    "linsert",
+    "llen",
+    "lmove",
+    "lmpop",
+    "lolwut",
+    "lpop",
+    "lpos",
+    "lpush",
+    "lpushx",
+    "lrange",
+    "lrem",
+    "lset",
+    "ltrim",
+    "ma",
+    "md",
+    "me",
+    "memory",
+    "mg",
+    "mget",
+    "migrate",
+    "mn",
+    "module",
+    "monitor",
+    "move",
+    "ms",
+    "mset",
+    "msetex",
+    "msetnx",
+    "multi",
+    "object",
+    "persist",
+    "pexpire",
+    "pexpireat",
+    "pexpiretime",
+    "pfadd",
+    "pfcount",
+    "pfdebug",
+    "pfmerge",
+    "pfselftest",
+    "ping",
+    "pipeline",
+    "prepend",
+    "psetex",
+    "psubscribe",
+    "psync",
+    "pttl",
+    "publish",
+    "pubsub",
+    "punsubscribe",
+    "quit",
+    "randomkey",
+    "readonly",
+    "readwrite",
+    "rename",
+    "renamenx",
+    "replace",
+    "replconf",
+    "replicaof",
+    "reset",
+    "restore",
+    "role",
+    "rpop",
+    "rpoplpush",
+    "rpush",
+    "rpushx",
+    "sadd",
+    "save",
+    "scan",
+    "scard",
+    "script",
+    "sdiff",
+    "sdiffstore",
+    "select",
+    "set",
+    "setbit",
+    "setex",
+    "setnx",
+    "setrange",
+    "shutdown",
+    "sinter",
+    "sintercard",
+    "sinterstore",
+    "sismember",
+    "slaveof",
+    "slowlog",
+    "smembers",
+    "smismember",
+    "smove",
+    "sort",
+    "sort_ro",
+    "spop",
+    "spublish",
+    "srandmember",
+    "srem",
+    "sscan",
+    "ssubscribe",
+    "stats",
+    "strlen",
+    "subscribe",
+    "substr",
+    "sunion",
+    "sunionstore",
+    "sunsubscribe",
+    "swapdb",
+    "sync",
+    "time",
+    "touch",
+    "transaction",
+    "ttl",
+    "type",
+    "unlink",
+    "unsubscribe",
+    "unwatch",
+    "vadd",
+    "vcard",
+    "vdim",
+    "vemb",
+    "verbosity",
+    "version",
+    "vgetattr",
+    "vinfo",
+    "vismember",
+    "vlinks",
+    "vrandmember",
+    "vrange",
+    "vrem",
+    "vsetattr",
+    "vsim",
+    "wait",
+    "waitaof",
+    "watch",
+    "xack",
+    "xackdel",
+    "xadd",
+    "xautoclaim",
+    "xcfgset",
+    "xclaim",
+    "xdel",
+    "xdelex",
+    "xgroup",
+    "xinfo",
+    "xlen",
+    "xpending",
+    "xrange",
+    "xread",
+    "xreadgroup",
+    "xrevrange",
+    "xsetid",
+    "xtrim",
+    "zadd",
+    "zcard",
+    "zcount",
+    "zdiff",
+    "zdiffstore",
+    "zincrby",
+    "zinter",
+    "zintercard",
+    "zinterstore",
+    "zlexcount",
+    "zmpop",
+    "zmscore",
+    "zpopmax",
+    "zpopmin",
+    "zrandmember",
+    "zrange",
+    "zrangebylex",
+    "zrangebyscore",
+    "zrangestore",
+    "zrank",
+    "zrem",
+    "zremrangebylex",
+    "zremrangebyrank",
+    "zremrangebyscore",
+    "zrevrange",
+    "zrevrangebylex",
+    "zrevrangebyscore",
+    "zrevrank",
+    "zscan",
+    "zscore",
+    "zunion",
+    "zunionstore"
+  ],
+  "redis_modules": [
+    "bf",
+    "cf",
+    "cms",
+    "ft",
+    "graph",
+    "json",
+    "tdigest",
+    "topk",
+    "ts",
+    "vset"
+  ],
+  "mongodb_commands": [
+    "aborttransaction",
+    "aggregate",
+    "authenticate",
+    "buildinfo",
+    "bulkwrite",
+    "collmod",
+    "collstats",
+    "committransaction",
+    "compact",
+    "connectionstatus",
+    "count",
+    "countdocuments",
+    "create",
+    "createcollection",
+    "createindex",
+    "createindexes",
+    "createuser",
+    "currentop",
+    "dbstats",
+    "delete",
+    "deletemany",
+    "deleteone",
+    "distinct",
+    "drop",
+    "dropcollection",
+    "dropdatabase",
+    "dropindex",
+    "dropindexes",
+    "endsessions",
+    "estimateddocumentcount",
+    "explain",
+    "find",
+    "findandmodify",
+    "findone",
+    "findoneanddelete",
+    "findoneandreplace",
+    "findoneandupdate",
+    "getmore",
+    "getparameter",
+    "hello",
+    "hostinfo",
+    "insert",
+    "insertmany",
+    "insertone",
+    "ismaster",
+    "killcursors",
+    "killop",
+    "listcollections",
+    "listdatabases",
+    "listindexes",
+    "mapreduce",
+    "ping",
+    "reindex",
+    "remove",
+    "renamecollection",
+    "replaceone",
+    "runcommand",
+    "rungetmore",
+    "saslcontinue",
+    "saslstart",
+    "save",
+    "serverstatus",
+    "startsession",
+    "update",
+    "updatemany",
+    "updateone",
+    "usersinfo",
+    "validate",
+    "watch"
+  ],
+  "mongodb_on_collection": [
+    "aggregate",
+    "collmod",
+    "collstats",
+    "compact",
+    "count",
+    "create",
+    "createindexes",
+    "delete",
+    "distinct",
+    "drop",
+    "dropindexes",
+    "find",
+    "findandmodify",
+    "insert",
+    "listindexes",
+    "mapreduce",
+    "reindex",
+    "update",
+    "validate"
+  ],
+  "queries": [
+    {
+      "name": "a text",
+      "system": "postgresql",
+      "input": "select * from users where email = 'ana@example.com'",
+      "expected": "select * from users where email = ?"
+    },
+    {
+      "name": "numbers, and digits in a name",
+      "system": "postgresql",
+      "input": "select t1.col2, 1.5, -7, .5, 1e-5, 0xFF from t1 where id=42 limit 10",
+      "expected": "select t1.col2, ?, -?, ?, ?, ? from t1 where id=? limit ?"
+    },
+    {
+      "name": "a number with any first digit",
+      "system": "postgresql",
+      "input": "select 0, 1, 23, 34, 45, 56, 67, 78, 89, 98765432100 from t9",
+      "expected": "select ?, ?, ?, ?, ?, ?, ?, ?, ?, ? from t9"
+    },
+    {
+      "name": "placeholders",
+      "system": "postgresql",
+      "input": "select $1, ?, ?2, :name, :1, @p1, %s, %(email)s",
+      "expected": "select $1, ?, ?2, :name, :1, @p1, %s, %(email)s"
+    },
+    {
+      "name": "a cast and a slice",
+      "system": "postgresql",
+      "input": "select 'ana'::text, a[1:3], '7'::int4",
+      "expected": "select ?::text, a[?:?], ?::int4"
+    },
+    {
+      "name": "quotes in the value",
+      "system": "postgresql",
+      "input": "values ('D''Ana', '', 'O'Brien', 7)",
+      "expected": "values (?, ?, ?, ?)"
+    },
+    {
+      "name": "a backslash at the end of a value, in Postgres",
+      "system": "postgresql",
+      "input": "select 'C:\\', 'ana', name",
+      "expected": "select ?, ?, name"
+    },
+    {
+      "name": "a backslash before a quote, in MySQL",
+      "system": "mysql",
+      "input": "select 'D\\'Ana', name",
+      "expected": "select ?, name"
+    },
+    {
+      "name": "the same when the database isn't known",
+      "input": "select id, 'D\\'Ana', name",
+      "expected": "select id, ?"
+    },
+    {
+      "name": "the prefixes",
+      "system": "postgresql",
+      "input": "select E'D\\'Ana', N'ana', X'1F', b'01', U&'ana', date'2026-01-01', name",
+      "expected": "select ?, ?, ?, ?, ?, date?, name"
+    },
+    {
+      "name": "Oracle's own quotes",
+      "system": "oracle",
+      "input": "select q'[it's ana]', nq'!it's!' from dual",
+      "expected": "select ?, ? from dual"
+    },
+    {
+      "name": "dollar quotes",
+      "system": "postgresql",
+      "input": "select $$it's ana$$, $tag$ana $$ @$tag$, name",
+      "expected": "select ?, ?, name"
+    },
+    {
+      "name": "names between double quotes",
+      "system": "postgresql",
+      "input": "select \"u\".\"full name\" from \"public\".\"users2\" u where \"id\" = 7",
+      "expected": "select \"u\".\"full name\" from \"public\".\"users2\" u where \"id\" = ?"
+    },
+    {
+      "name": "a value between double quotes, which SQLite takes",
+      "system": "sqlite",
+      "input": "select id from u where email = \"ana@example.com\"",
+      "expected": "select id from u where email = ?"
+    },
+    {
+      "name": "MySQL: double quotes are a text, and the name is between backticks",
+      "system": "mysql",
+      "input": "select `id2`, \"ana\" from `u` where name = \"D\\\"Ana\"",
+      "expected": "select `id2`, ? from `u` where name = ?"
+    },
+    {
+      "name": "the name knex gives MySQL",
+      "system": "mysql2",
+      "input": "select \"ana\"",
+      "expected": "select ?"
+    },
+    {
+      "name": "comments",
+      "system": "postgresql",
+      "input": "select 1 -- don't 'ana'\n, /* it's /* ana */ 7 */ name, 'x' /*traceparent='00-1'*/",
+      "expected": "select ? --?\n, /*?*/ name, ? /*?*/"
+    },
+    {
+      "name": "MySQL's comments",
+      "system": "mysql",
+      "input": "select 5--3 # don't\n, name -- it's\n, 'x'",
+      "expected": "select ?--? #?\n, name -- ?\n, ?"
+    },
+    {
+      "name": "a value that never closes",
+      "system": "postgresql",
+      "input": "select id from u where name = 'ana and 7",
+      "expected": "select id from u where name = ?"
+    },
+    {
+      "name": "a comment that never closes",
+      "system": "postgresql",
+      "input": "select id /* ana",
+      "expected": "select id /*?"
+    },
+    {
+      "name": "a name that never closes",
+      "system": "postgresql",
+      "input": "select id from \"ana",
+      "expected": "select id from ?"
+    },
+    {
+      "name": "words, and names that are not ASCII",
+      "system": "postgresql",
+      "input": "select true, null, ação1 from pedidos_2026 where é = 'é'",
+      "expected": "select true, null, ação1 from pedidos_2026 where é = ?"
+    },
+    {
+      "name": "hidden already",
+      "system": "postgresql",
+      "input": "select '?' , ? , name",
+      "expected": "select ? , ? , name"
+    },
+    {
+      "name": "MongoDB, a command",
+      "system": "mongodb",
+      "input": "{\"find\":\"users\",\"filter\":{\"email\":\"ana@example.com\",\"age\":{\"$gt\":18},\"on\":true},\"limit\":-1}",
+      "expected": "{\"find\":\"users\",\"filter\":{\"email\":\"?\",\"age\":{\"$gt\":\"?\"},\"on\":true},\"limit\":\"?\"}"
+    },
+    {
+      "name": "MongoDB, a value as a field",
+      "system": "mongodb",
+      "input": "{\"seen\":{\"ana@example.com\":1}}",
+      "expected": "{\"seen\":{\"?\":\"?\"}}"
+    },
+    {
+      "name": "MongoDB, only the command and the collection",
+      "system": "mongodb",
+      "input": "find users2",
+      "expected": "find users2"
+    },
+    {
+      "name": "MongoDB, as Python writes it",
+      "system": "mongodb",
+      "input": "find users {'email': 'ana@example.com', '_id': ObjectId('64f0')}",
+      "expected": "find users {'email': \"?\", '_id': ObjectId(\"?\")}"
+    },
+    {
+      "name": "a document when the database isn't known",
+      "input": " {\"query\":{\"match\":{\"name\":\"D\\\"Ana\"}}}",
+      "expected": " {\"query\":{\"match\":{\"name\":\"?\"}}}"
+    },
+    {
+      "name": "a document that was cut",
+      "system": "elasticsearch",
+      "input": "{\"query\":{\"name\":\"ana",
+      "expected": "{\"query\":{\"name\":\"?\""
+    },
+    {
+      "name": "Redis, a key and a value",
+      "system": "redis",
+      "input": "set session:8f3a ana@example.com EX 60",
+      "expected": "set session:?"
+    },
+    {
+      "name": "Redis, a key without a prefix",
+      "system": "redis",
+      "input": "GET ana@example.com",
+      "expected": "GET ?"
+    },
+    {
+      "name": "Redis, a password",
+      "system": "redis",
+      "input": "AUTH shop:test",
+      "expected": "AUTH ?"
+    },
+    {
+      "name": "Redis, a command alone",
+      "system": "redis",
+      "input": "connect",
+      "expected": "connect"
+    },
+    {
+      "name": "Redis, hidden already",
+      "system": "redis",
+      "input": "SET ? ?\nGET ?",
+      "expected": "SET ? ?\nGET ?"
+    },
+    {
+      "name": "Redis, a line break in the value",
+      "system": "redis",
+      "input": "SET a hello\nana maria",
+      "expected": "SET ?"
+    },
+    {
+      "name": "Redis, what is not a command",
+      "system": "redis",
+      "input": "ana@example.com x",
+      "expected": "?"
+    },
+    {
+      "name": "a number after #, and a name",
+      "system": "sqlite",
+      "input": "select #70011326, #tmp1, a#7",
+      "expected": "select #?, #tmp1, a#7"
+    },
+    {
+      "name": "dollar quotes in MySQL",
+      "system": "mysql",
+      "input": "select $x$ana$x$, $$ana$$, name",
+      "expected": "select ?, ?, name"
+    },
+    {
+      "name": "a quote nobody escaped before a name and a space",
+      "system": "postgresql",
+      "input": "select 1 where n = 'O'Brien maria' and x = 'b'",
+      "expected": "select ? where n = ? and x = ?"
+    },
+    {
+      "name": "Redis, a command nobody knows",
+      "system": "redis",
+      "input": "ana maria",
+      "expected": "?"
+    },
+    {
+      "name": "Redis, a command nobody knows, hidden already",
+      "system": "redis",
+      "input": "ana ?",
+      "expected": "?"
+    },
+    {
+      "name": "Redis, a module",
+      "system": "redis",
+      "input": "JSON.SET user:7 $ ana",
+      "expected": "JSON.SET user:?"
+    },
+    {
+      "name": "MongoDB, the collection with the look of a value",
+      "system": "mongodb",
+      "input": "{\"find\":\"ana@example.com\",\"limit\":1}",
+      "expected": "{\"find\":\"?\",\"limit\":\"?\"}"
+    },
+    {
+      "name": "MongoDB, a document",
+      "system": "mongodb",
+      "operation": "insert",
+      "input": "{\"email\":\"ana\",\"find\":\"ana\"}",
+      "expected": "{\"email\":\"?\",\"find\":\"?\"}"
+    },
+    {
+      "name": "MongoDB, a document that starts as a command",
+      "system": "mongodb",
+      "operation": "insert",
+      "input": "{\"count\":\"ana\"}",
+      "expected": "{\"count\":\"?\"}"
+    },
+    {
+      "name": "MongoDB, a command nobody knows",
+      "system": "mongodb",
+      "operation": "ana",
+      "input": "{\"ana\":\"x\",\"b\":1}",
+      "expected": "{\"?\":\"?\",\"b\":\"?\"}"
+    },
+    {
+      "name": "MongoDB, a command nobody knows, as a text",
+      "system": "mongodb",
+      "input": "ana users {\"a\":1}",
+      "expected": "? users {\"a\":\"?\"}"
+    },
+    {
+      "name": "MongoDB, the collection before the command",
+      "system": "mongodb",
+      "input": "db.users.find({\"a\":1})",
+      "expected": "db.users.find({\"a\":\"?\"})"
+    }
+  ],
+  "query_names_about": "The name of a span that has a query: some instrumentations use the query's beginning. It goes through the same rule when the query starts with it, or when it has a single or a double quote.",
+  "query_names": [
+    {
+      "name": "the operation",
+      "system": "mysql",
+      "span": "SELECT",
+      "query": "SELECT 'ana'",
+      "expected": "SELECT"
+    },
+    {
+      "name": "the beginning of the query, up to its first space",
+      "system": "mysql",
+      "span": "select\n'ana@example.com'",
+      "query": "select\n'ana@example.com' as x",
+      "expected": "select\n?"
+    },
+    {
+      "name": "a value in a name that is not the query's",
+      "system": "postgresql",
+      "span": "query: select 'ana'",
+      "query": "select 'ana' as x",
+      "expected": "query: select ?"
+    },
+    {
+      "name": "the operation and the database",
+      "system": "postgresql",
+      "span": "SELECT shop-2026",
+      "query": "select 7",
+      "expected": "SELECT shop-2026"
+    }
+  ],
+  "query_spans_about": "Whole spans, for the systems with commands (`redis`, `valkey`, `memcached`, `mongodb`): the operation (`db.operation.name`, `db.operation`) and the name of the span also have the command. Each word of the operation that is not in the lists above, and in the ones like Redis also the first word of the query as it was, becomes ? in the operation and in the name, where it is a whole word (no ASCII letter, digit, _ or character that is not ASCII beside it), as it is written, in capitals and in small letters. This runs for a span with no query too. In the other systems the operation stays.",
+  "query_spans": [
+    {
+      "name": "a command nobody knows, in the span of Redis",
+      "span": {
+        "name": "redis-ana",
+        "attributes": {
+          "db.system.name": "redis",
+          "db.operation.name": "ana",
+          "db.query.text": "ana ?"
+        }
+      },
+      "expected": {
+        "name": "redis-?",
+        "attributes": {
+          "db.system.name": "redis",
+          "db.operation.name": "?",
+          "db.query.text": "?"
+        }
+      }
+    },
+    {
+      "name": "the same with the old names and no operation",
+      "span": {
+        "name": "ANA",
+        "attributes": {
+          "db.system": "redis",
+          "db.statement": "ana maria"
+        }
+      },
+      "expected": {
+        "name": "?",
+        "attributes": {
+          "db.system": "redis",
+          "db.statement": "?"
+        }
+      }
+    },
+    {
+      "name": "an operation with no query",
+      "span": {
+        "name": "redis.ana",
+        "attributes": {
+          "db.system": "redis",
+          "db.operation": "ana"
+        }
+      },
+      "expected": {
+        "name": "redis.?",
+        "attributes": {
+          "db.system": "redis",
+          "db.operation": "?"
+        }
+      }
+    },
+    {
+      "name": "a command of Redis",
+      "span": {
+        "name": "redis-GET",
+        "attributes": {
+          "db.system": "redis",
+          "db.operation": "GET",
+          "db.statement": "GET user:7"
+        }
+      },
+      "expected": {
+        "name": "redis-GET",
+        "attributes": {
+          "db.system": "redis",
+          "db.operation": "GET",
+          "db.statement": "GET user:?"
+        }
+      }
+    },
+    {
+      "name": "a pipeline",
+      "span": {
+        "name": "PIPELINE GET ana",
+        "attributes": {
+          "db.system.name": "redis",
+          "db.operation.name": "PIPELINE GET ana"
+        }
+      },
+      "expected": {
+        "name": "PIPELINE GET ?",
+        "attributes": {
+          "db.system.name": "redis",
+          "db.operation.name": "PIPELINE GET ?"
+        }
+      }
+    },
+    {
+      "name": "a command nobody knows, in the span of MongoDB",
+      "span": {
+        "name": "ana people",
+        "attributes": {
+          "db.system.name": "mongodb",
+          "db.operation.name": "ana",
+          "db.collection.name": "people",
+          "db.query.text": "{\"ana\":\"?\"}"
+        }
+      },
+      "expected": {
+        "name": "? people",
+        "attributes": {
+          "db.system.name": "mongodb",
+          "db.operation.name": "?",
+          "db.collection.name": "people",
+          "db.query.text": "{\"?\":\"?\"}"
+        }
+      }
+    },
+    {
+      "name": "a command of MongoDB",
+      "span": {
+        "name": "find people",
+        "attributes": {
+          "db.system.name": "mongodb",
+          "db.operation.name": "find",
+          "db.query.text": "{\"find\":\"people\",\"filter\":{\"n\":7}}"
+        }
+      },
+      "expected": {
+        "name": "find people",
+        "attributes": {
+          "db.system.name": "mongodb",
+          "db.operation.name": "find",
+          "db.query.text": "{\"find\":\"people\",\"filter\":{\"n\":\"?\"}}"
+        }
+      }
+    },
+    {
+      "name": "the operation of an SQL span",
+      "span": {
+        "name": "SELECT shop",
+        "attributes": {
+          "db.system.name": "postgresql",
+          "db.operation.name": "ANA"
+        }
+      },
+      "expected": {
+        "name": "SELECT shop",
+        "attributes": {
+          "db.system.name": "postgresql",
+          "db.operation.name": "ANA"
+        }
+      }
+    }
+  ],
+  "cost_max_ms": 50,
+  "cost_about": "Texts built to hang the search, as in redact.json: repeated pieces ([text, times]) that assemble the input and the expected. Each one finishes within cost_max_ms (the best time of three).",
+  "cost": [
+    {
+      "name": "addresses with no end",
+      "input": [
+        [
+          "a://b:c",
+          4500
+        ]
+      ],
+      "expected": [
+        [
+          "a://b:c",
+          4500
+        ]
+      ]
+    },
+    {
+      "name": "addresses with ports",
+      "input": [
+        [
+          "a://b:1/",
+          4000
+        ]
+      ],
+      "expected": [
+        [
+          "a://b:1/",
+          4000
+        ]
+      ]
+    },
+    {
+      "name": "a user that does not end",
+      "input": [
+        [
+          "://",
+          10000
+        ]
+      ],
+      "expected": [
+        [
+          "://",
+          10000
+        ]
+      ]
+    },
+    {
+      "name": "keys with no end",
+      "input": [
+        [
+          " (a)=(b",
+          4500
+        ]
+      ],
+      "expected": [
+        [
+          " (a)=(",
+          1
+        ],
+        [
+          "[redacted]",
+          1
+        ],
+        [
+          ")=(",
+          1
+        ],
+        [
+          "[redacted]",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "details, one after the other",
+      "input": [
+        [
+          "\nDETAIL:  x",
+          2900
+        ]
+      ],
+      "expected": [
+        [
+          "\nDETAIL:  [redacted]",
+          2900
+        ]
+      ]
+    },
+    {
+      "name": "sentences that never end",
+      "input": [
+        [
+          "value \"",
+          4500
+        ]
+      ],
+      "expected": [
+        [
+          "value \"",
+          4500
+        ]
+      ]
+    },
+    {
+      "name": "quotes in a statement",
+      "input": [
+        [
+          "select 'a',",
+          2800
+        ],
+        [
+          " 1 - x",
+          1
+        ]
+      ],
+      "expected": [
+        [
+          "select '[redacted]',",
+          2800
+        ],
+        [
+          " [redacted] - x",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "statements after a colon",
+      "input": [
+        [
+          ":\nupdate a ",
+          2700
+        ]
+      ],
+      "expected": [
+        [
+          ":\nupdate a ",
+          2700
+        ]
+      ]
+    },
+    {
+      "name": "brackets with no statement",
+      "input": [
+        [
+          "] [update a",
+          2900
+        ]
+      ],
+      "expected": [
+        [
+          "] [update a",
+          2900
+        ]
+      ]
+    },
+    {
+      "name": "statements before a dash with no literal",
+      "input": [
+        [
+          "select a from b - ",
+          1800
+        ]
+      ],
+      "expected": [
+        [
+          "select a from b - ",
+          1800
+        ]
+      ]
+    },
+    {
+      "name": "first words that start no statement",
+      "input": [
+        [
+          "select ",
+          4600
+        ],
+        [
+          " - x",
+          1
+        ]
+      ],
+      "expected": [
+        [
+          "select ",
+          4600
+        ],
+        [
+          " - x",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "updates with no end",
+      "input": [
+        [
+          "update a set b ",
+          2100
+        ],
+        [
+          "- x",
+          1
+        ]
+      ],
+      "expected": [
+        [
+          "update a set b ",
+          2100
+        ],
+        [
+          "- x",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "dashes with no error near them",
+      "input": [
+        [
+          " - near",
+          4600
+        ]
+      ],
+      "expected": [
+        [
+          " - near",
+          4600
+        ]
+      ]
+    },
+    {
+      "name": "stack lines with a dash",
+      "input": [
+        [
+          "\n    at a - b",
+          2300
+        ]
+      ],
+      "expected": [
+        [
+          "\n    at a - b",
+          2300
+        ]
+      ]
+    },
+    {
+      "name": "numbers in a statement",
+      "input": [
+        [
+          "Failed query: ",
+          1
+        ],
+        [
+          "1,",
+          16000
+        ]
+      ],
+      "expected": [
+        [
+          "Failed query: ",
+          1
+        ],
+        [
+          "[redacted],",
+          16000
+        ]
+      ]
+    },
+    {
+      "name": "commands with no end",
+      "input": [
+        [
+          "Command # (",
+          2900
+        ]
+      ],
+      "expected": [
+        [
+          "Command # (",
+          2900
+        ]
+      ]
+    },
+    {
+      "name": "columns with a name",
+      "input": [
+        [
+          "no such column: a; ",
+          1700
+        ]
+      ],
+      "expected": [
+        [
+          "no such column: a; ",
+          1700
+        ]
+      ]
+    }
+  ],
+  "query_cost_about": "As in `cost`, for the queries.",
+  "query_cost": [
+    {
+      "name": "numbers",
+      "input": [
+        [
+          "1,",
+          16000
+        ]
+      ],
+      "expected": [
+        [
+          "?,",
+          16000
+        ]
+      ]
+    },
+    {
+      "name": "dollars",
+      "input": [
+        [
+          "$a",
+          16000
+        ]
+      ],
+      "expected": [
+        [
+          "?a",
+          1
+        ],
+        [
+          "$a",
+          15996
+        ]
+      ]
+    },
+    {
+      "name": "comments inside comments",
+      "input": [
+        [
+          "/*",
+          16000
+        ]
+      ],
+      "expected": [
+        [
+          "/*?",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "comments inside comments, with one end far away",
+      "input": [
+        [
+          "/*",
+          16000
+        ],
+        [
+          "*/",
+          1
+        ]
+      ],
+      "expected": [
+        [
+          "/*?*/",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "texts",
+      "input": [
+        [
+          "'a',",
+          8000
+        ]
+      ],
+      "expected": [
+        [
+          "?,",
+          8000
+        ]
+      ]
+    },
+    {
+      "name": "documents",
+      "system": "mongodb",
+      "input": [
+        [
+          "{\"a\":1",
+          3000
+        ]
+      ],
+      "expected": [
+        [
+          "{\"a\":\"?\"",
+          3000
+        ]
+      ]
+    }
+  ]
+}
