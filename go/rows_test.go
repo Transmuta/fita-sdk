@@ -23,7 +23,7 @@ func TestTheValuesOfARowNeverGoInTheMessageOfAnError(t *testing.T) {
 		"the whole text":         {errors.New("saving: " + full), "saving: ERROR:   duplicate key (23505)"},
 		"in a group":             {errorGroup{errors: []error{errors.New(full)}}, "ERROR:   duplicate key (23505)"},
 		"with where it was":      {fmt.Errorf("saving: %w: %s", &pgError{Code: "22P02", Message: "bad", Detail: "row of ana@example.com"}, "row of ana@example.com"), "saving: bad: [redacted]"},
-		"without the driver":     {errors.New("saving (" + rowOfAna + ")"), "saving (Key (email)=([redacted])"},
+		"without the driver":     {errors.New("saving (" + rowOfAna + ")"), "saving (Key (email)=([redacted]) already exists.)"},
 		"a row that is refused":  {errors.New("x: Failing row contains (1, ana@example.com, (a))."), "x: Failing row contains ([redacted])."},
 		"a where of the app":     {errors.New("no rows for f(a)=(b)"), "no rows for f(a)=(b)"},
 		"a text with lines":      {errors.New("a\nDETAIL: b\nc"), "a\nDETAIL: b\nc"},

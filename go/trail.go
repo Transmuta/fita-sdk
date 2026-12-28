@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"fita.sh/go/internal/querytext"
 )
 
 const (
@@ -50,8 +52,11 @@ func (t *trail) values() []any {
 	return out
 }
 
-// logStep is a log as a step: the level and the message, and none of its fields.
+// logStep is a log as a step: the level and the message, and none of its fields. What a driver wrote in the message is
+// hidden first: in one line and cut, a password would lose the @ that ends it, and Postgres's lines the break that starts
+// them, and the redaction before sending would let them through.
 func logStep(level, message string) map[string]any {
+	message = hideDriverText(truncate(message, maxString))
 	return map[string]any{"category": "log", "level": crumbLevel[level], "message": shortText(message)}
 }
 
@@ -71,7 +76,8 @@ func shortText(s string) string {
 	if len(s) > enough {
 		s = strings.ToValidUTF8(s[:enough], "")
 	}
-	s = strings.Join(strings.FieldsFunc(s, isSpace), " ")
+	// only what ends a value for the redaction, which comes later: another space made plain would end it too
+	s = strings.Join(strings.FieldsFunc(s, querytext.IsSpace), " ")
 	if utf8.RuneCountInString(s) > maxCrumbText {
 		return truncate(s, maxCrumbText-1) + "…"
 	}

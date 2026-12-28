@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,9 @@ func TestTheErrorThatBecomes5xxGoesOnceAndTheEchoAnswerDoesNotChange(t *testing.
 		}
 	}
 	// the HTTPError's text ("code=502, message=…") goes through the redaction, which hides the value of code=
-	if values := sentValues(t); len(values) != 3 || values[0] != "gateway down" || !strings.Contains(values[1], "the gateway fell over") || values[2] != "already sent" {
+	values := sentValues(t)
+	slices.Sort(values) // errors go in parallel, and arrive in any order
+	if len(values) != 3 || values[0] != "already sent" || !strings.Contains(values[1], "the gateway fell over") || values[2] != "gateway down" {
 		t.Fatalf("the errors: %q", values)
 	}
 }

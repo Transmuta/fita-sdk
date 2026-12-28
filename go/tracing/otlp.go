@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"fita.sh/go/internal/bridge"
+	"fita.sh/go/internal/querytext"
 )
 
 // clean is the main package's redaction.
@@ -170,14 +171,17 @@ func span(s sdktrace.ReadOnlySpan, c clean) map[string]any {
 	if d := s.Status().Description; d != "" {
 		status["message"] = cleanText(withoutRows(d), c)
 	}
+	attrs := safeAddress(s)
+	// before the redaction, which can cut the text: whatever instrumentation made the span, its query goes with no values
+	name := querytext.HideSpan(s.Name(), attrs)
 	out := map[string]any{
 		"traceId":           sc.TraceID().String(),
 		"spanId":            sc.SpanID().String(),
-		"name":              cleanText(s.Name(), c),
+		"name":              cleanText(name, c),
 		"kind":              int(s.SpanKind()),
 		"startTimeUnixNano": strconv.FormatInt(s.StartTime().UnixNano(), 10),
 		"endTimeUnixNano":   strconv.FormatInt(end.UnixNano(), 10),
-		"attributes":        attributes(safeAddress(s), c),
+		"attributes":        attributes(attrs, c),
 		"events":            events,
 		"status":            status,
 	}

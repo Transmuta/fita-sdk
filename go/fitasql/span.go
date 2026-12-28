@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"fita.sh/go/internal/bridge"
+	"fita.sh/go/internal/querytext"
 )
 
 // maxQuery is the maximum size of the query text in the span.
@@ -42,7 +43,8 @@ func clip(s string) string {
 }
 
 // start starts the query's span, if the traces are on and ctx has a span. The text goes without the
-// parameters: they do not even get here.
+// parameters: they do not even get here. The values written in it by hand go away before the cut, which would leave one
+// with no end.
 func start(ctx context.Context, system, query string) (span bridge.Span) {
 	defer func() {
 		if recover() != nil {
@@ -58,7 +60,7 @@ func start(ctx context.Context, system, query string) (span bridge.Span) {
 	if name == "" {
 		name = system
 	}
-	attrs := map[string]any{"db.system.name": system, "db.query.text": clip(query)}
+	attrs := map[string]any{"db.system.name": system, "db.query.text": clip(querytext.Hide(query, system, ""))}
 	if op != "" {
 		attrs["db.operation.name"] = op
 	}

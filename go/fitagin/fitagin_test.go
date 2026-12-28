@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,8 @@ func TestTheErrorOfA5xxGoesOnceAndA4xxDoesNotGo(t *testing.T) {
 	for _, ev := range sent {
 		values = append(values, testingest.ErrorValue(ev))
 	}
-	if strings.Join(values, ",") != "gateway down,already sent" {
+	slices.Sort(values) // errors go in parallel, and arrive in any order
+	if strings.Join(values, ",") != "already sent,gateway down" {
 		t.Fatalf("the errors: %v", values)
 	}
 }

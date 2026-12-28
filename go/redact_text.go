@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"fita.sh/go/internal/querytext"
 )
 
 // maxString is the maximum size of a text, in characters.
@@ -19,22 +21,40 @@ const maxString = 32 * 1024
 // The pieces that make an address parameter's name a secret (sig also matches signature).
 var secretParams = []string{"token", "key", "senha", "secret", "password", "passwd", "code", "sig", "auth"}
 
-// isSpace is a space as Python and JS understand it (\s), and not only ASCII's.
+// isSpace is a space as Python or JS understands it (\s), and not only ASCII's. It says where a secret may start: what
+// ends one is spaceAt's.
 func isSpace(r rune) bool {
 	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) || r == 0xfeff
 }
 
-// text hides the credential (the Bearer token, the field of an object written in the text, the JWT and the parameter
-// with a secret's name), always, and card, CPF and CNPJ when patterns is on. The cost is linear on the size of the
-// text, which comes from outside.
+// hidable are the bytes one of which is in every text with something to hide: a space after Bearer (Unicode's too), the
+// period of a JWT, what separates a name from its value, a digit of a document, and what hideDriverText looks for.
+var hidable = func() (set [256]bool) {
+	for c := range set {
+		set[c] = c <= ' ' || c >= utf8.RuneSelf || isDigit(byte(c)) || signs[c] != 0 || c == '.' || c == '='
+	}
+	return set
+}()
+
+// text hides what a driver wrote (driver_text.go) and the credential (the Bearer token, the field of an object written
+// in the text, the JWT and the parameter with a secret's name), always, and card, CPF and CNPJ when patterns is on. The
+// cost is linear on the size of the text, which comes from outside.
 func (p *policy) text(value string) string {
+	i := 0
+	for i < len(value) && !hidable[value[i]] {
+		i++
+	}
+	if i == len(value) && i <= maxString {
+		return value // most are names and single words
+	}
 	out := value
 	if cut := truncate(out, maxString); len(cut) < len(out) {
 		out = cut + "…"
 	}
+	out = hideDriverText(out)
 	// the Bearer and the JWT go first: in "authorization:Bearer abc", the object and the parameter only hide up to
 	// the space, and the token would stay; and a CPF replaced inside a JWT would hide it from the search
-	out = redactBearer(out)
+	out = redactBearer(out, func(s string, i int) int { return runOf(s, i, isBlank) - i })
 	if strings.Contains(out, "eyJ") {
 		out = redactJWT(out)
 	}
@@ -48,11 +68,24 @@ func (p *policy) text(value string) string {
 	if params {
 		out = p.redactParams(out)
 	}
-	return out
+	// after any other space, only at the end: "Bearer\npassword: abc" is a name with its value, and not a token
+	return redactBearer(out, startAt)
 }
 
 // spaceAt returns the size of the space that starts at i, or 0.
 func spaceAt(s string, i int) int {
+	if i < len(s) && s[i] > ' ' && s[i] < utf8.RuneSelf {
+		return 0
+	}
+	r, size := utf8.DecodeRuneInString(s[i:])
+	if size == 0 || !querytext.IsSpace(r) {
+		return 0
+	}
+	return size
+}
+
+// startAt is the size of the space that starts at i and may come before a secret, or 0: isSpace's.
+func startAt(s string, i int) int {
 	if i < len(s) && s[i] > ' ' && s[i] < utf8.RuneSelf {
 		return 0
 	}
@@ -79,10 +112,12 @@ func runOf(s string, i int, in func(byte) bool) int {
 	return i
 }
 
+func isBlank(c byte) bool { return c == ' ' || c == '\t' }
+
 // redactBearer hides the token after a "Bearer ", in any case and with no letter or digit before it. What is only
 // letters, shorter than 20 and maybe with a period at the end, is a word ("Bearer authentication failed"), and
-// stays.
-func redactBearer(s string) string {
+// stays. gap is the size of a space between the two that starts at i, or 0.
+func redactBearer(s string, gap func(s string, i int) int) string {
 	const word = "bearer"
 	var b strings.Builder
 	last := 0
@@ -91,7 +126,7 @@ func redactBearer(s string) string {
 			continue
 		}
 		start := i + len(word)
-		for size := spaceAt(s, start); size > 0; size = spaceAt(s, start) {
+		for size := gap(s, start); size > 0; size = gap(s, start) {
 			start += size
 		}
 		end := runOf(s, start, isTokenByte)
@@ -161,7 +196,7 @@ func (p *policy) redactParams(s string) string {
 			}
 		}
 		for at = -1; end < len(s); end++ {
-			if size := spaceAt(s, end); size > 0 {
+			if size := startAt(s, end); size > 0 {
 				at = end + size
 				break
 			}

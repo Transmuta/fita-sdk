@@ -13,18 +13,13 @@ import (
 // the query with the values written in it.
 var postgresRest = regexp.MustCompile(`(?s)\r?\n(?:DETAIL:  |CONTEXT: |LINE \d+: |STATEMENT:  ).*`)
 
-// postgresRow is the same detail in the middle of a line, up to its last parenthesis: a value can have one inside.
-var postgresRow = regexp.MustCompile(`(Key \([^()\n]*\)=|Failing row contains )\(.*\)`)
-
-// withoutRows is the text of an error without what Postgres adds to it.
+// withoutRows is the text of an error without what Postgres adds to it. The values in the middle of it go here, before
+// withoutDetails looks for the driver's whole Detail: a sentence already hidden keeps the constraint's columns.
 func withoutRows(text string) string {
 	if strings.Contains(text, "\n") {
 		text = postgresRest.ReplaceAllLiteralString(text, "")
 	}
-	if strings.Contains(text, ")=(") || strings.Contains(text, "Failing row contains (") {
-		text = postgresRow.ReplaceAllString(text, "${1}("+Redacted+")")
-	}
-	return text
+	return hideDriverText(text)
 }
 
 // withoutDetails takes out of the text what a driver's error in the chain keeps apart as the row's values.

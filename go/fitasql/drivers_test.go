@@ -287,7 +287,7 @@ func TestWrapAndTheErrorOfTheConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a text without a first word gets the database's name; a huge text is cut at a whole character (ã has two bytes)
-	if _, err := db.ExecContext(ctx, "-- "+strings.Repeat("ã", 2000)); err != nil {
+	if _, err := db.ExecContext(ctx, "? '"+strings.Repeat("a", 2100)+"', "+strings.Repeat("ã", 2000)); err != nil {
 		t.Fatal(err)
 	}
 	end()
@@ -296,7 +296,7 @@ func TestWrapAndTheErrorOfTheConnection(t *testing.T) {
 		t.Fatalf("the name: %q", s.Name)
 	}
 	s := got[2].Get()
-	if text := s.Attributes["db.query.text"].(string); s.Name != "sqlite" || len(text) > 2000+len("…") || !strings.HasSuffix(text, "ã…") {
+	if text := s.Attributes["db.query.text"].(string); s.Name != "sqlite" || len(text) > 2000+len("…") || !strings.HasPrefix(text, "? ?, ã") || !strings.HasSuffix(text, "ã…") {
 		t.Fatalf("the span: %q, %d bytes", s.Name, len(text))
 	}
 	for name, open := range map[string]func() (*sql.DB, error){

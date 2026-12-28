@@ -363,3 +363,43 @@ func TestTheNamesAlreadyDecidedHaveACap(t *testing.T) {
 		t.Fatalf("%d names kept", before)
 	}
 }
+
+// TestAnUnusualSpaceDoesNotLetASecretThrough has the spaces outside ASCII, and the characters that only some languages
+// take for one: a value goes on after those.
+func TestAnUnusualSpaceDoesNotLetASecretThrough(t *testing.T) {
+	const spaces = "\u00a0\ufeff\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+	p := makePolicy(RedactOptions{})
+	for _, r := range spaces + "\u0085\u001c\u001d\u001e\u001f" {
+		s := string(r)
+		for _, text := range []string{
+			s + "token=abc1", "a" + s + "password=abc1", "a " + s + "api_key=abc1" + s, "{" + s + "token:abc1" + s + "}",
+			"Bearer" + s + "abc1abc1", "Authorization:" + s + "Bearer" + s + "abc1abc1", "http://shop:a" + s + "abc1@db.example/x", s + "http://shop:abc1@db.example" + s,
+		} {
+			if got := p.text(text); strings.Contains(got, "abc1") {
+				t.Errorf("%q became %q", text, got)
+			}
+		}
+		if got := asJSON(t, clean(map[string]any{s + "password" + s: "abc1"})); strings.Contains(got, "abc1") {
+			t.Errorf("a field: %s", got)
+		}
+		// the name after the Bearer keeps its value hidden
+		if text := "Bearer" + s + "my_password=abc1"; strings.Contains(p.text(text), "abc1") {
+			t.Errorf("%q became %q", text, p.text(text))
+		}
+		// the rest after the token of a field goes with it
+		if text := "Authorization:" + s + "Bearer" + s + "abc1abc1" + s + "abc1"; strings.Contains(p.text(text), "abc1") {
+			t.Errorf("%q became %q", text, p.text(text))
+		}
+		text, want := "token=abc1"+s+"def", "token="+Redacted
+		if strings.ContainsRune(spaces, r) {
+			want += s + "def"
+		}
+		if got := p.text(text); got != want {
+			t.Errorf("%q became %q", text, got)
+		}
+		// a step is written in one line before the redaction
+		if got := asJSON(t, clean(logStep("info", text))); !strings.ContainsRune(spaces, r) && strings.Contains(got, "def") {
+			t.Errorf("the step: %s", got)
+		}
+	}
+}

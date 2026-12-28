@@ -22,7 +22,12 @@ import (
 // which does not carry the folder), the test is skipped; in CI, FITA_CONTRACT=required makes its absence fail.
 func readContract(t *testing.T, into any) {
 	t.Helper()
-	path := filepath.Join("..", "..", "contract", "traces.json")
+	readContractFile(t, "traces.json", into)
+}
+
+func readContractFile(t *testing.T, name string, into any) {
+	t.Helper()
+	path := filepath.Join("..", "..", "contract", name)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.Getenv("FITA_CONTRACT") == "required" {

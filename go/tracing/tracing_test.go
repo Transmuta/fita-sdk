@@ -522,6 +522,85 @@ func TestTheNamesFollowTheContract(t *testing.T) {
 	}
 }
 
+// The query of a span, whatever instrumentation made it, as it reaches Fita.
+func TestTheValuesOfAQueryDoNotLeaveInASpan(t *testing.T) {
+	type query struct{ System, Operation, Span, Query, Input, Expected string }
+	var contract struct {
+		Queries []query
+		Names   []query `json:"query_names"`
+	}
+	readContractFile(t, "driver_text.json", &contract)
+	if len(contract.Queries) < 35 || len(contract.Names) < 4 {
+		t.Fatalf("the contract has %d queries and %d names", len(contract.Queries), len(contract.Names))
+	}
+	in := newIngest(t)
+	c := client(t, in)
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(SpanProcessor()))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	start := func(name, system string, attributes ...attribute.KeyValue) {
+		_, span := provider.Tracer("other").Start(context.Background(), name)
+		if span.SetAttributes(attributes...); system != "" {
+			span.SetAttributes(attribute.String("db.system", system))
+		}
+		span.End()
+	}
+	for _, q := range contract.Queries {
+		attributes := []attribute.KeyValue{attribute.String("db.query.text", q.Input), attribute.String("db.statement", q.Input)}
+		if q.Operation != "" {
+			attributes = append(attributes, attribute.String("db.operation.name", q.Operation))
+		}
+		start("query", q.System, attributes...)
+	}
+	for _, q := range contract.Names {
+		start(q.Span, q.System, attribute.String("db.statement", q.Query))
+	}
+	start("it's", "", attribute.String("why", "no query, and the name stays"))
+	if !c.Flush(3 * time.Second) {
+		t.Fatal("the flush did not finish")
+	}
+	spans, _ := in.spans(t)
+	if len(spans) != len(contract.Queries)+len(contract.Names)+1 || spans[len(spans)-1].Name != "it's" {
+		t.Fatalf("%d spans", len(spans))
+	}
+	// what the redaction would hide by itself (session:8f3a) is not here: the query's rule goes first
+	for i, q := range contract.Queries {
+		if text, old := spans[i].attr("db.query.text"), spans[i].attr("db.statement"); text != q.Expected || old != q.Expected {
+			t.Errorf("%s: %q became %q and %q, want %q", q.System, q.Input, text, old, q.Expected)
+		}
+	}
+	for i, q := range contract.Names {
+		if got := spans[len(contract.Queries)+i].Name; got != q.Expected {
+			t.Errorf("the name %q became %q, want %q", q.Span, got, q.Expected)
+		}
+	}
+}
+
+func TestADriversTextIsHiddenInEveryTextOfASpan(t *testing.T) {
+	in := newIngest(t)
+	c := client(t, in)
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(SpanProcessor()))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	for _, text := range []string{"to postgres://shop:password@db.example/shop", "Duplicate entry 'ana@example.com' for key 'users.email'"} {
+		_, span := provider.Tracer("test").Start(context.Background(), text)
+		span.SetAttributes(attribute.String("why", text))
+		span.AddEvent(text, trace.WithAttributes(attribute.String("why", text)))
+		span.RecordError(errors.New(text))
+		span.SetStatus(codes.Error, text)
+		span.End()
+	}
+	if !c.Flush(3 * time.Second) {
+		t.Fatal("the flush did not finish")
+	}
+	spans, bodies := in.spans(t)
+	body := strings.Join(bodies, "")
+	if len(spans) != 2 || strings.Contains(body, "shop:password") || strings.Contains(body, "ana@example.com") {
+		t.Fatalf("%d spans: %s", len(spans), body)
+	}
+	if n := strings.Count(body, "shop:[redacted]@db.example/shop"); n != 6 {
+		t.Fatalf("the address came %d times: %s", n, body)
+	}
+}
+
 func TestTheSpanNameAndTheEventNameAreCleanedToo(t *testing.T) {
 	in := newIngest(t)
 	c := client(t, in)

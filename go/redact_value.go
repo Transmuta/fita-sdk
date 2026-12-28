@@ -220,7 +220,11 @@ func (w *walker) object(rv reflect.Value, depth int) any {
 			out[name] = Redacted
 			continue
 		}
-		clean := w.walk(e.val.Interface(), depth+1)
+		value := e.val.Interface()
+		if statement, ok := value.(string); ok && e.key == "sql" { // GORM's slog logger, with the values in it
+			value = hideStatement(statement)
+		}
+		clean := w.walk(value, depth+1)
 		if _, gone := clean.(skip); !gone {
 			out[name] = clean
 		}

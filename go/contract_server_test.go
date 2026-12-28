@@ -414,7 +414,7 @@ func TestNoFileOfTheContractWasLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tests strings.Builder
-	for _, name := range []string{"contract_test.go", "contract_server_test.go", "metrics_contract_test.go", "text_contract_test.go", "tracing/sampling_test.go"} {
+	for _, name := range []string{"contract_test.go", "contract_server_test.go", "metrics_contract_test.go", "text_contract_test.go", "driver_text_test.go", "tracing/sampling_test.go"} {
 		raw, _ := os.ReadFile(name)
 		tests.Write(raw)
 	}
