@@ -8,15 +8,13 @@ module Fita
     #   `http.route` and the name `GET /orders/:id`, instead of just `GET`;
     # - **ActiveRecord queries** (`sql.active_record`), when the app does not have its OpenTelemetry instrumentation: one
     #   span per query, inside a trace (a query on its own, from boot or the console, does not become a trace). The text
-    #   goes without the values: numbers and quoted text become `?`, as the OpenTelemetry instrumentation does.
+    #   goes without the values (`QueryText`), already here: the app may have other exporters.
     #
     # A job (ActiveJob, Sidekiq) becomes a trace through the main package's `Fita::Jobs`, and `Net::HTTP`, Faraday and
     # Redis through the OpenTelemetry instrumentations the app has: they do not notify through ActiveSupport.
     module Notifications
       ACTIVE_RECORD = "OpenTelemetry::Instrumentation::ActiveRecord"
       SKIPPED = %w[SCHEMA TRANSACTION].freeze
-      STRING = /'(?:[^']|'')*'/
-      NUMBER = /(?<![\w$.])-?\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/i
       MAX_QUERY = 2000
       SYSTEMS = { "postgresql" => "postgresql", "postgis" => "postgresql", "sqlite" => "sqlite", "mysql2" => "mysql",
                   "trilogy" => "mysql", "mysql" => "mysql" }.freeze
@@ -36,10 +34,9 @@ module Fita
           nil
         end
 
-        # The text of the query without the values.
-        def obfuscate(sql)
-          text = sql.to_s[0, MAX_QUERY * 2]
-          text = text.gsub(STRING, "?").gsub(NUMBER, "?")
+        # The query without the values, and cut.
+        def query(sql, system)
+          text = QueryText.hide(sql, system.to_s, MAX_QUERY)
           text.length > MAX_QUERY ? "#{text[0, MAX_QUERY]}…" : text
         end
 
@@ -93,9 +90,9 @@ module Fita
 
           sql = payload[:sql].to_s
           op = Notifications.operation(sql)
-          attrs = { "db.query.text" => Notifications.obfuscate(sql) }
-          attrs["db.operation.name"] = op if op
           system = system_of(payload[:connection])
+          attrs = { "db.query.text" => Notifications.query(sql, system) }
+          attrs["db.operation.name"] = op if op
           attrs["db.system.name"] = system if system
           name = payload[:name].to_s
           name = op || "SQL" if name.empty? || name == "SQL"

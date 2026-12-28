@@ -237,10 +237,13 @@ class SamplingTest < Minitest::Test
     assert_equal job["traceId"], @ingest.items("/v1/logs").first["trace_id"]
   end
 
-  def test_the_sql_text_goes_without_the_values
+  def test_the_sql_text_goes_without_the_values_and_cut
     sql = "SELECT \"users\".* FROM \"users\" WHERE \"users\".\"email\" = 'ana@example.com' AND id = 42 AND t1.x = $1 LIMIT 1"
     assert_equal "SELECT \"users\".* FROM \"users\" WHERE \"users\".\"email\" = ? AND id = ? AND t1.x = $1 LIMIT ?",
-                 Fita::Tracing::Notifications.obfuscate(sql)
+                 Fita::Tracing::Notifications.query(sql, "postgresql")
+    # a value whose quote closes after the cut
+    long = "SELECT '#{"x" * 5000} ana@example.com', 7, #{"a, " * 1000}"
+    assert_equal "#{"SELECT ?, ?, #{"a, " * 1000}"[0, 2000]}…", Fita::Tracing::Notifications.query(long, nil)
     assert_equal "INSERT", Fita::Tracing::Notifications.operation("  insert into x values (1)")
   end
 end

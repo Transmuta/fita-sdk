@@ -57,6 +57,36 @@ class QueueTest < Minitest::Test
     assert_equal 1, r.batches.size
   end
 
+  def test_what_arrives_while_it_waits_does_not_wake_the_thread
+    r = Recorder.new
+    lane = r.lane(max_items: 500, interval: 0.3)
+    looked = 0
+    lane.define_singleton_method(:waiting) do
+      looked += 1 if @threads.include?(Thread.current)
+      super()
+    end
+    200.times do |i|
+      lane.push("\"#{i}\"", 1)
+      # lets the thread run, if something woke it up
+      sleep 0.0005
+    end
+    wait_until { r.batches.any? }
+    assert_equal [200], r.batches.map(&:size)
+    # when it starts, when the interval ends and after the batch, and never one per item
+    assert_operator looked, :<, 20
+  end
+
+  def test_a_full_batch_goes_without_waiting_for_the_interval
+    r = Recorder.new
+    lane = r.lane(interval: 30.0)
+    3.times do |i|
+      lane.push("\"#{i}\"", 1)
+      sleep 0.01
+    end
+    wait_until { r.batches.any? }
+    assert_equal ["0,1,2"], r.batches.map { |batch| batch.join(",").delete("\"") }
+  end
+
   def test_the_byte_limit_splits_the_batch
     r = Recorder.new
     lane = r.lane(max_items: 100, max_bytes: 10)

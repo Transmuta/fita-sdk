@@ -70,7 +70,8 @@ class JobsTest < Minitest::Test
     end
   end
 
-  # The real pg gem, through ActiveRecord: the error's code and names go, and the row never does.
+  # The real pg gem, through ActiveRecord: the error's code and names go, and the row never does, also when the app writes
+  # the message in a log.
   def test_the_error_of_a_real_postgres
     script = <<~RUBY
       require "active_record"
@@ -79,6 +80,11 @@ class JobsTest < Minitest::Test
       ActiveRecord::Base.establish_connection(ENV.fetch("DATABASE_URL"))
       db = ActiveRecord::Base.connection
       db.execute("CREATE TEMP TABLE people (id int PRIMARY KEY, email text NOT NULL)")
+      begin
+        db.execute("INSERT INTO people VALUES (2, NULL), (2, 'ana@example.com')")
+      rescue ActiveRecord::StatementInvalid => e
+        Fita.warn("could not save: \#{e.message}")
+      end
       2.times { db.execute("INSERT INTO people VALUES (1, 'ana@example.com')") }
     RUBY
     out, = Open3.capture2e(env("good_job"), RbConfig.ruby, *bundle("ruby", "-e", script), chdir: DIR)
@@ -87,6 +93,8 @@ class JobsTest < Minitest::Test
     assert_equal({ "error.code" => "23505", "error.table" => "people", "error.constraint" => "people_pkey" },
                  event["extra"].slice("error.code", "error.table", "error.constraint"))
     refute_includes JSON.generate(event), "(id)=(1)"
+    message, = messages
+    assert_includes message, "Failing row contains ([redacted])"
   end
 
   def test_good_job

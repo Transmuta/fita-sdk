@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "statement_text"
+require_relative "driver_text"
 require_relative "redact_policy"
 
 module Fita
@@ -10,7 +12,8 @@ module Fita
   # - **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF,
   #   anywhere in the field's name; and, in any text, `Bearer …`, a JWT, the value of a URL parameter with a secret's name
   #   (`?token=…`) and the hidden-name field of an object the app turned into text (`"login #{body}"`, a JSON, an
-  #   `inspect`). `Bearer …` and a JWT have no option that lets them through;
+  #   `inspect`). `Bearer …` and a JWT have no option that lets them through, and neither do the password of a connection
+  #   address and the row in a database's error (`DriverText`);
   # - **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field's name and by format in any text (a card
   #   number that passes Luhn, a CPF or CNPJ with the right check digits). `patterns: false` turns off the search by format.
   #
@@ -21,7 +24,7 @@ module Fita
   # per list. In a log, the 200 are the app's fields: the SDK's own are never cut. The rules are the ones in
   # `contract/redact.json`.
   module Redact
-    REDACTED = "[redacted]"
+    REDACTED = DriverText::REDACTED
 
     MAX_STRING = 32 * 1024
     MAX_DEPTH = 10
@@ -41,8 +44,8 @@ module Fita
     # and the equals sign, and the secret word is searched for in the name, in `hide_params`: with the word inside the
     # expression, a URL with "key" repeated and no equals sign would make the search backtrack at every letter. The second
     # group is what the object search has already redacted, and stays: the quoted value, or the whole `[redacted]`.
-    PARAM = /(?:\A|[?&;[:space:]])([a-z0-9_-]*+)=(?=(\\*+["']|(?-i:\[redacted\])(?=[,}\])"'[:space:]&#]|\z))?)/i
-    PARAM_END = /[&#[:space:]"']/
+    PARAM = /(?:\A|[?&;[:space:]\u{feff}])([a-z0-9_-]*+)=(?=(\\*+["']|(?-i:\[redacted\])(?=[,}\])"'#{StatementText::SPACES}&#]|\z))?)/i
+    PARAM_END = /[&##{StatementText::SPACES}"']/
     # `Bearer <token>`: 8 or more token characters. Something short with only letters is a word ("Bearer authentication
     # failed"), and stays.
     BEARER = %r{(\A|[^a-z0-9])(bearer[ \t]++)([a-z0-9._~+/=-]{8,}+)}i
@@ -238,12 +241,14 @@ module Fita
       end
     end
 
-    # The text without credentials (`Bearer`, the JWT, an object's field and a parameter with a secret's name), always, and
-    # without cards, CPF and CNPJ when `patterns` is on. Order matters: a document replaced in the middle of a JWT would
-    # break it apart, and in `authorization=Bearer abc` the field and the parameter only go up to the space.
+    # The text without what a driver wrote in it (the password of an address, the row), without credentials (`Bearer`, the
+    # JWT, an object's field and a parameter with a secret's name), always, and without cards, CPF and CNPJ when `patterns`
+    # is on. Order matters: a document replaced in the middle of a JWT would break it apart, and in
+    # `authorization=Bearer abc` the field and the parameter only go up to the space.
     def redact_text(value, policy)
       out = utf8(value)
       out = "#{out[0, MAX_STRING]}…" if out.length > MAX_STRING
+      out = DriverText.hide(out)
       if out.match?(/bearer/i)
         out = out.gsub(BEARER) do |all|
           m = Regexp.last_match

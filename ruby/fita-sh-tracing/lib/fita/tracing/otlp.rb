@@ -68,12 +68,13 @@ module Fita
 
       # One span. `address` cleans the address of the app's outgoing calls.
       def span(s, clean, address)
-        attributes = s.attributes || {}
+        # before the redaction and its cut, which would take away the quote that ends a value
+        name, attributes = QueryText.hide_span(s.name.to_s, s.attributes || {})
         attributes = address.call(attributes) if s.kind == :client
         out = {
           "traceId" => s.trace_id.unpack1("H*"),
           "spanId" => s.span_id.unpack1("H*"),
-          "name" => text(s.name, clean),
+          "name" => text(name, clean),
           "kind" => KINDS.fetch(s.kind, 1),
           "startTimeUnixNano" => s.start_timestamp.to_i.to_s,
           "endTimeUnixNano" => (s.end_timestamp || s.start_timestamp).to_i.to_s,

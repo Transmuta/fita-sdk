@@ -180,6 +180,21 @@ class OutgoingTest < Minitest::Test
     refute_includes @ingest.at("/v1/traces").map(&:body).join, "ana@example.com"
   end
 
+  def test_what_a_driver_writes_leaves_neither_in_the_name_the_attributes_nor_the_status
+    start(redact: { patterns: false, allow: ["password"] })
+    address = "postgres://shop:password@db.example/shop"
+    row = "#{address} said Duplicate entry 'ana@example.com' for key 'users.email'"
+    assert_raises(RuntimeError) { @client.span(address, { "note" => row }) { raise row } }
+    span, = spans
+    clean = "postgres://shop:[redacted]@db.example/shop"
+    assert_equal clean, span["name"]
+    assert_equal "#{clean} said Duplicate entry '[redacted]' for key 'users.email'", attrs(span)["note"]
+    assert_includes span["status"]["message"], "[redacted]"
+    sent = @ingest.at("/v1/traces").map(&:body).join
+    refute_includes sent, "ana@example.com"
+    refute_includes sent, "shop:password"
+  end
+
   def test_start_after_the_app_added_the_processor_does_not_send_each_span_twice
     start
     @tracing.shutdown

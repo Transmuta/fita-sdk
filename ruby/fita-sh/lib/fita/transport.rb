@@ -212,13 +212,17 @@ module Fita
           @bytes += data.bytesize
           dropped = shed if @bytes > @max_buffer
           now = Transport.monotonic
+          due = @due
           if @items.size >= @max_items || @bytes >= @max_bytes
-            @due = now
-          elsif @due.nil?
+            # already due, it stays: the thread was woken for it
+            @due = [due, now].compact.min
+          elsif due.nil?
             @due = now + @interval
           end
           ensure_thread
-          @cond.broadcast
+          # Only when there is something for a thread to do: one that already waits for this moment would wake up at every
+          # item, only to go back to waiting.
+          @cond.broadcast if @due != due || @parked.positive?
         end
         @on_dropped&.call(dropped) if dropped.positive?
       end
@@ -282,6 +286,8 @@ module Fita
         @wake_at = 0.0
         @due = nil
         @threads = []
+        # how many of them wait for an item, or for a request to end
+        @parked = 0
       end
 
       # Nothing waiting and nothing on its way.
@@ -363,11 +369,11 @@ module Fita
             @cond.broadcast
             return leave if @closed || extra?
 
-            @cond.wait(@mutex, 30.0)
+            park
           elsif @requests >= limit
             return leave if extra?
 
-            @cond.wait(@mutex, 30.0)
+            park
           else
             delay = [@due || Transport.monotonic, @wake_at].max - Transport.monotonic
             return take if delay <= 0
@@ -375,6 +381,13 @@ module Fita
             @cond.wait(@mutex, delay)
           end
         end
+      end
+
+      def park
+        @parked += 1
+        @cond.wait(@mutex, 30.0)
+      ensure
+        @parked -= 1
       end
 
       # One thread stays, for the next item; the others only live through a burst.

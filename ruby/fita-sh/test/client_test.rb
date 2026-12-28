@@ -38,7 +38,8 @@ class LogsTest < ClientTest
     assert_equal "[redacted]", log["cpf"]
     assert_equal "[redacted]", log["token"]
     assert_equal "cpf [redacted]", log["note"]
-    refute_includes JSON.generate(log), "529"
+    # the time may have the same digits in its milliseconds
+    refute_includes JSON.generate(log.except("dt")), "529"
   end
 
   def test_before_send_can_drop_and_change
@@ -754,7 +755,7 @@ class PackageTest < Minitest::Test
 
   # Only what comes with Ruby itself and does not become a dependency: the "default" gems. The "bundled" ones (such as
   # `logger` on Ruby 4 and `base64` on 3.4) count as dependencies, and are left out.
-  DEFAULT_LIBS = %w[json socket uri net/http zlib digest rbconfig time etc].freeze
+  DEFAULT_LIBS = %w[json socket strscan uri net/http zlib digest rbconfig time etc].freeze
 
   # The integration that only loads when the app already has the library, and asks for the app's.
   INTEGRATIONS = { "semantic_logger.rb" => %w[semantic_logger] }.freeze

@@ -12,8 +12,10 @@ module Fita
 
     # The text without line breaks or extra spaces, up to the limit.
     def self.short(text)
-      # only the start is read: a message of megabytes is not worth the pass
-      clean = Redact.utf8(text)[0, MESSAGE_MAX * 4].gsub(/[[:space:]]+/, " ").strip
+      # What a driver wrote is found by its lines and by its end, which the redaction of the event no longer sees. After it,
+      # only the start is read: a message of megabytes is not worth the pass.
+      hidden = DriverText.hide(Redact.utf8(text)[0, Redact::MAX_STRING])
+      clean = hidden[0, MESSAGE_MAX * 4].gsub(/[[:space:]]+/, " ").strip
       clean.length > MESSAGE_MAX ? "#{clean[0, MESSAGE_MAX - 1]}…" : clean
     end
 

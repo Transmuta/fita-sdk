@@ -26,6 +26,7 @@ return if defined?(Fita::Tracing::PREFIX)
 require "fita"
 require "opentelemetry/sdk"
 require_relative "tracing/outgoing"
+require_relative "tracing/query_text"
 require_relative "tracing/otlp"
 require_relative "tracing/sampler"
 require_relative "tracing/processor"
