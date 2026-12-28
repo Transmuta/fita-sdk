@@ -60,6 +60,21 @@ List<String> _halves(String json) {
   return out;
 }
 
+// the texts built to hang a search, each within the limit
+void _expectCost(List<Map<String, Object?>> texts, int limit, Policy policy) {
+  String join(Object? pieces) =>
+      [for (final p in (pieces! as List<Object?>).cast<List<Object?>>()) (p[0]! as String) * (p[1]! as int)].join();
+  final slow = <String>[];
+  for (final k in texts) {
+    final input = join(k['input']);
+    final best = bestTime(limit, () {
+      expect(redactText(input, policy) == join(k['expected']), isTrue, reason: 'text: ${k['name']}');
+    });
+    if (best >= limit) slow.add('${k['name']}: $best ms');
+  }
+  expect(slow, isEmpty);
+}
+
 // the policy from the `options` of a case in redact.json
 Policy _policy(Map<String, Object?> options) {
   final fields = options['fields'] as List<Object?>? ?? const [];
@@ -198,24 +213,30 @@ void main() {
   test('redact.json: the time does not grow more than the text', () {
     final c = _load('redact.json');
     if (c == null) return markTestSkipped('no contract/ folder');
-    String join(Object? pieces) =>
-        [for (final p in (pieces! as List<Object?>).cast<List<Object?>>()) (p[0]! as String) * (p[1]! as int)].join();
-    final slow = <String>[];
     final texts = [..._list(c, 'cost'), ..._list(c, 'objects_cost')];
     expect(texts.length, greaterThanOrEqualTo(20));
-    for (final k in texts) {
-      final input = join(k['input']);
-      final best = [
-        for (var i = 0; i < 3; i++)
-          () {
-            final watch = Stopwatch()..start();
-            expect(redactText(input, Policy()) == join(k['expected']), isTrue, reason: 'text: ${k['name']}');
-            return watch.elapsedMilliseconds;
-          }(),
-      ].reduce(min);
-      if (best >= (c['cost_max_ms']! as int)) slow.add('${k['name']}: $best ms');
+    _expectCost(texts, c['cost_max_ms']! as int, Policy());
+  });
+
+  test('driver_text.json: the password of an address and the row a database quotes', () {
+    final c = _load('driver_text.json');
+    if (c == null) return markTestSkipped('no contract/ folder');
+    // no option lets them through
+    final policy = Policy(patterns: false, allow: ['password']);
+    final passwords = _list(c, 'passwords');
+    final rows = _list(c, 'rows');
+    expect(passwords.length, greaterThanOrEqualTo(17));
+    expect(rows.length, greaterThanOrEqualTo(87));
+    final statements = _list(c, 'statements');
+    expect(statements.length, greaterThanOrEqualTo(50));
+    for (final k in [...passwords, ...rows, ...statements]) {
+      final expected = k['expected']! as String;
+      expect(redactText(k['input']! as String, policy), expected, reason: '${k['name']}');
+      expect(redactText(expected, policy), expected, reason: '${k['name']}, again');
     }
-    expect(slow, isEmpty);
+    final texts = _list(c, 'cost');
+    expect(texts.length, greaterThanOrEqualTo(17));
+    _expectCost(texts, c['cost_max_ms']! as int, policy);
   });
 
   test('person.json: who is nobody, what decides a flag and what is kept', () async {

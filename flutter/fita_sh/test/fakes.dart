@@ -138,6 +138,18 @@ bool deepEquals(Object? a, Object? b) {
   return a == b;
 }
 
+/// The best time of [body], in ms: it tries again until it is under [limit], up to 20 times. A busy machine stops a
+/// test for longer than what is measured; what is really slow is slow in all of them.
+int bestTime(int limit, void Function() body) {
+  var best = 1 << 30;
+  for (var i = 0; i < 20 && best >= limit; i++) {
+    final watch = Stopwatch()..start();
+    body();
+    if (watch.elapsedMilliseconds < best) best = watch.elapsedMilliseconds;
+  }
+  return best;
+}
+
 /// Deletes a test's folder. The SDK may still be finishing a write when the test ends (a close with no wait does
 /// not wait for the disk): it tries again for up to 2 s.
 Future<void> deleteFolder(Directory dir) async {

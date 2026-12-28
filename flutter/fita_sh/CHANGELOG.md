@@ -33,8 +33,10 @@ The versions follow the promise in [docs/versioning.md](../../docs/versioning.md
 
 ### Fixed
 
+- The password in a connection address (`postgres://shop:password@db/shop`) and the values of the row a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`, the lines of Postgres; also SQLite, SQL Server, Oracle, MongoDB, Redis and Prisma) become `[redacted]` in every text, plain logs included, and the rest of the sentence stays. No option lets them through (`contract/driver_text.json`).
+- The values written by hand in a statement that a library repeats in its error or in a log (`[SQL: … where email = '…']`, `insert into … values ('…') - …`) become `[redacted]` too, quoted or as a number, wherever the statement is in the text; the statement stays.
 - Logs and events go in requests of up to 100 items and 60 KB, which is what Fita takes with the public key. Before, a larger one was refused, and what was in it was lost.
-- The SQL and its arguments in the text of a sqflite or `sqlite3` error, the values of the row in a Postgres one, and a `PlatformException`'s `details` no longer go out, in an error, a log or a field.
+- The SQL and its arguments in the text of a sqflite or `sqlite3` error, and a `PlatformException`'s `details`, no longer go out, in an error, a log or a field.
 - The errors inside a `ParallelWaitError`, and the one an `AsyncError` carries, go with their own stacks.
 - `Fita.identify` with `'null'`, `'undefined'`, spaces or an object without a text no longer creates a user with that name.
 - A target written as the start of an address stops at the end of a piece of it: `https://api.shop.example` no longer matches `https://api.shop.example.other.site`.

@@ -4,8 +4,9 @@
 //
 // - **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF,
 //   anywhere in the field name; and, in any text, `Bearer …`, a JWT, the value of a URL parameter with a secret's
-//   name (`?token=…`), the one of a field of an object the app wrote there (`object_text.dart`) and what a database
-//   writes of the row (`driver_text.dart`). `Bearer …` and a JWT have no option that releases them;
+//   name (`?token=…`), the one of a field of an object the app wrote there (`object_text.dart`) and what a driver
+//   writes (`driver_text.dart`): the password in a connection address and the values of the row. `Bearer …`, a JWT and
+//   these last two have no option that releases them;
 // - **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field name and by the format in any text (a
 //   card that passes Luhn, a CPF and a CNPJ with the right check digits). `patterns: false` turns off the search by
 //   format.
@@ -63,7 +64,6 @@ final _paramValue = RegExp('[^&#\\s"\']*');
 // `Bearer <token>`: 8 characters of token or more. What is only letters, and short, is a word ("Bearer
 // authentication failed"), and stays.
 final _bearer = RegExp(r'(^|[^A-Za-z0-9])([Bb][Ee][Aa][Rr][Ee][Rr][ \t]+)([A-Za-z0-9._~+/=-]{8,})');
-final _bearerWord = RegExp('bearer', caseSensitive: false);
 final _word = RegExp(r'^[A-Za-z]{1,19}\.?$');
 
 // A bare JWT. What comes before it cannot be from its alphabet: without that, "eyJ" repeated would restart the
@@ -130,6 +130,14 @@ bool _isDocument(String run) {
       (n >= 13 && n <= 19 && !_allSame(d) && _luhn(d));
 }
 
+/// Whether `Bearer` is in the text, in any case. It is asked of every text, and an expression costs many times more.
+bool _hasBearer(String text) {
+  for (var at = 0; at <= text.length - 6; at++) {
+    if (text.codeUnitAt(at) | 0x20 == 0x62 && text.substring(at, at + 6).toLowerCase() == 'bearer') return true;
+  }
+  return false;
+}
+
 final _anyDigit = RegExp('[0-9]');
 
 /// The text without credentials (`Bearer`, a JWT, the field of an object written in the text and the parameter with
@@ -139,8 +147,8 @@ final _anyDigit = RegExp('[0-9]');
 String redactText(String value, Policy policy) {
   var out = value;
   if (out.length > maxString) out = '${cut(out, maxString)}…';
-  out = hideRow(out);
-  if (out.contains(_bearerWord)) {
+  out = hideDriverText(out);
+  if (_hasBearer(out)) {
     out = out.replaceAllMapped(_bearer, (m) => _word.hasMatch(m[3]!) ? m[0]! : '${m[1]}${m[2]}$redacted');
   }
   if (out.contains('eyJ')) out = out.replaceAllMapped(_jwt, (m) => '${m[1]}$redacted');
