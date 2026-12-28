@@ -177,7 +177,7 @@ public class RedactCost
     public static TheoryData<int> ObjectCosts => ContractFiles.Cases("redact.json", "objects_cost");
 
     // a text in repeated pieces: [text, times]
-    private static string Join(object? pieces) => string.Concat(((IReadOnlyList<object?>)pieces!).Cast<IReadOnlyList<object?>>()
+    internal static string Join(object? pieces) => string.Concat(((IReadOnlyList<object?>)pieces!).Cast<IReadOnlyList<object?>>()
         .Select(p => string.Concat(Enumerable.Repeat((string)p[0]!, Convert.ToInt32(p[1])))));
 
     [Theory]

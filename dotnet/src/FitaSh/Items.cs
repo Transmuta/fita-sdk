@@ -51,12 +51,30 @@ internal sealed class Items(Config c, Guard guard, People people, Lanes lanes)
         {
             message = Templates.Rewrite(template, data, c.Policy, quoteStrings, CultureInfo.CurrentCulture) ?? message;
         }
-        // Entity Framework writes the driver's error in the message of its log
-        message = Errors.WithoutRow(message);
+        message = WithoutStatementValues(message, data);
         if (!Admit(level, message)) return;
         if (error is not null) data["error"] = Errors.Describe(error);
         SendLog(level, message, data, logger);
     }
+
+    // Entity Framework and Npgsql log each statement, in a field and in the message, with the values the app wrote in
+    // it by hand: the statement stays, without them (DriverText).
+    private static string WithoutStatementValues(string message, Dictionary<string, object?> data)
+    {
+        foreach (var name in StatementFields)
+        {
+            if (data.GetValueOrDefault(name) is not string statement) continue;
+            var clean = DriverText.Statement(statement);
+            if (ReferenceEquals(clean, statement)) continue;
+            data[name] = clean;
+            message = message.Replace(statement, clean, StringComparison.Ordinal);
+            // Serilog writes a text in the message with its quotes escaped
+            message = message.Replace(statement.Replace("\"", "\\\""), clean.Replace("\"", "\\\""), StringComparison.Ordinal);
+        }
+        return message;
+    }
+
+    private static readonly string[] StatementFields = ["commandText", "CommandText"];
 
     // An error in place of the fields has none to spread, and would be lost.
     private static Dictionary<string, object?> FieldsOf(object? fields) =>

@@ -11,7 +11,8 @@ namespace FitaSh.Tracing;
 /// <summary>
 /// OTLP in JSON (<c>POST /v1/traces</c>): the ids in hexadecimal, the times in nanoseconds (text, because
 /// they go past JSON's integer), the kind of the span in OTLP's numbering (the one of <c>ActivityKind</c>
-/// starts at 0; OTLP's, at 1) and the attributes with the type of each value, already redacted.
+/// starts at 0; OTLP's, at 1) and the attributes with the type of each value, already redacted. Before
+/// that, the values in a database's query become <c>?</c> (<see cref="QueryText"/>).
 /// </summary>
 internal static class Otlp
 {
@@ -53,14 +54,19 @@ internal static class Otlp
         }
     }
 
-    // The attributes, after redaction.
-    private static List<object?> Attributes(IEnumerable<KeyValuePair<string, object?>> source, ISpanSink sink, bool call = false)
+    private static Dictionary<string, object?> Raw(IEnumerable<KeyValuePair<string, object?>> source)
     {
         var raw = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (k, v) in source)
         {
             if (k is not null) raw[k] = Plain(v);
         }
+        return raw;
+    }
+
+    // The attributes, after redaction.
+    private static List<object?> Attributes(Dictionary<string, object?> raw, ISpanSink sink, bool call = false)
+    {
         var output = new List<object?>();
         foreach (var (k, v) in sink.Clean(call ? sink.CleanCall(raw) : raw))
         {
@@ -80,20 +86,23 @@ internal static class Otlp
         try
         {
             var start = s.StartTimeUtc;
+            var attributes = Raw(s.TagObjects.Where(t => t.Key is not (LegacyStatus or LegacyDescription)));
+            // before the redaction, which cuts a long text
+            var name = QueryText.HideSpan(s.DisplayName, attributes);
             var output = new Dictionary<string, object?>
             {
                 ["traceId"] = s.TraceId.ToHexString(),
                 ["spanId"] = s.SpanId.ToHexString(),
-                ["name"] = Text(s.DisplayName, sink),
+                ["name"] = Text(name, sink),
                 ["kind"] = (long)s.Kind + 1,
                 ["startTimeUnixNano"] = Nanos(start),
                 ["endTimeUnixNano"] = Nanos(start + s.Duration),
-                ["attributes"] = Attributes(s.TagObjects.Where(t => t.Key is not (LegacyStatus or LegacyDescription)), sink, s.Kind == ActivityKind.Client),
+                ["attributes"] = Attributes(attributes, sink, s.Kind == ActivityKind.Client),
                 ["events"] = s.Events.Select(e => (object?)new Dictionary<string, object?>
                 {
                     ["timeUnixNano"] = Nanos(e.Timestamp.UtcDateTime),
                     ["name"] = Text(e.Name, sink),
-                    ["attributes"] = Attributes(e.Tags, sink),
+                    ["attributes"] = Attributes(Raw(e.Tags), sink),
                 }).ToList(),
                 ["status"] = Status(s, sink),
             };
@@ -139,7 +148,7 @@ internal static class Otlp
             .ToList();
         return Bridge.WriteJson(new Dictionary<string, object?>
         {
-            ["resource"] = new Dictionary<string, object?> { ["attributes"] = Attributes(resource, sink) },
+            ["resource"] = new Dictionary<string, object?> { ["attributes"] = Attributes(Raw(resource), sink) },
             ["scopeSpans"] = scopes,
         });
     }

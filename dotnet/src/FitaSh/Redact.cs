@@ -19,7 +19,8 @@ namespace FitaSh;
 /// <c>Patterns = false</c> turns off the search by format.</item>
 /// </list>
 /// What cannot be a secret stays: <c>true</c>, <c>false</c> and a count of tokens. <c>Allow</c> lets any exact
-/// name through, credentials included, with a warning; a <c>Bearer</c> and a JWT never go out.
+/// name through, credentials included, with a warning; a <c>Bearer</c>, a JWT, the password of a
+/// connection and what a database driver writes of the row (<see cref="DriverText"/>) never go out.
 /// The field name goes through the same redaction as text, and the search is linear in its size. The name is
 /// compared ignoring case, <c>-</c> and <c>_</c>. The size is limited: text up to 32,768 characters, 10
 /// levels, 200 fields per object (in a log, not counting the ones the SDK itself sets), 100 items per list and

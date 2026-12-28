@@ -22,15 +22,8 @@ internal sealed class SpanSink(Config c, Lane lane, Guard guard) : ISpanSink
         else lane.Push(resourceSpans, 1);
     }
 
-    public Dictionary<string, object?> Clean(Dictionary<string, object?> attributes)
-    {
-        foreach (var (name, value) in attributes)
-        {
-            // an instrumentation writes the driver's error in the span by itself
-            if (value is string text && Errors.WithoutRow(text) is var clean && !ReferenceEquals(clean, text)) attributes[name] = clean;
-        }
-        return Redact.Clean(attributes, c.Policy) as Dictionary<string, object?> ?? [];
-    }
+    public Dictionary<string, object?> Clean(Dictionary<string, object?> attributes) =>
+        Redact.Clean(attributes, c.Policy) as Dictionary<string, object?> ?? [];
 
     public bool Ignores(string? method, string? path) =>
         Routine.IsIgnored(path, c.IgnorePaths) || (c.IgnoreStaticAssets && Routine.IsStaticAsset(method, path));

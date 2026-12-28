@@ -46,6 +46,9 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Fixed
 
+- The password in a connection address (`postgres://…`) or a connection string (`Password=…;`, `Pwd=…`) and the values of the row a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`; Postgres, MySQL, SQLite, SQL Server, Oracle, MongoDB and Redis) become `[redacted]` in every text, plain logs included, and the rest of the sentence stays. So do the values the app wrote by hand, numbers included, in a statement that a library repeats in its error, wherever it is in the text, and in the statement Entity Framework and Npgsql log: the statement stays. In a step, it happens before the text is put in one line and cut. No option lets them through (`contract/driver_text.json`).
+- A parameter with a secret name (`token=…`) after the byte order mark (`\ufeff`) is hidden too, and U+0085 no longer ends its value: before, the value left the app.
+- `FitaSh.Tracing`: the values in the query of a database span (`db.query.text`, `db.statement`) become `?`, whatever instrumentation made the span, and in the span's name when it repeats the query. A MongoDB command keeps its fields, and a Redis command only its name and the start of the key (`GET session:?`). A command of Redis or MongoDB that does not exist is what somebody sent, and becomes `?` too, also in `db.operation.name` and in the span's name.
 - Postgres's `DETAIL`, which holds the row's values (`Key (email)=(ana@…) already exists`), left the app in the error's message, its stack, the logs that repeat them (EF Core's) and the span's exception event, when the connection had `Include Error Detail=true`.
 - `ILogger`: an object in a message (`"login {@Login}"`) went out unredacted in the text; the field was right.
 - A flag with a rule by cohort no longer counts the exposure before Fita says the user's cohorts.

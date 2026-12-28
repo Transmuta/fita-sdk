@@ -58,6 +58,22 @@ public sealed class Tracing : IDisposable
             .ToDictionary(a => (string)a["key"]!, a => ((IReadOnlyDictionary<string, object?>)a["value"]!).Values.First());
 
     [Fact]
+    public void the_values_in_a_query_do_not_leave_in_its_name_either()
+    {
+        var c = Start();
+        using var provider = Provider();
+        var tags = new Dictionary<string, object?> { ["db.system"] = "mysql", ["db.statement"] = "select\n'ana@example.com', 7 from `users`", ["server.address"] = "db" };
+        Source.StartActivity("select\n'ana@example.com',", ActivityKind.Client, default(ActivityContext), tags)?.Dispose();
+        // past the cut of a long text, which would lose the quote that closes it
+        Source.StartActivity("SELECT", ActivityKind.Internal, default(ActivityContext), new Dictionary<string, object?> { ["db.query.text"] = "select '" + string.Concat(Enumerable.Repeat("ana ", 20_000)) + "', name" })?.Dispose();
+        provider.ForceFlush();
+        Assert.True(c.Flush(TimeSpan.FromSeconds(5)));
+        var spans = Spans().ToDictionary(s => (string)s["name"]!, Attrs);
+        Assert.Equal("select\n?, ? from `users`", spans["select\n?,"]["db.statement"]);
+        Assert.Equal("select ?, name", spans["SELECT"]["db.query.text"]);
+    }
+
+    [Fact]
     public void the_spans_go_as_otlp_json_through_the_same_queue_key_and_redaction()
     {
         var c = Start();

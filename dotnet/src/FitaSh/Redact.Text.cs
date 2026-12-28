@@ -22,7 +22,7 @@ internal static partial class Redact
     // name, in the policy. With the word inside the expression, a URL with "key" repeated and no equals sign
     // made the search backtrack on every letter: 33 KB, from a single request, stopped one of the app's
     // threads for seconds.
-    [GeneratedRegex(@"(?:^|[?&;\s])([a-z0-9_-]*)=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[?&;\s\ufeff])([a-z0-9_-]*)=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Param();
 
     private static readonly System.Buffers.SearchValues<char> Breaks = System.Buffers.SearchValues.Create("&#\"'");
@@ -65,10 +65,13 @@ internal static partial class Redact
         return output is null ? text : output.Append(text, from, text.Length - from).ToString();
     }
 
+    // \u0085 is a space to .NET, and to JavaScript, where the rule comes from, it is part of the value.
+    private static bool EndsValue(char c) => char.IsWhiteSpace(c) && c != '\u0085';
+
     private static ReadOnlySpan<char> ParameterValue(string text, int at)
     {
         var end = at;
-        while (end < text.Length && !Breaks.Contains(text[end]) && !char.IsWhiteSpace(text[end])) end++;
+        while (end < text.Length && !Breaks.Contains(text[end]) && !EndsValue(text[end])) end++;
         return text.AsSpan(at, end - at);
     }
 
@@ -79,17 +82,18 @@ internal static partial class Redact
         if (QuoteAt(text, i) >= 0) return true;
         if (string.CompareOrdinal(text, i, Redacted, 0, Redacted.Length) != 0) return false;
         i += Redacted.Length;
-        return i == text.Length || text[i] is ',' or '}' or ']' or ')' or '"' or '\'' or '&' or '#' || char.IsWhiteSpace(text[i]);
+        return i == text.Length || text[i] is ',' or '}' or ']' or ')' or '"' or '\'' or '&' or '#' || EndsValue(text[i]);
     }
 
     /// <summary>The text without credentials (the <c>Bearer</c>, the JWT, the field of an object written in
     /// the text and the parameter with a secret name), always, and without card, CPF and CNPJ numbers when
     /// the policy looks for them. The order matters: a document replaced in the middle of a JWT would break
     /// it up, and in <c>authorization:Bearer abc</c> the field and the parameter only go up to the
-    /// space.</summary>
+    /// space. What a database driver writes (<see cref="DriverText"/>) leaves first, whatever the policy.</summary>
     public static string Text(string value, Policy policy)
     {
         var output = value.Length > MaxString ? Utf16.Cut(value, MaxString) + "…" : value;
+        output = DriverText.Clean(output);
         if (output.Contains("bearer", StringComparison.OrdinalIgnoreCase))
             output = Bearer().Replace(output, m => Word().IsMatch(m.Groups[2].ValueSpan) ? m.Value : m.Groups[1].Value + Redacted);
         if (output.Contains("eyJ", StringComparison.Ordinal)) output = Jwt().Replace(output, Redacted);

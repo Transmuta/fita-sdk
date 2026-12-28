@@ -125,43 +125,19 @@ internal static partial class Errors
         return output;
     }
 
-    /// <summary>The error's message; if it is an app error that throws another one when read, the name of the
+    /// <summary>The error's message, without what a database driver writes in it; if it is an app error that throws another one when read, the name of the
     /// type.</summary>
     public static string Message(Exception error)
     {
         try
         {
-            return WithoutRow(error.Message ?? "");
+            return DriverText.Clean(error.Message ?? "");
         }
         catch (Exception)
         {
             return "<" + error.GetType().Name + ">";
         }
     }
-
-    /// <summary>
-    /// The text of an error without the values of the row. The Postgres driver writes them, when the connection
-    /// asks for it, in the message (<c>DETAIL: Key (email)=(ana@example.com) already exists.</c>) and, in the
-    /// error turned into text, among its data.
-    /// </summary>
-    internal static string WithoutRow(string text)
-    {
-        if (!text.Contains("DETAIL:", StringComparison.Ordinal) && !text.Contains(" Detail:", StringComparison.Ordinal)) return text;
-        var kept = new List<string>();
-        var inside = false;
-        foreach (var line in text.Split('\n'))
-        {
-            var start = line.TrimStart();
-            if (kept.Count > 0 && (start.StartsWith("DETAIL:", StringComparison.Ordinal) || (start.StartsWith("Detail:", StringComparison.Ordinal) && start.Length < line.Length))) inside = true;
-            // a value may have lines of its own: what comes back is the stack or the next of the data
-            else if (inside) inside = !AfterRow().IsMatch(line);
-            if (!inside) kept.Add(line);
-        }
-        return string.Join('\n', kept).TrimEnd();
-    }
-
-    [GeneratedRegex(@"^ {2,}(?:at |--- |Exception data:|[A-Z][A-Za-z]+: )", RegexOptions.CultureInvariant)]
-    private static partial Regex AfterRow();
 
     /// <summary>The name of the error's type, with the namespace.</summary>
     public static string TypeName(Exception error) => error.GetType().FullName ?? error.GetType().Name;

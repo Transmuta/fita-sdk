@@ -47,7 +47,8 @@ internal sealed class Trail
         if (step.Level is not null)
         {
             value["level"] = step.Level;
-            value["message"] = Short(step.Text);
+            // before the cut, which could leave half a password, and with the lines, by which a driver's are known
+            value["message"] = Short(DriverText.Clean(step.Text));
             return value;
         }
         var data = new Dictionary<string, object?> { ["method"] = step.Method, ["url"] = step.Text };
