@@ -6,6 +6,7 @@ namespace FitaSh\Tracing\Laravel;
 
 use FitaSh\Fita;
 use FitaSh\Tracing\Guzzle;
+use FitaSh\Tracing\QueryText;
 use FitaSh\Tracing\Tracing;
 use FitaSh\Tracing\TracingBridge;
 use FitaSh\Tracing\Work;
@@ -208,9 +209,11 @@ final class TracingServiceProvider extends ServiceProvider
                 $end = (int) round(microtime(true) * 1e9);
                 $operation = strtoupper((string) strtok(ltrim($sql), " \n\t("));
                 $connection = $event->connection ?? null;
-                $attributes = ['db.query.text' => mb_substr($sql, 0, self::MAX_SQL)];
-                if (is_object($connection) && method_exists($connection, 'getDriverName')) {
-                    $attributes['db.system.name'] = (string) $connection->getDriverName();
+                $driver = is_object($connection) && method_exists($connection, 'getDriverName') ? (string) $connection->getDriverName() : '';
+                // the values go away before the cut, which would leave one with no end
+                $attributes = ['db.query.text' => mb_substr(QueryText::hide($sql, $driver), 0, self::MAX_SQL)];
+                if ($driver !== '') {
+                    $attributes['db.system.name'] = $driver;
                 }
                 if (is_string($event->connectionName ?? null)) {
                     $attributes['db.namespace'] = $event->connectionName;

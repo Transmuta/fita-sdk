@@ -6,6 +6,8 @@ namespace FitaSh\Tests;
 
 use FitaSh\Internal\DriverMessage;
 use FitaSh\Internal\ErrorDetails;
+use FitaSh\Internal\Redact;
+use FitaSh\Tests\Support\Contract;
 use FitaSh\Tests\Support\FakeClient;
 use FitaSh\Tests\Support\QueryError;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -14,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 /** PHP's database drivers write the row in the error's message: what of it goes to Fita. */
 final class DriverMessageTest extends TestCase
 {
+    use Contract;
     use FakeClient;
 
     /** @param array<int, mixed>|null $info */
@@ -99,7 +102,7 @@ final class DriverMessageTest extends TestCase
 
         // Laravel puts the query with its values after the driver's message
         $query = new QueryError($error, 'insert into "users" ("email", "n") values (?, ?)', $prefix . $said . " (Connection: main, SQL: insert into \"users\" (\"email\", \"n\") values (ana@example.com, 7))");
-        self::assertSame($prefix . $clean . ' (Connection: main, SQL: insert into "users" ("email", "n") values (?, ?))', DriverMessage::of($query));
+        self::assertSame($prefix . $clean . ' (Connection: main, Query: insert into "users" ("email", "n") values (?, ?))', DriverMessage::of($query));
     }
 
     public function testNoValueLeavesInTheErrorTheLogTheStackOrTheStep(): void
@@ -119,6 +122,36 @@ final class DriverMessageTest extends TestCase
         self::assertStringContainsString('users_email_key', $sent);
         $event = json_decode(explode("\n", (string) $this->http->to('/api/1/envelope/')[0]['body'])[2], true);
         self::assertSame(['error.sqlState' => '23505', 'error.constraint' => 'users_email_key'], array_intersect_key($event['extra'], ['error.sqlState' => 0, 'error.constraint' => 0]));
+    }
+
+    /** Laravel's own text goes whole (`DriverText`), and the one with a `?` for each value stays. */
+    public function testTheQueryStaysWithoutTheValuesWrittenByHand(): void
+    {
+        $said = 'SQLSTATE[42703]: Undefined column: 7 ERROR:  column "nope" does not exist';
+        $sql = "select nope from \"users\" where name = 'O'Hara' and age = ? and city = 'it''s Natal' and email = \"ana@example.com\"";
+        $query = new QueryError(new \PDOException($said), $sql, $said . ' (Connection: pgsql, SQL: ' . str_replace('?', '7', $sql) . ')');
+        $clean = $said . " (Connection: pgsql, Query: select nope from \"users\" where name = '[redacted]' and age = ? and city = '[redacted]' and email = \"[redacted]\")";
+        $policy = new Redact([]);
+        self::assertSame($clean, $policy->text(DriverMessage::of($query)));
+        // and a step is hidden again when it leaves
+        self::assertSame($clean, $policy->text($policy->text(DriverMessage::of($query))));
+        $c = $this->client();
+        $c->logAs('error', $query->getMessage(), ['error' => $query], 'monolog');
+        $c->captureError($query);
+        $c->flush();
+        self::assertSame($clean, $this->http->items('/v1/logs')[0]['message']);
+        $event = json_decode(explode("\n", (string) $this->http->to('/api/1/envelope/')[0]['body'])[2], true);
+        self::assertSame($clean, end($event['exception']['values'])['value']);
+    }
+
+    /** The contract's Laravel statements, through what the app's own texts go through before the redaction. */
+    public function testTheContractsLaravelStatements(): void
+    {
+        $laravel = array_filter(self::load('driver_text.json')['statements'], static fn (array $c): bool => str_contains($c['input'], 'SQL: ') && str_starts_with($c['input'], 'SQLSTATE['));
+        self::assertCount(2, $laravel);
+        foreach ($laravel as $case) {
+            self::assertSame($case['expected'], (new Redact([]))->text(DriverMessage::text($case['input'])), $case['name']);
+        }
     }
 
     public function testATextOfTheAppThatCarriesTheMessageLosesTheValuesToo(): void
@@ -187,7 +220,8 @@ final class DriverMessageTest extends TestCase
 
     public function testAnErrorThatIsNotFromADriverKeepsItsMessage(): void
     {
-        self::assertSame("Duplicate entry 'a' for key 'b'", DriverMessage::of(new \RuntimeException("Duplicate entry 'a' for key 'b'")));
+        // what only a driver's own error loses stays; the sentences of any text go in the redaction (`DriverTextTest`)
+        self::assertSame('bad colour: "red"', (new Redact())->text(DriverMessage::of(new \RuntimeException('bad colour: "red"'))));
     }
 
     public function testARealDriver(): void

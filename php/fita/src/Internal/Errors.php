@@ -12,7 +12,7 @@ namespace FitaSh\Internal;
  *
  * The stack goes from the oldest frame to the newest, and the last one is where it broke. The chain of causes
  * (`getPrevious()`) goes from the deepest cause to the error the app saw, which comes last. No function
- * arguments and no source code: only file, line and function. PHP's `getTrace()` can hold the arguments
+ * arguments and no source code: only file, line and function . PHP's `getTrace()` can hold the arguments
  * (with `zend.exception_ignore_args` off), so only the `file`, `line`, `class`, `type` and `function` keys
  * are read, and `getTraceAsString()` is never used. And the message goes without the row's values a database driver
  * writes in it (`DriverMessage`).
@@ -81,6 +81,8 @@ final class Errors
      */
     public static function frame(string $file, int $line, string $function): array
     {
+        $file = ClosureFile::hide($file);
+
         return [
             'filename' => $file,
             'abs_path' => $file,

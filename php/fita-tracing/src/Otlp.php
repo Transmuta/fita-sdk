@@ -129,7 +129,8 @@ final class Otlp
      */
     public static function span(SpanDataInterface $s, \Closure $clean, bool $fullPaths = false): array
     {
-        $attributes = $s->getAttributes()->toArray();
+        // before the redaction, which can cut the text: whatever instrumentation made the span, its query goes with no values
+        [$name, $attributes] = QueryText::hideSpan($s->getName(), $s->getAttributes()->toArray());
         if ($s->getKind() === SpanKind::KIND_CLIENT && !$fullPaths) {
             $attributes = self::safeAddress($attributes);
         }
@@ -145,7 +146,7 @@ final class Otlp
         $out = [
             'traceId' => $s->getTraceId(),
             'spanId' => $s->getSpanId(),
-            'name' => self::text($s->getName(), $clean),
+            'name' => self::text($name, $clean),
             'kind' => self::KINDS[$s->getKind()] ?? 1,
             'startTimeUnixNano' => (string) $s->getStartEpochNanos(),
             'endTimeUnixNano' => (string) ($s->getEndEpochNanos() ?: $s->getStartEpochNanos()),

@@ -303,6 +303,8 @@ final class LaravelTest extends TestCase
         $query = array_values(array_filter($spans, static fn ($s) => ($s['attrs']['db.system.name'] ?? null) === 'sqlite'))[0] ?? null;
         self::assertSame(['SELECT', 'select ? as order_id', $root['spanId']], [$query['name'] ?? null, $query['attrs']['db.query.text'] ?? null, $query['parentSpanId'] ?? null]);
         self::assertStringNotContainsString('88231', (string) json_encode([$query['name'], $query['attrs']]), 'the value in the query is not sent');
+        $long = array_values(array_filter($spans, static fn ($s) => str_starts_with($s['attrs']['db.query.text'] ?? '', 'select ? /*?*/ as aaa')))[0] ?? null;
+        self::assertStringEndsWith('a, ? as b', $long['attrs']['db.query.text'] ?? '', 'the values go away before the cut');
         $calls = array_values(array_filter($spans, static fn ($s) => $s['kind'] === 3 && isset($s['attrs']['url.full'])));
         self::assertCount(2, $calls);
         // the traceparent only goes to the target (127.0.0.1), with the id of the request's trace
@@ -392,6 +394,28 @@ final class LaravelTest extends TestCase
         $sent = implode("\n", array_column($fita, 'body'));
         self::assertStringNotContainsString('ana@example.com', $sent);
         self::assertStringNotContainsString('must-not-leak', $sent);
+    }
+
+    public function testTheSourceOfACachedRouteDoesNotLeaveAsTheNameOfItsFile(): void
+    {
+        $this->extra['APP_ROUTES_CACHE'] = $this->cache . '/routes.php';
+        @mkdir($this->cache);
+        self::assertSame(0, $this->artisan('route:cache')['code']);
+        self::assertSame(500, $this->get('/typed-in-the-source')['status']);
+
+        self::assertStringNotContainsString('must-not-leak', implode("\n", array_column($this->ingest->requests(), 'body')));
+        $event = $this->errors()[0];
+        $value = $event['exception']['values'][0];
+        $frame = end($value['stacktrace']['frames']);
+        self::assertSame(['laravel-serializable-closure', 'laravel-serializable-closure', 4, true], [$frame['filename'], $frame['abs_path'], $frame['lineno'], $frame['in_app']]);
+        self::assertStringContainsString('{closure:laravel-serializable-closure:2}', $frame['function']);
+        self::assertMatchesRegularExpression('/string given, called in laravel-serializable-closure on line 11\z/', $value['value']);
+        $total = array_values(array_filter($this->logs(), static fn ($l) => str_starts_with($l['message'], 'the total')))[0];
+        self::assertStringContainsString("\n#0 laravel-serializable-closure(6): ", $total['message']);
+        self::assertStringContainsString("\n#0 laravel-serializable-closure(6): ", $total['error']['stack']);
+        self::assertSame('"laravel-serializable-closure"', $total['json']);
+        $events = array_merge(...array_column($this->spans(), 'events'));
+        self::assertStringContainsString('laravel-serializable-closure', (string) json_encode($events));
     }
 
     public function testTheHealthProbeIsNotATraceAndItsLogStillGoes(): void

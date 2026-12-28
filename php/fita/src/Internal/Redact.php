@@ -7,12 +7,14 @@ namespace FitaSh\Internal;
 /**
  * What does not leave the app (https://fita.sh/docs/sdk, "What never leaves the app").
  *
- * Every log, error, event and span goes through here before entering the queue. Two layers:
+ * Every log, error, event and span goes through here before entering the queue. Three layers:
  *
  * - **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and CSRF,
  *   anywhere in the field name; and, in every text, `Bearer …`, a JWT, the value of a URL parameter with a secret
  *   name (`?token=…`) and the field with a secret name in an object the app turned into text (`Objects`). No
  *   option lets `Bearer …` and a JWT through;
+ * - **what a driver writes in a text**: the password in a connection address, and the row's values a database quotes in
+ *   its error (`DriverText`). No option lets them through;
  * - **personal data**: CPF, CNPJ (Brazilian tax ids), card and CVV, as a whole word of the field name and by
  *   format in every text (a card that passes Luhn, CPF and CNPJ with the right check digits). `patterns => false`
  *   turns off the search by format.
@@ -66,7 +68,7 @@ final class Redact
      * search backtrack at every letter, and 32 KB, from a single request, held the process. The second group is
      * what `Objects` already redacted, and it stays: the quoted value, or the whole `[redacted]`.
      */
-    private const PARAM = '/(?:^|[?&;\s])([a-z0-9_-]*+)=(?=(\\\\*+["\']|(?-i:\[redacted\])(?=[,}\])"\'\s&#]|\z))?)/i';
+    private const PARAM = '/(?:^|[?&;]|' . StatementStart::SPACE . ')([a-z0-9_-]*+)=(?=(\\\\*+["\']|(?-i:\[redacted\])(?=[,}\])"\'\s&#]|\z))?)/i';
     private const SECRET_WORD = '/token|key|senha|secret|password|passwd|code|signature|sig|auth/i';
 
     /**
@@ -86,6 +88,12 @@ final class Redact
         'dt' => true, 'level' => true, 'message' => true, 'service' => true, 'env' => true, 'release' => true,
         'user_id' => true, 'trace_id' => true, 'span_id' => true, 'logger' => true,
     ];
+
+    /**
+     * One of these is in every text with something to hide: a space after `Bearer`, the period of a JWT, what separates
+     * a name from its value, a digit of a document, and what `DriverText` looks for.
+     */
+    private const SIGNS = " \t.:=0123456789'\"({[\n\\";
 
     /** @var list<string> */
     private array $added;
@@ -311,17 +319,21 @@ final class Redact
     }
 
     /**
-     * The text without credentials (`Bearer`, the JWT, an object's field and the parameter with a secret name),
-     * always, and without cards, CPF and CNPJ when `patterns` is on. The order matters: a document replaced in the
-     * middle of a JWT would take it apart, and in `authorization=Bearer abc` the field and the parameter only go up
-     * to the space.
+     * The text without what a driver wrote in it (`DriverText`) and without credentials (`Bearer`, the JWT, an
+     * object's field and the parameter with a secret name), always, and without cards, CPF and CNPJ when `patterns`
+     * is on. The order matters: a document replaced in the middle of a JWT would take it apart, and in
+     * `authorization=Bearer abc` the field and the parameter only go up to the space.
      *
      * A search that PHP cannot finish (a PCRE limit) hides the whole text, instead of letting it through without
      * redaction.
      */
     public function text(string $value): string
     {
-        $out = self::cut($value);
+        // most texts of an error are the names and the words of its steps, and one look is enough for them
+        if (strlen($value) <= self::MAX_STRING && strpbrk($value, self::SIGNS) === false) {
+            return $value;
+        }
+        $out = DriverText::hide(self::cut(ClosureFile::hide($value)));
         if (stripos($out, 'bearer') !== false) {
             $out = preg_replace_callback(
                 self::BEARER,

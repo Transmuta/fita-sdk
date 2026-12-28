@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FitaSh\Tracing\Tests;
 
 use FitaSh\Client;
+use FitaSh\Tests\Support\Contract;
 use FitaSh\Tests\Support\FakeHttp;
 use FitaSh\Tracing\Tracing;
 use GuzzleHttp\Promise\Promise;
@@ -16,6 +17,8 @@ use PHPUnit\Framework\TestCase;
 /** `Fita::span`, and the requests that do not become a trace. */
 final class SpanTest extends TestCase
 {
+    use Contract;
+
     private const KEY = 'fita_br_sec_test1234567890';
 
     private FakeHttp $http;
@@ -56,6 +59,51 @@ final class SpanTest extends TestCase
         }
 
         return $out;
+    }
+
+    public function testADriversTextIsHiddenInEveryTextOfASpan(): void
+    {
+        foreach (['to postgres://shop:password@db.example/shop', "Duplicate entry 'ana@example.com' for key 'users.email'"] as $text) {
+            try {
+                $this->client->span($text, static fn () => throw new \RuntimeException($text), ['why' => $text]);
+                self::fail('it breaks');
+            } catch (\RuntimeException) {
+            }
+        }
+        $names = array_keys($this->spans());
+        self::assertSame(['to postgres://shop:[redacted]@db.example/shop', "Duplicate entry '[redacted]' for key 'users.email'"], $names);
+        $sent = implode("\n", array_column($this->http->to('/v1/traces'), 'body'));
+        self::assertStringNotContainsString('shop:password', $sent);
+        self::assertStringNotContainsString('ana@example.com', $sent);
+        // the name, the attribute, the status, and the event's message and stack
+        self::assertSame(5, substr_count($sent, 'shop:[redacted]@db.example'));
+    }
+
+    /** The query of a span, whatever instrumentation made it, as it reaches Fita. */
+    public function testTheValuesOfAQueryDoNotLeaveInASpan(): void
+    {
+        $contract = self::load('driver_text.json');
+        $tracer = Globals::tracerProvider()->getTracer('other');
+        foreach ($contract['queries'] as $i => $case) {
+            $tracer->spanBuilder("query $i")->startSpan()
+                ->setAttributes(['db.system' => $case['system'] ?? '', 'db.query.text' => $case['input'], 'db.statement' => $case['input']]
+                    + (isset($case['operation']) ? ['db.operation.name' => $case['operation']] : []))->end();
+        }
+        foreach ($contract['query_names'] as $case) {
+            $tracer->spanBuilder($case['span'])->startSpan()->setAttributes(['db.system' => $case['system'] ?? '', 'db.statement' => $case['query']])->end();
+        }
+        $tracer->spanBuilder("it's")->startSpan()->end();
+        $spans = $this->spans();
+        self::assertArrayHasKey("it's", $spans, 'with no query, the name stays');
+        foreach ($contract['queries'] as $i => $case) {
+            $attributes = array_column($spans["query $i"]['attributes'], 'value', 'key');
+            foreach (['db.query.text', 'db.statement'] as $key) {
+                self::assertSame($case['expected'], $attributes[$key]['stringValue'], $case['name']);
+            }
+        }
+        foreach ($contract['query_names'] as $case) {
+            self::assertArrayHasKey($case['expected'], $spans, $case['name']);
+        }
     }
 
     public function testASpanAroundTheWorkWithItsAttributesAndItsParent(): void

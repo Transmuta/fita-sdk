@@ -18,13 +18,16 @@ final class DriverMessage
     /** How far down the chain a driver's error is looked for. */
     private const DEPTH = 5;
 
-    /** Where a driver writes a value, and what goes in its place. */
+    /**
+     * Where a driver writes a value, and what goes in its place. Here the text is known to be the driver's, from its
+     * start to its end, and more goes away than in any text (`DriverText`, which looks at what is left): the whole
+     * lines, and a value with the sentence's own marks in it.
+     */
     private const VALUES = [
         // Postgres: the row, the parameters and the piece of the query, each on lines of its own
         '/\n(?:DETAIL|CONTEXT|LINE \d+|QUERY|WHERE):.*\z/s' => '',
-        // `invalid input syntax for type integer: "abc"`, `value "9999999999" is out of range for type integer`
+        // `invalid input syntax for type integer: "abc"`, `malformed array literal: "{abc"`
         '/: ".*"\s*\z/s' => ': "' . Redact::REDACTED . '"',
-        '/\bvalue ".*"(?= is out of range)/s' => 'value "' . Redact::REDACTED . '"',
         // `syntax error at or near "'ana@example.com'"`; a word (a name, a keyword) stays
         '/ at or near "(?![A-Za-z_]+"\s*\z).*"\s*\z/s' => ' at or near "' . Redact::REDACTED . '"',
         // MySQL: `Duplicate entry 'ana@example.com' for key 'users.email'`, `Incorrect integer value: 'abc' for column 'age'`
@@ -118,10 +121,12 @@ final class DriverMessage
         if ($at === false) {
             return self::values($message);
         }
+        // `Query`, and not Laravel's `SQL`: after that one `DriverText` hides the whole statement, because there the values
+        // have no quotes around them
         $where = substr($message, strlen($said), $at - strlen($said));
         $sql = $error->getSql();
 
-        return self::values($said) . $where . ', SQL: ' . (is_string($sql) ? $sql : '') . ')';
+        return self::values($said) . $where . ', Query: ' . (is_string($sql) ? DriverStatement::query($sql) : '') . ')';
     }
 
     /** What the driver itself wrote, without the values. */
@@ -131,6 +136,6 @@ final class DriverMessage
             $message = preg_replace($pattern, $clean, $message) ?? Redact::REDACTED;
         }
 
-        return $message;
+        return DriverText::hide($message);
     }
 }

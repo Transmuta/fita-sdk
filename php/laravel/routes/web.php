@@ -53,6 +53,8 @@ Route::get('/template', function () {
 
 Route::get('/orders/{id}', function (string $id) {
     Illuminate\Support\Facades\DB::select('select ? as order_id', [$id]);
+    // a value written by hand, in the place where the text of the query is cut
+    Illuminate\Support\Facades\DB::select('select 1 /*' . str_repeat('x', 100) . '*/ as ' . str_repeat('a', 3970) . ", 'must-not-leak' as b");
     $base = (string) getenv('TEST_ECHO');
     // the same server under two names: only 127.0.0.1 is a traceparent target
     Illuminate\Support\Facades\Http::get($base . '/echo-target');
@@ -88,4 +90,17 @@ Route::get('/dispatch', function () {
     })->onConnection('sync');
 
     return 'ok';
+});
+
+// With route:cache, the file name of this closure is its whole source, with what is typed in it.
+Route::get('/typed-in-the-source', function () {
+    $coupon = 'must-not-leak on line 3';
+    $total = fn (int $cents): int => $cents;
+    try {
+        $total('ten');
+    } catch (TypeError $e) {
+        Log::info('the total: ' . $e, ['why' => $e->getMessage(), 'json' => json_encode($e->getFile()), 'error' => $e]);
+    }
+
+    return $total('twenty');
 });

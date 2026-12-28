@@ -23,9 +23,13 @@ final class Trail
     /** @var list<Crumb> */
     private array $crumbs = [];
 
+    /**
+     * A log. What a driver wrote in it is hidden first: in one line and cut, a password would lose the `@` that ends it,
+     * and Postgres's lines the break that starts them, and the redaction before sending would let them through.
+     */
     public function log(float $now, string $level, string $message): void
     {
-        $this->add(['timestamp' => $now, 'category' => 'log', 'level' => self::LEVELS[$level], 'message' => self::short($message)]);
+        $this->add(['timestamp' => $now, 'category' => 'log', 'level' => self::LEVELS[$level], 'message' => self::short(DriverText::hide(Redact::cut(ClosureFile::hide($message))))]);
     }
 
     /** A request the app made. `$url` is already clean (`Address`). */
@@ -50,11 +54,11 @@ final class Trail
         return $this->crumbs;
     }
 
-    /** The text without line breaks or extra spaces, up to the limit. */
+    /** The text without line breaks or extra spaces, up to the limit. Unicode's become plain ones, which the redaction reads. */
     private static function short(string $text): string
     {
         // no more than what can show up in the result: the message may have megabytes
-        $clean = trim((string) preg_replace('/\s+/', ' ', substr($text, 0, self::MAX_TEXT * 8)));
+        $clean = trim((string) preg_replace('/(?:' . StatementStart::SPACE . ')++/', ' ', substr($text, 0, self::MAX_TEXT * 8)));
         $cut = Text::cut($clean, self::MAX_TEXT);
 
         return $cut === $clean ? $clean : Text::cut($clean, self::MAX_TEXT - 1) . '…';
