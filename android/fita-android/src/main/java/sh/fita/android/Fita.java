@@ -207,8 +207,8 @@ public final class Fita {
     }
 
     /**
-     * A screen view, for what is not an {@code Activity} (a {@code Fragment}, a Compose route). Each
-     * {@code Activity} already counts by itself.
+     * A screen view, for what does not count by itself. Each {@code Activity} already does and, with
+     * {@code sh.fita:fita-android-androidx}, each {@code Fragment} and each route of Navigation.
      */
     public static void screen(String name) {
         Client c = on("screen");

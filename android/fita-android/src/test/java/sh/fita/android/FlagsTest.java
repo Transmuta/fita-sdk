@@ -193,6 +193,57 @@ class FlagsTest {
         assertFalse(later.flag("new-checkout", false));
     }
 
+    @Test
+    void whoeverClosesRightAfterTheFlagsArriveFindsThemOnTheNextLaunch() throws Exception {
+        // many, so that writing them takes a while
+        StringBuilder many = new StringBuilder("{\"flags\":{\"new-checkout\":{\"variant\":\"on\"}");
+        for (int i = 0; i < 1000; i++) many.append(",\"f").append(i).append("\":{\"variant\":\"on\"}");
+        net.flagsBody = many.append("}}").toString();
+        for (int i = 0; i < 20; i++) {
+            tmp = Files.createDirectory(new File(tmp, "launch").toPath()).toFile();
+            Client c = start();
+            // the device's copy as it is at the moment the app knows of them, when the process may die
+            assertTrue(c.ready(5000));
+            assertTrue(saved().contains("\"f999\""), "launch " + i);
+        }
+        net.offline = true;
+        Client again = start();
+        assertTrue(again.ready(0) && again.flag("new-checkout", false));
+    }
+
+    // a pipe in place of the file being written: whoever writes waits until someone reads
+    private Client startWithTheWriteHeld() throws Exception {
+        File dir = new File(tmp, "fita");
+        assertTrue(dir.mkdirs());
+        assertEquals(0, new ProcessBuilder("mkfifo", new File(dir, "flags" + Disk.HALF).getPath()).start().waitFor());
+        Client c = start();
+        assertTrue(eventually(() -> net.flagRequests.size() == 1));
+        return c;
+    }
+
+    private String letItWrite() throws IOException {
+        return new String(Files.readAllBytes(new File(new File(tmp, "fita"), "flags" + Disk.HALF).toPath()), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void nobodyKnowsOfTheFlagsBeforeTheDeviceHasThemAndTheAppNeverWaitsForTheDisk() throws Exception {
+        Client c = startWithTheWriteHeld();
+        assertFalse(c.ready(300), "the disk is slow, and whoever waits has their own timeout");
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertFalse(c.flag("new-checkout", false)));
+        assertTrue(letItWrite().contains("new-checkout"));
+        assertTrue(c.ready(5000) && c.flag("new-checkout", false));
+    }
+
+    @Test
+    void consentWithdrawnDuringTheWriteLeavesNothingOnTheDevice() throws Exception {
+        Client c = startWithTheWriteHeld();
+        Thread.sleep(100);
+        c.consent(false);
+        letItWrite();
+        assertTrue(c.ready(5000));
+        assertFalse(flagsFile().exists());
+    }
+
     private File flagsFile() {
         return new File(new File(tmp, "fita"), "flags");
     }

@@ -197,6 +197,8 @@ final class Flags {
         saved.put("at", System.currentTimeMillis());
         saved.put("flags", flags);
         store.write(FILE, Json.write(saved));
+        // the user withdrew consent during the write, and the file came back after it was deleted
+        if (!visit.consented()) forget();
     }
 
     /** The {@code flags} of the response, or of what was saved. What does not have the expected shape is left out. */
@@ -278,15 +280,24 @@ final class Flags {
             return false;
         }
         Map<String, Answer> now = read(parsed instanceof Map ? ((Map<?, ?>) parsed).get("flags") : null);
+        // the user changed in the middle: the new fetch is the one that counts
+        if (!current(asked, key)) return true;
+        // on the device before anyone knows they arrived: an app that closes right then finds them on the next launch.
+        // This is the SDK's own thread, and never the app's
+        if (visit.consented()) save(key, now);
         synchronized (lock) {
-            // the user changed in the middle: the new fetch is the one that counts
-            if (asked != wanted || !key.equals(key())) return true;
+            if (!current(asked, key)) return true;
             answers = now;
             loaded = true;
             lock.notifyAll();
         }
-        if (visit.consented()) save(key, now);
         return true;
+    }
+
+    private boolean current(int asked, String key) {
+        synchronized (lock) {
+            return asked == wanted && key.equals(key());
+        }
     }
 
     private Map<String, Object> question() {

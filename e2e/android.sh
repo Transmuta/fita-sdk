@@ -7,6 +7,8 @@
 #   e2e/android.sh contract   # the contract (contract/*.json) on real Android, and not only on the JVM
 #   e2e/android.sh native     # the native code crash, in several ways, and the stack of each one; and the app's
 #                             # launch with a Fita that does not answer (without Fita)
+#   e2e/android.sh screens    # which screens arrive from Fragments and Navigation, and the flags of an app that dies
+#                             # right after they arrive, in debug and with R8 (without Fita)
 #   e2e/android.sh symbols    # the app with R8: the Gradle plugin sends the symbols, and the app sends a Java error
 #                             # and a native crash with the names shrunk (it also needs FITA_KEY, the secret one)
 #   e2e/android.sh stop       # turns off the test emulator
@@ -198,6 +200,25 @@ native)
 	a shell pm clear "$pkg" >/dev/null
 	exit "$fail"
 	;;
+screens)
+	boot
+	# a key that is good enough to turn on; the steps that need a Fita bring a fake one, inside the app
+	export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:9 FITA_RELEASE=1
+	(cd "$root/android" && env -u FITA_KEY ./gradlew --console=plain -q :e2e:assembleDebug :e2e:assembleRelease)
+	for app in "$apk" "$minified"; do
+		echo "$(basename "$app")"
+		a install -r -t "$app" >/dev/null
+		a shell pm clear "$pkg" >/dev/null
+		step screens || fail=1
+		for _ in 1 2 3; do
+			a shell pm clear "$pkg" >/dev/null
+			step flags-arrive && fail=1 # the process dies: there is no answer
+			step flags-offline || fail=1
+		done
+	done
+	a shell pm clear "$pkg" >/dev/null
+	exit "$fail"
+	;;
 symbols)
 	p="$(port)"
 	[ -n "${FITA_KEY:-}" ] || { echo "symbols needs FITA_KEY (the secret one, as in CI)" >&2; exit 64; }
@@ -227,7 +248,7 @@ stop)
 	a emu kill >/dev/null 2>&1 || true
 	;;
 *)
-	echo "usage: e2e/android.sh scenario|crash|reopen|contract|native|symbols|stop" >&2
+	echo "usage: e2e/android.sh scenario|crash|reopen|contract|native|screens|symbols|stop" >&2
 	exit 64
 	;;
 esac

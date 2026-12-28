@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -21,6 +22,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import androidx.fragment.app.DialogFragment;
 import com.shop.checkout.Native;
 import com.shop.checkout.Payment;
 import okhttp3.OkHttpClient;
@@ -29,6 +31,7 @@ import okhttp3.Response;
 import org.json.JSONObject;
 import sh.fita.android.Fita;
 import sh.fita.android.FitaOptions;
+import sh.fita.android.androidx.FitaScreens;
 import sh.fita.android.ndk.FitaNdk;
 import sh.fita.android.okhttp.FitaInterceptor;
 import sh.fita.android.timber.FitaTree;
@@ -75,12 +78,15 @@ public class Steps extends Instrumentation {
         // in the minified app, the version is the app's own (the versionName), as in a customer's app
         if (!args.getString("release", "").isEmpty()) options.release(args.getString("release"));
         final boolean[] nativeOn = new boolean[1];
+        final boolean[] screensOn = new boolean[1];
         runOnMainSync(() -> {
             Fita.init(getTargetContext(), options);
             nativeOn[0] = FitaNdk.install();
+            screensOn[0] = FitaScreens.install();
             Timber.plant(new FitaTree());
         });
         expect("native crash recording is on", nativeOn[0]);
+        expect("the screens of Fragments and Navigation are on", screensOn[0]);
     }
 
     @Override
@@ -102,6 +108,15 @@ public class Steps extends Instrumentation {
                     break;
                 case "mute":
                     mute();
+                    break;
+                case "screens":
+                    screens();
+                    break;
+                case "flags-arrive":
+                    flagsArrive();
+                    break;
+                case "flags-offline":
+                    flagsOffline();
                     break;
                 case "minified":
                     minified();
@@ -260,6 +275,70 @@ public class Steps extends Instrumentation {
             expect("and the calls on the main thread, " + ms[1] + " ms", ms[1] < 500);
             expect("the mute Fita received the connection", fita.accept() != null);
         }
+    }
+
+    private <T extends Activity> T open(Class<T> screen) {
+        Activity a = startActivitySync(new Intent(getTargetContext(), screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
+        return screen.cast(a);
+    }
+
+    private void onMain(Runnable what) {
+        runOnMainSync(what);
+        waitForIdleSync();
+        SystemClock.sleep(300); // what a Fragment posts, and the return of the Activity behind
+        waitForIdleSync();
+    }
+
+    /** Which screens arrive, and in which order, from an app with Fragments and Navigation. */
+    private void screens() throws Exception {
+        try (FakeFita fita = new FakeFita()) {
+            args.putString("host", fita.host());
+            init();
+            ActivityMonitor again = addMonitor(ShopActivity.class.getName(), null, false);
+            ShopActivity shop = open(ShopActivity.class);
+            Bundle order = new Bundle();
+            order.putString("id", "88231");
+            order.putString("tab", "items");
+            onMain(() -> shop.nav().navigate(R.id.order, order));
+            onMain(() -> shop.nav().navigate(R.id.coupon));
+            onMain(() -> shop.nav().popBackStack());
+            onMain(() -> shop.nav().navigate(R.id.help));
+            // another device orientation: the Activity and its Fragments are created again
+            onMain(shop::recreate);
+            Activity[] turned = {again.getLastActivity()};
+            expect("the Activity was created again", turned[0] != null && turned[0] != shop);
+            onMain(() -> ((ShopActivity) turned[0]).nav().popBackStack());
+            // another Activity over it, and back
+            Activity checkout = open(CheckoutActivity.class);
+            onMain(checkout::finish);
+            // Fragments the app itself changes
+            ShopActivity.SearchActivity search = open(ShopActivity.SearchActivity.class);
+            onMain(search::results);
+            onMain(search::coupon);
+            onMain(() -> ((DialogFragment) search.getSupportFragmentManager().findFragmentByTag("coupon")).dismiss());
+            onMain(() -> search.getSupportFragmentManager().popBackStack());
+            expect("close(10000): true", Fita.close(10000));
+            expect("the screens, in order: " + fita.screens(), Arrays.asList("/orders", "/orders/{id}", "/help-center", "/orders/{id}", "/checkout",
+                    "/orders/{id}", "/search", "/search-result", "/search").equals(fita.screens()));
+            expect("the order's id did not leave", !fita.all().contains("88231"));
+        }
+    }
+
+    /** The flags arrive, and the process dies at that moment. */
+    private void flagsArrive() throws Exception {
+        try (FakeFita fita = new FakeFita()) {
+            args.putString("host", fita.host());
+            init();
+            if (Fita.ready(10_000)) Process.killProcess(Process.myPid());
+            expect("the flags arrived", false);
+        }
+    }
+
+    /** The next launch, with nobody on the other side. */
+    private void flagsOffline() {
+        init();
+        expect("the device has the flags from last time", Fita.ready(0) && Fita.flag("new-checkout", false));
     }
 
     /** The app with R8: the error comes from a class of the app, with the names shrunk. */

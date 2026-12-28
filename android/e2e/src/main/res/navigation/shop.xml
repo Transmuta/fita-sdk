@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shop: two destinations with a route, a dialog, and one that has only an id. -->
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/shop"
+    app:startDestination="@id/orders">
+    <fragment
+        android:id="@+id/orders"
+        android:name="sh.fita.scenario.ShopActivity$OrdersFragment"
+        app:route="orders" />
+    <fragment
+        android:id="@+id/order"
+        android:name="sh.fita.scenario.ShopActivity$OrderFragment"
+        app:route="orders/{id}?tab={tab}" />
+    <dialog
+        android:id="@+id/coupon"
+        android:name="sh.fita.scenario.ShopActivity$CouponFragment"
+        app:route="coupon" />
+    <fragment
+        android:id="@+id/help"
+        android:name="sh.fita.scenario.ShopActivity$HelpCenterFragment" />
+</navigation>

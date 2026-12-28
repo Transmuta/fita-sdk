@@ -16,6 +16,7 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 ### Added
 
 - Properties of the user, for the flag rules by property: `Fita.identify(id, mapOf("properties" to mapOf("plan" to "pro")))`. They only decide flags; those named in `keepProperties("plan")` also go to Fita, which shows them on the person's page.
+- `sh.fita:fita-android-androidx`: `Fragment`s and Navigation routes (Compose included) count as screens by themselves, with `FitaScreens.install()`. A route goes as its template (`/orders/{id}`), never with its arguments.
 - An error in place of a log's fields: `Fita.error("payment failed", e)`. And `Fita.identify` with a number.
 - The options `ignoreErrors`, `burst`, `batch` and `keepProperties`.
 - The codes Android, a database or an HTTP client puts on an error go as its fields (`error.code`, `error.errno`, `error.sqlState`, `error.statusCode`…), also from what caused it, and the errors gathered in it (`getSuppressed()`, `getNextException()`) go along.
@@ -33,6 +34,7 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 - The password in a connection address (`postgres://shop:[redacted]@db.example`) and the values of the row in a database's error message (`Key (email)=(…) already exists.`) no longer leave the app, in any text. It knows the messages of Postgres, MySQL, SQLite, SQL Server, Oracle, MongoDB, Redis and Prisma. In a statement that a library repeats in its error, wherever it is in the text, the statement stays and the values the app wrote in it, numbers included, become `[redacted]` (SQLAlchemy, Drizzle, MyBatis, Spring, Hibernate, knex and Ruby's sqlite3); the parameters listed beside it leave too, and so does the whole statement of Laravel, which writes the values with no quotes. No option releases them.
 - A parameter with a secret name (`token=…`) is hidden with any space before it, a non-breaking one included, on every version of Android, and up to where its value really ends: a control character in the value left the rest of it in the text.
+- The flags are on the device before the app is told of them: an app that closed right after `ready` started the next launch, offline, without them.
 - The SQL that `SQLiteException` puts in its message, with the user's values, no longer leaves the app.
 - A request carries up to 100 items and 60 KB. A larger one was refused by Fita, and its logs or events were lost.
 - A log or an event over 8 KB, like that of an error with its causes, is cut to fit, with a warning. Fita does not take a larger one from an app, and it was lost.

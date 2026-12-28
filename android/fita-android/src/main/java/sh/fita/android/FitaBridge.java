@@ -1,5 +1,6 @@
 package sh.fita.android;
 
+import android.app.Activity;
 import android.content.Context;
 import java.io.File;
 import java.util.List;
@@ -54,6 +55,37 @@ public final class FitaBridge {
     public static Object clean(Object argument) {
         Client c = Fita.current();
         return c == null ? argument : c.clean(argument);
+    }
+
+    // ----- for sh.fita:fita-android-androidx -----
+
+    /** Whoever knows what is inside an {@code Activity}, and so decides which screen it shows. On the main thread. */
+    public interface ScreenHost {
+        /** The {@code Activity} was created: what is inside it can be followed from here on. */
+        void created(Activity activity);
+
+        /**
+         * The {@code Activity} appeared, and {@code name} is the screen it would be. Nothing was counted: the host calls
+         * {@link Fita#screen} with this name or with that of what is inside.
+         */
+        void resumed(Activity activity, String name);
+
+        /** The {@code Activity} is no longer the one in front. */
+        void paused(Activity activity);
+    }
+
+    /**
+     * Hands the screens over to {@code host}. {@code false} with the SDK off, or if the app turned the screens off
+     * ({@link FitaOptions#screens}).
+     */
+    public static boolean onScreens(ScreenHost host) {
+        Client c = Fita.current();
+        return c != null && c.onScreens(host);
+    }
+
+    /** The screen name of a class: {@code OrderDetailFragment} is {@code order-detail}. */
+    public static String screenName(String simpleName) {
+        return Hooks.screenName(simpleName);
     }
 
     // ----- for sh.fita:fita-android-ndk -----

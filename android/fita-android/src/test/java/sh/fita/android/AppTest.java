@@ -201,6 +201,46 @@ class AppTest {
     }
 
     @Test
+    void aScreenHostDecidesWhichScreenCounts() throws Exception {
+        List<String> calls = new ArrayList<>();
+        FitaBridge.ScreenHost host = new FitaBridge.ScreenHost() {
+            @Override
+            public void created(Activity activity) {
+                calls.add("created");
+            }
+
+            @Override
+            public void resumed(Activity activity, String name) {
+                calls.add("resumed " + name);
+                if (name.equals("order-detail")) throw new IllegalStateException("broken");
+            }
+
+            @Override
+            public void paused(Activity activity) {
+                calls.add("paused");
+            }
+        };
+        assertFalse(FitaBridge.onScreens(host), "before init");
+        Fita.init(app, options());
+        assertTrue(FitaBridge.onScreens(host));
+        Application.ActivityLifecycleCallbacks android = app.watching.get(0);
+        Activity checkout = new CheckoutActivity();
+        android.onActivityCreated(checkout, null);
+        android.onActivityStarted(checkout);
+        android.onActivityResumed(checkout);
+        Fita.info("already there");
+        android.onActivityPaused(checkout);
+        android.onActivityResumed(new OrderDetailActivity());
+        assertEquals(List.of("created", "resumed checkout", "paused", "resumed order-detail"), calls);
+        assertEquals("/checkout", items("/v1/logs").get(0).get("screen"), "an error on the way knows where it was");
+        List<Object> paths = new ArrayList<>();
+        for (Map<String, Object> e : items("/v1/events")) if ("pageview".equals(e.get("type"))) paths.add(e.get("path"));
+        assertEquals(List.of("/order-detail"), paths, "the host counts, and the one that broke does not lose the screen");
+        Fita.close(1000);
+        assertFalse(FitaBridge.onScreens(host));
+    }
+
+    @Test
     void theUnhandledErrorLeavesAndReachesWhoeverWasThereBefore() throws Exception {
         List<Throwable> android = new ArrayList<>();
         Thread.UncaughtExceptionHandler previous = (t, e) -> android.add(e);

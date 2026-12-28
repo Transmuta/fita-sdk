@@ -7,6 +7,8 @@
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/network">
         <activity android:name=".CheckoutActivity" android:exported="false" />
+        <activity android:name=".ShopActivity" android:exported="false" />
+        <activity android:name=".ShopActivity$SearchActivity" android:exported="false" />
     </application>
     <instrumentation
         android:name=".Steps"

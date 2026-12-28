@@ -54,6 +54,8 @@ final class Client {
     // this one still works after close, with the last response that arrived: it does not depend on config
     private volatile Flags flags;
     private volatile boolean closing;
+    private volatile boolean countsScreens;
+    private volatile FitaBridge.ScreenHost screenHost;
 
     Client(Platform platform, Transport transport) {
         this.device = new Device(platform);
@@ -232,6 +234,40 @@ final class Client {
             scope.show(path);
             analytics.screen(path);
         });
+    }
+
+    /** Do the {@code Activity}s count by themselves? */
+    void countsScreens(boolean on) {
+        countsScreens = on;
+    }
+
+    /** Hands the screens over to whoever knows what is inside each {@code Activity}. {@code false} if none is counted. */
+    boolean onScreens(FitaBridge.ScreenHost host) {
+        if (config == null || closed || !countsScreens) return false;
+        screenHost = host;
+        onClose(() -> screenHost = null);
+        return true;
+    }
+
+    /** What to tell the host of the screens. */
+    interface Tell {
+        void to(FitaBridge.ScreenHost host);
+    }
+
+    /**
+     * Tells the host of the screens, when there is one. {@code false} without one, or if it failed. {@code name}: the
+     * screen that appeared, which an error carries from now on, even before the host decides which one to count.
+     */
+    boolean host(String name, Tell what) {
+        FitaBridge.ScreenHost host = screenHost;
+        if (host == null) return false;
+        try {
+            if (name != null) run("screen", () -> scope.show(Scope.path(name)));
+            what.to(host);
+            return true;
+        } catch (Throwable e) {
+            return false; // never takes the app down
+        }
     }
 
     boolean flag(String name, boolean fallback) {

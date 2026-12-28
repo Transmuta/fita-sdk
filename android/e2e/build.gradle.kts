@@ -60,4 +60,7 @@ dependencies {
     implementation(project(":fita-android-timber"))
     implementation(project(":fita-android-okhttp"))
     implementation(project(":fita-android-ndk"))
+    implementation(project(":fita-android-androidx"))
+    // the app's: fita-android-androidx brings in neither
+    implementation("androidx.navigation:navigation-fragment:${providers.gradleProperty("navigationVersion").get()}")
 }

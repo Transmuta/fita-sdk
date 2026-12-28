@@ -31,6 +31,7 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
         if (watchdog != null) client.onClose(watchdog::stop);
         if (app != null) {
             Hooks hooks = new Hooks(client, o.screens, watchdog);
+            client.countsScreens(o.screens);
             // FitaBridge turns on after the app's screen has already opened (Dart and JavaScript start along
             // with it): the app is already in the foreground, and the watchdog starts now
             if (o.hybrid && inForeground()) {
@@ -89,13 +90,16 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
     }
 
     /**
-     * The screen name: {@code CheckoutActivity} becomes {@code checkout}, and {@code OrderDetailActivity},
-     * {@code order-detail}.
+     * The screen name: {@code CheckoutActivity} and {@code CheckoutFragment} become {@code checkout}, and
+     * {@code OrderDetailActivity}, {@code order-detail}.
      */
     static String screenName(String simpleName) {
         String base = simpleName;
-        if (base.endsWith("Activity") && base.length() > "Activity".length()) {
-            base = base.substring(0, base.length() - "Activity".length());
+        for (String suffix : new String[] {"Activity", "Fragment"}) {
+            if (base.endsWith(suffix) && base.length() > suffix.length()) {
+                base = base.substring(0, base.length() - suffix.length());
+                break;
+            }
         }
         StringBuilder out = new StringBuilder(base.length() + 4);
         for (int i = 0; i < base.length(); i++) {
@@ -131,7 +135,10 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
             client.appOpen(cold, startMs);
             cold = false;
         }
-        if (screens) client.screen(screenName(activity.getClass().getSimpleName()));
+        if (screens) {
+            String name = screenName(activity.getClass().getSimpleName());
+            if (!client.host(name, host -> host.resumed(activity, name))) client.screen(name);
+        }
     }
 
     @Override
@@ -143,10 +150,14 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
     }
 
     @Override
-    public void onActivityCreated(Activity activity, Bundle savedInstanceState) {}
+    public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+        client.host(null, host -> host.created(activity));
+    }
 
     @Override
-    public void onActivityPaused(Activity activity) {}
+    public void onActivityPaused(Activity activity) {
+        client.host(null, host -> host.paused(activity));
+    }
 
     @Override
     public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}

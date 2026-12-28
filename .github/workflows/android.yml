@@ -1,6 +1,6 @@
 # The Android SDK's checks, on every PR and on main: the tests and the contract (read from the contract/
 # folder) on the JVM, Android's lint with the minSdk (no call goes past API 21), the integrations with the
-# minimum OkHttp and Timber of the range and the newest ones the quarantine allows, the API seen from Kotlin,
+# minimum of the app's libraries in the range and the newest ones the quarantine allows, the API seen from Kotlin,
 # the end-to-end test app, the analyzer, the coverage and what goes in each package. Gradle runs through the
 # checked wrapper (the jar and the distribution by their official hash) and with dependency verification
 # (gradle/verification-metadata.xml). The actions are GitHub's own, pinned by commit hash, the token is
@@ -57,7 +57,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
       - run: scripts/wrapper.sh
-      - name: the tests, the contract and lint (API 21), with the minimum OkHttp and Timber
+      - name: the tests, the contract and lint (API 21), with the minimum OkHttp, Timber and AndroidX
         run: ./gradlew --console=plain testDebugUnitTest lint
       - name: the native code's signal handler
         run: scripts/native.sh
@@ -85,10 +85,10 @@ jobs:
           "$RUNNER_TEMP/kotlinc/bin/kotlinc" -Werror -cp "$RUNNER_TEMP/fita-android.jar:$ANDROID_HOME/platforms/android-37.0/android.jar" \
             -d "$RUNNER_TEMP/kotlin-out" kotlin/Usage.kt
 
-  # OkHttp and Timber belong to the app: the POMs ask for a range, and the app picks the version. Here the
+  # OkHttp, Timber, Fragment and Navigation belong to the app: the POMs ask for a range, and the app picks the version. Here the
   # integrations run on the newest stable ones that have passed the 7-day quarantine. Those versions are not in
   # verification-metadata.xml (they change every month): the verification is lenient only in this step, and the
-  # quarantine is checked by Central's date.
+  # quarantine is checked by the date of the repository.
   newest-integrations:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -108,14 +108,16 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
       - run: scripts/wrapper.sh
-      - name: upgrade OkHttp and Timber and test
+      - name: upgrade them and test
         run: |
           okhttp=$(scripts/newest.sh okhttp)
           timber=$(scripts/newest.sh timber)
-          echo "OkHttp $okhttp, Timber $timber"
+          fragment=$(scripts/newest.sh fragment)
+          navigation=$(scripts/newest.sh navigation)
+          echo "OkHttp $okhttp, Timber $timber, Fragment $fragment, Navigation $navigation"
           ./gradlew --console=plain --dependency-verification lenient \
-            :fita-android-okhttp:testDebugUnitTest :fita-android-timber:testDebugUnitTest \
-            -PokhttpVersion="$okhttp" -PtimberVersion="$timber"
+            :fita-android-okhttp:testDebugUnitTest :fita-android-timber:testDebugUnitTest :fita-android-androidx:testDebugUnitTest \
+            -PokhttpVersion="$okhttp" -PtimberVersion="$timber" -PfragmentVersion="$fragment" -PnavigationVersion="$navigation"
 
   # The Android Gradle Plugin belongs to the app: Fita's plugin also runs on the oldest one the README promises,
   # 8.13, on the Gradle it asks for. That version is not in verification-metadata.xml: the verification is

@@ -2,8 +2,8 @@
 """What goes in each package, as it would go out to Maven Central (publishToMavenLocal).
 
 sh.fita:fita-android has no dependencies (not kotlin-stdlib, not AndroidX); -timber only the main package and
-Timber, and -okhttp only OkHttp, both with a minimum and a cap; both without Gradle's .module (it would hide
-the POM's range). -ndk only the main package, with one .so per architecture. The AARs carry only the package's
+Timber, and -okhttp only OkHttp, both with a minimum and a cap; -androidx the main package and, both optional,
+Fragment and Navigation, also in a range; the three without Gradle's .module (it would hide the POM's range). -ndk only the main package, with one .so per architecture. The AARs carry only the package's
 classes, the manifest (the main one only asks for INTERNET), the R8 rules and the license. The Gradle plugin
 has no dependencies, and its jar carries only its classes.
 
@@ -29,6 +29,11 @@ def deps(text):
         r"<dependency>\s*<groupId>([^<]+)</groupId>\s*<artifactId>([^<]+)</artifactId>\s*<version>([^<]+)</version>", text)
 
 
+def optional(text):
+    """What the app only gets if it already has it."""
+    return [deps(d)[0][:2] for d in re.findall(r"<dependency>.*?</dependency>", text, re.S) if "<optional>true</optional>" in d]
+
+
 if "<dependencies>" in pom("fita-android"):
     sys.exit("the POM of sh.fita:fita-android has a dependency")
 if '"dependencies"' in (root / f"fita-android/{V}/fita-android-{V}.module").read_text():
@@ -37,6 +42,9 @@ expected = {
     "fita-android-timber": lambda g, a, v: (g, a, v) == ("sh.fita", "fita-android", V)
     or (g, a) == ("com.jakewharton.timber", "timber") and v == "[4.7.1,6.0.0)",
     "fita-android-okhttp": lambda g, a, v: (g, a) == ("com.squareup.okhttp3", "okhttp") and v == "[4.9.0,6.0.0)",
+    "fita-android-androidx": lambda g, a, v: (g, a, v) in (
+        ("sh.fita", "fita-android", V), ("androidx.fragment", "fragment", "[1.3.6,2.0.0)"),
+        ("androidx.navigation", "navigation-runtime", "[2.4.0,3.0.0)")),
     "fita-android-ndk": lambda g, a, v: (g, a, v) == ("sh.fita", "fita-android", V),
 }
 for name, ok in expected.items():
@@ -49,6 +57,9 @@ for name, ok in expected.items():
         print(name, "->", g, a, v)
     if name != "fita-android-ndk" and (root / f"{name}/{V}/{name}-{V}.module").exists():
         sys.exit(f"{name} must not carry the .module (it would hide the POM's range)")
+# an app with only one of the two is not given the other
+if optional(pom("fita-android-androidx")) != [("androidx.fragment", "fragment"), ("androidx.navigation", "navigation-runtime")]:
+    sys.exit("fita-android-androidx must ask for Fragment and Navigation as optional")
 
 
 
@@ -69,6 +80,7 @@ classes = {
     "fita-android": r"sh/fita/android/[A-Za-z0-9$]+\.class",
     "fita-android-timber": r"sh/fita/android/timber/[A-Za-z0-9$]+\.class",
     "fita-android-okhttp": r"sh/fita/android/okhttp/[A-Za-z0-9$]+\.class",
+    "fita-android-androidx": r"sh/fita/android/androidx/[A-Za-z0-9$]+\.class",
     "fita-android-ndk": r"sh/fita/android/ndk/[A-Za-z0-9$]+\.class",
 }
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")

@@ -8,6 +8,7 @@ dependencies {
     implementation("sh.fita:fita-android:0.1.0")
     implementation("sh.fita:fita-android-timber:0.1.0") // the app's Timber, if you use it
     implementation("sh.fita:fita-android-okhttp:0.1.0") // the traceparent in OkHttp, if you use it
+    implementation("sh.fita:fita-android-androidx:0.1.0") // the screens of Fragments and Navigation, if you use them
     implementation("sh.fita:fita-android-ndk:0.1.0")    // native code crashes, if the app has C, C++ or Rust
 }
 ```
@@ -31,8 +32,8 @@ Fita.info("charging", mapOf("order" to 88231))
 
 In Java it is the same, with `Fita.init(this, "fita_br_pub_…")` and a `Map` in place of `mapOf`. Options go in a `FitaOptions`: `Fita.init(this, FitaOptions().key("fita_br_pub_…").consent("pending"))`.
 
-- **By itself, after `init`:** each `Activity` that appears becomes a screen view (`CheckoutActivity` is the screen `/checkout`), the app launch with the start-up time, the error nobody handled and the main thread blocked for 5 s (the ANR). What is not an `Activity` (a `Fragment`, a Compose route) goes in with `Fita.screen("checkout")`.
-- **The screen name:** what comes from a class loses the suffix (`Activity`, `ViewController`, `Controller`) and goes in lowercase, with a hyphen between words (`CheckoutActivity` and `CheckoutViewController` are the screen `/checkout`, `OrderDetailViewController` is `/order-detail`); a route the app named (`Fita.screen`, `.fitaScreen`, a Flutter or React Navigation route) stays as the app wrote it, with a leading slash (`Fita.screen("Checkout")` is `/Checkout`). The rule is the same in the Android, iOS, Flutter and React Native SDKs.
+- **By itself, after `init`:** each `Activity` that appears becomes a screen view (`CheckoutActivity` is the screen `/checkout`), the app launch with the start-up time, the error nobody handled and the main thread blocked for 5 s (the ANR). `Fragment`s and Navigation routes count by themselves with `sh.fita:fita-android-androidx` (**Fragments and Navigation**, below), and anything else goes in with `Fita.screen("checkout")`.
+- **The screen name:** what comes from a class loses the suffix (`Activity`, `Fragment`, `ViewController`, `Controller`) and goes in lowercase, with a hyphen between words (`CheckoutActivity` and `CheckoutViewController` are the screen `/checkout`, `OrderDetailViewController` is `/order-detail`); a route the app named (`Fita.screen`, `.fitaScreen`, a Flutter or React Navigation route) stays as the app wrote it, with a leading slash (`Fita.screen("Checkout")` is `/Checkout`). The rule is the same in the Android, iOS, Flutter and React Native SDKs.
 - **The error nobody handled** is saved on the device, the SDK tries to send it for up to 2 s, and the app closes as it would without it (the handler that was already there is still called). What did not leave goes on the next launch.
 - **Offline**, what the SDK sends waits on the device (up to 5 MB, for up to 24 h, outside the backup) and leaves when the network comes back. When full, `debug` goes first; errors are the last.
 - **The error you handled:** `Fita.captureError(e, mapOf("order" to 88231))`. Its cause and the errors gathered in it (`suppressed`) go along, with the codes Android, a database or an HTTP client put on it (`error.code`, `error.errno`, `error.statusCode`…). The same error goes only once, even if it is thrown again and closes the app. `FitaOptions().ignoreErrors("Canceled")` leaves out the ones you do not want, by a piece of the type or the message, or by a `Pattern`.
@@ -43,7 +44,7 @@ In Java it is the same, with `Fita.init(this, "fita_br_pub_…")` and a `Map` in
 - **With R8**, the SDK shrinks along with the app and asks for a single rule, which comes inside the package: two similar exceptions do not become a single class, so that the error arrives with the right type. Everything else is still shrunk and renamed.
 - **The secret key is rejected:** it cannot be in an APK, which anyone can open.
 
-Passwords, tokens, keys, `authorization` and cookies become `[redacted]` before leaving the app, by the name of the field, in English and in Portuguese (`password`, `senha`), and so do card numbers and Brazilian documents (CPF and CNPJ). `true`, `false` and a count of tokens (`hasPassword`, `prompt_tokens`) go out. In the middle of a text, the same goes for `Bearer …`, a JWT, the value of a parameter like `?token=…`, the field of an object the app wrote there (the `toString` of a data class, of a map or of a `Bundle`, or a JSON), and the SQL that `SQLiteException` puts in its message, with the user's values in it. Emails stay: hide them with `RedactOptions().fields("email")`. `allow("card_brand")` lets an exact name through, even a password's, and then the SDK warns in Logcat; `patterns(false)` turns off only the search for cards and documents in the texts.
+Passwords, tokens, keys, `authorization` and cookies become `[redacted]` before leaving the app, by the name of the field, in English and in Portuguese (`password`, `senha`), and so do card numbers and Brazilian documents (CPF and CNPJ). `true`, `false` and a count of tokens (`hasPassword`, `prompt_tokens`) go out. In the middle of a text, the same goes for `Bearer …`, a JWT, the value of a parameter like `?token=…`, the field of an object the app wrote there (the `toString` of a data class, of a map or of a `Bundle`, or a JSON), and the SQL that `SQLiteException` puts in its message, with the user's values in it. What a database driver writes leaves too, with no option that lets it through: the password in a connection address (`postgres://shop:[redacted]@db.example/shop`) and the values of the row in the message of an error (`Key (email)=([redacted]) already exists.`), which an app gets from its own server. Emails stay: hide them with `RedactOptions().fields("email")`. `allow("card_brand")` lets an exact name through, even a password's, and then the SDK warns in Logcat; `patterns(false)` turns off only the search for cards and documents in the texts.
 
 Each request takes up to 100 items and 60 KB, once a second, and each log or event up to 8 KB, which is what Fita accepts with the public key: in a larger one, the longest texts are cut. `batch(BatchOptions().intervalMillis(5000))` sends less often, to save battery. A wrong option never stops the app: the SDK uses the default, or the limit, and says so in Logcat (the `fita` tag). Sending happens on a background thread, over HTTPS with the system's TLS, without following redirects. The full documentation is at https://fita.sh/docs/sdk.
 
@@ -78,6 +79,32 @@ fita {
 
 If you publish through another task (a Play Store plugin that does not go through `bundleRelease`), call `./gradlew uploadFitaSymbolsRelease` in CI. The plugin runs in your build and adds nothing to the app, brings no dependencies, and works from Android Gradle Plugin 8.13 to 9.5 (CI tests both ends).
 
+## Fragments and Navigation
+
+```kotlin
+Fita.init(this, "fita_br_pub_…")
+FitaScreens.install()
+```
+
+With it, the screen is what is in front of the user, and not the `Activity` that holds it. The first of these that exists counts:
+
+1. **The Navigation route**, as its template: `orders/{id}?tab={tab}` is the screen `/orders/{id}`. The arguments never leave the app. A typed destination (`com.shop.Orders.Detail` with an `id`) is `/orders/detail/{id}`, and one with no route counts by its `Fragment`.
+2. **The `Fragment`**, by its class: `OrderDetailFragment` is `/order-detail`.
+3. **The `Activity`**, as without this package.
+
+An app with `NavHostFragment` needs nothing else. In Compose, the `NavController` belongs to the app, so hand it over where you create it:
+
+```kotlin
+val nav = FitaScreens.follow(rememberNavController())
+NavHost(nav, startDestination = "orders") { … }
+```
+
+An `Activity` and its first `Fragment` or route are one screen. A dialog, a bottom sheet, a `Fragment` without a view, one inside another and the `NavHostFragment` itself are not screens. Rotating the device, or leaving the app and coming back, does not count the screen again. In a `ViewPager2`, only the page in front counts.
+
+Android does not say when a `Fragment` changes through `show()` and `hide()`: call `Fita.screen("search")` there. The same goes for tabs in Compose without Navigation.
+
+Fragment (`[1.3.6,2.0.0)`) and Navigation (`[2.4.0,3.0.0)`) are the app's: the package does not bring in the one your app does not have. With R8, its rule keeps the names of your `Fragment` classes (only the names: what is not used still goes away), because the screen comes from them.
+
 ## Native code crashes
 
 ```kotlin
@@ -93,10 +120,6 @@ For the stack to have names, Fita needs the `.so` files from before the strip: t
 
 Fita's rule is to support every Android that Google still updates, and that is a floor: going below it costs nothing here, because the SDK only uses the framework (`ActivityLifecycleCallbacks` has existed since API 14, and the folder outside the backup since 21). 21 is the minimum of Sentry's SDK for Android: an app that already uses Sentry does not need to raise its own to add Fita. Android's lint checks, in CI, that no SDK call goes past API 21 (`NewApi` as an error), and the end-to-end test runs on an emulator with the current version.
 
-## What it does not do yet
-
-- **`Fragment` and Compose navigation**, which need AndroidX: they will come in a separate artifact (`sh.fita:fita-android-androidx`), with the app's AndroidX within a version range, like Timber and OkHttp here, through `FragmentManager.FragmentLifecycleCallbacks` and `NavController.OnDestinationChangedListener`. Until then, `Fita.screen(name)`.
-
 ## Running it
 
 ```sh
@@ -108,6 +131,7 @@ scripts/native.sh                       # the signal handler, on Linux, without 
 ./gradlew -Pcoverage coverage :gradle-plugin:coverage                       # the coverage (JaCoCo), with each package's floor
 ../e2e/android.sh contract              # the contract on a real emulator
 ../e2e/android.sh native                # the native crash on the emulator, and the stack of each one
+../e2e/android.sh screens               # the screens of Fragments and Navigation on the emulator, also with R8
 ```
 
 `fita-android-ndk` and the end-to-end test app need NDK 27.1.12297006 and CMake 3.22.1 (`sdkmanager "ndk;27.1.12297006" "cmake;3.22.1"`); the build does not download them on its own, and without the NDK those two modules are left out.

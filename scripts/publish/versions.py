@@ -35,7 +35,7 @@ PLACES = {
         ("java/scripts/packages.py", PY),
     ],
     "android": [
-        *[(f"android/{p}/build.gradle.kts", KTS) for p in ("fita-android", "fita-android-timber", "fita-android-okhttp", "fita-android-ndk", "gradle-plugin")],
+        *[(f"android/{p}/build.gradle.kts", KTS) for p in ("fita-android", "fita-android-timber", "fita-android-okhttp", "fita-android-androidx", "fita-android-ndk", "gradle-plugin")],
         ("android/scripts/packages.py", PY),
     ],
     "flutter": [
@@ -71,7 +71,7 @@ INSTALL = {
         ("java/fita-logback/README.md", rf"sh\.fita:fita[a-z0-9-]*:{N}", 1),
         ("java/fita-spring-boot-starter/README.md", rf"sh\.fita:fita[a-z0-9-]*:{N}", 2),
     ],
-    "android": [("android/README.md", rf'sh\.fita:fita-android[a-z-]*:{N}|id\("sh\.fita\.android"\) version "{N}"', 5)],
+    "android": [("android/README.md", rf'sh\.fita:fita-android[a-z-]*:{N}|id\("sh\.fita\.android"\) version "{N}"', 6)],
     "flutter": [("flutter/fita_sh/README.md", rf"fita_sh:>={N} <", 1), ("flutter/fita_sh_logging/README.md", rf"fita_sh(?:_logging)?:>={N} <", 2)],
     "go": [("go/README.md", rf"fita\.sh/go(?:/tracing)?@v{N}", 2)],
     "swift": [(f, rf'from: \\?"{N}\\?"', 1) for f in ("swift/README.md", "swift/fita-swift-log/README.md")],

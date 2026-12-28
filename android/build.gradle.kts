@@ -80,12 +80,14 @@ subprojects {
         }
 
         // Each package's POM: the usual data and, for a library that belongs to the app, the version range in
-        // place of the build's fixed version (extra["pomRange"], group to range).
+        // place of the build's fixed version (extra["pomRange"], group to range). One the app may not have goes as
+        // optional (extra["pomOptional"], group:artifact to range).
         afterEvaluate {
             val range = extra.properties["pomRange"] as Pair<*, *>?
+            val optional = extra.properties["pomOptional"] as Map<*, *>?
             // without Gradle's .module: it would carry the fixed version from here, and the user's Gradle would
             // read it instead of the POM, which has the range
-            if (range != null) tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
+            if (range != null || optional != null) tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
             extensions.configure<PublishingExtension> {
                 publications.create<MavenPublication>("release") {
                     artifactId = project.name
@@ -111,6 +113,7 @@ subprojects {
                             connection = "scm:git:https://github.com/Transmuta/fita-sdk.git"
                         }
                         if (range != null) withXml { putRange(asNode(), range) }
+                        if (optional != null) withXml { putOptional(asNode(), optional) }
                     }
                 }
             }
@@ -125,6 +128,20 @@ fun putRange(pom: groovy.util.Node, range: Pair<*, *>) {
         .forEach { it.all("version").single().setValue(range.second) }
 }
 
+fun putOptional(pom: groovy.util.Node, optional: Map<*, *>) {
+    val dependencies = (pom.get("dependencies") as groovy.util.NodeList).first() as groovy.util.Node
+    optional.forEach { (library, range) ->
+        val (group, artifact) = library.toString().split(":")
+        dependencies.appendNode("dependency").apply {
+            appendNode("groupId", group)
+            appendNode("artifactId", artifact)
+            appendNode("version", range)
+            appendNode("scope", "compile")
+            appendNode("optional", "true")
+        }
+    }
+}
+
 // The coverage of the JVM tests (-Pcoverage), measured together, with a floor per package:
 //
 //   ./gradlew -Pcoverage coverage     # the report is in build/reports/jacoco/coverage/html
@@ -134,11 +151,12 @@ if (providers.gradleProperty("coverage").isPresent) {
     apply(from = "gradle/quality.gradle.kts")
     val floors = mapOf(
         "sh.fita.android" to "0.97",
+        "sh.fita.android.androidx" to "0.91",
         "sh.fita.android.ndk" to "0.92",
         "sh.fita.android.okhttp" to "0.94",
         "sh.fita.android.timber" to "0.93",
     )
-    val packages = listOf("fita-android", "fita-android-ndk", "fita-android-okhttp", "fita-android-timber")
+    val packages = listOf("fita-android", "fita-android-androidx", "fita-android-ndk", "fita-android-okhttp", "fita-android-timber")
         .filter { findProject(":$it") != null } // -ndk is left out without the NDK
 
     fun JacocoReportBase.measured() {

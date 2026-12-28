@@ -463,6 +463,8 @@ class ClientTest {
         assertEquals("/shop/checkout", Scope.path("/shop/checkout"));
         assertEquals("order-detail", Hooks.screenName("OrderDetailActivity"));
         assertEquals("main", Hooks.screenName("MainActivity"));
+        assertEquals("order-detail", Hooks.screenName("OrderDetailFragment"));
+        assertEquals("fragment", Hooks.screenName("Fragment"));
         assertEquals("pix-qr-code", Hooks.screenName("PixQRCodeActivity"));
         assertEquals("activity", Hooks.screenName("Activity"));
         assertEquals("checkout2", Hooks.screenName("Checkout2Activity"));
