@@ -17,7 +17,8 @@ import java.util.function.Function;
 /**
  * OTLP as JSON ({@code POST /v1/traces}): the ids in hexadecimal, the times in nanoseconds (text, because
  * they go past JSON's integer), the span kind in OTLP's numbering (which starts at 1), the status in OTLP's and
- * the attributes with the type of each value, already redacted by the main package.
+ * the attributes with the type of each value, already redacted by the main package. Before that, the values in a
+ * database's query become {@code ?} ({@link QueryText}).
  *
  * <p>The result is made only of maps, lists, texts, numbers and booleans: the main package writes the JSON.
  */
@@ -137,13 +138,14 @@ final class Otlp {
         if (s.getParentSpanContext() != null && s.getParentSpanContext().isValid()) {
             out.put("parentSpanId", s.getParentSpanContext().getSpanId());
         }
-        out.put("name", text(s.getName(), clean));
+        // before the redaction, which cuts a long text
+        Map<String, Object> attributes = raw(s.getAttributes());
+        out.put("name", text(QueryText.hideSpan(s.getName(), attributes), clean));
         out.put("kind", kind(s.getKind()));
         long start = s.getStartEpochNanos();
         long end = s.getEndEpochNanos() == 0 ? start : s.getEndEpochNanos();
         out.put("startTimeUnixNano", Long.toString(start));
         out.put("endTimeUnixNano", Long.toString(end));
-        Map<String, Object> attributes = raw(s.getAttributes());
         if (s.getKind() == SpanKind.CLIENT) cleanAddress(attributes);
         out.put("attributes", attributes(attributes, clean));
         List<Object> events = new ArrayList<>();

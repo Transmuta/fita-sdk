@@ -89,9 +89,10 @@ class DriverErrorTest extends WithClient {
         assertEquals("a Key (a)=([redacted]) already exists. b Key (c)=([redacted]", clean("a Key (a)=(1) already exists. b Key (c)=(2"));
         assertEquals("Failing row contains ([redacted]).", clean("Failing row contains (1, ana, (x))."));
         assertEquals("Duplicate entry '[redacted]' for key 'users.email'", clean("Duplicate entry 'o'ana@example.com' for key 'users.email'"));
-        assertEquals("Duplicate entry 'x", clean("Duplicate entry 'x"), "without the end, it is not the driver's");
-        assertEquals("Duplicate entry '[redacted]", DriverText.clean("Duplicate entry 'x", true), "cut in the middle, it is");
+        assertEquals("Duplicate entry '[redacted]", clean("Duplicate entry 'x"), "without the end, the rest");
         assertEquals("Batch entry 0 [redacted] was aborted: ERROR", clean("Batch entry 0 insert into users values ('ana') was aborted: ERROR"));
+        assertEquals("Batch entry 0 insert", clean("Batch entry 0 insert"), "without the end, it is not the driver's");
+        assertEquals("Batch entry 0 [redacted]", DriverText.clean("Batch entry 0 insert", true), "cut in the middle, it is");
         assertEquals("Key (a) is good", clean("Key (a) is good"));
     }
 

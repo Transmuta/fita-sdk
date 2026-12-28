@@ -16,12 +16,15 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -163,6 +166,35 @@ class RequestTest extends WithClient {
         assertEquals(Map.of("id", "u_1"), event.get("user"));
         assertEquals(7L, ((Map<String, Object>) event.get("extra")).get("order"));
         assertNull(c.people().request(), "the thread that made it went back to outside");
+    }
+
+    /** The app's future ended in another thread, which has not come to this one yet. */
+    @Test
+    void aFutureIsDoneWhenItsCancelReturns() throws Exception {
+        CompletableFuture<String> source = new CompletableFuture<>();
+        CountDownLatch ending = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        CompletableFuture<String> given = Following.mirror(source, (value, error) -> {
+            ending.countDown();
+            await(go);
+        });
+        Thread other = new Thread(() -> source.cancel(true));
+        other.start();
+        await(ending);
+        boolean cancelled = given.cancel(true);
+        boolean done = given.isDone();
+        go.countDown();
+        other.join();
+        assertTrue(cancelled && done);
+        assertTrue(given.isCancelled());
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(10, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
     }
 
     @Test
@@ -315,9 +347,13 @@ class RequestTest extends WithClient {
                 }
             });
             all.join();
+            ingest.delayMs = 60_000; // no answer before the cancel, however slow the machine
             CompletableFuture<?> given = http.sendAsync(request, HttpResponse.BodyHandlers.discarding());
             assertTrue(given.cancel(true));
-            assertTrue(given.isCancelled());
+            assertTrue(given.isDone());
+            // from Java 16 on, the client may end the call itself first, and the cancellation comes as a cause
+            Exception end = assertThrows(Exception.class, given::get);
+            assertTrue(end instanceof CancellationException || end.getCause() instanceof CancellationException, end.toString());
             return null;
         });
         ingest.delayMs = 0;

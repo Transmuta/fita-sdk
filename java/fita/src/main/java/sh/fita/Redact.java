@@ -43,8 +43,9 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * <p>What cannot be a secret stays: {@code true}, {@code false} and a count of tokens ({@code prompt_tokens: 812}).
- * And {@code allow} lets any exact name through, credentials included, with a warning. What a database driver wrote
- * of the row leaves the text too ({@link DriverText}).
+ * And {@code allow} lets any exact name through, credentials included, with a warning. The password of a
+ * connection address and what a database driver wrote of the row have no option that releases them, either
+ * ({@link DriverText}).
  *
  * <p>The field name goes through the same redaction as the text, and the search is linear in its size.
  *
@@ -92,7 +93,7 @@ final class Redact {
     // The expression matches only the name and the equals sign, and the secret word is looked up in the name, in
     // hideParams. With the word inside it, a URL with "key" repeated and no equals sign made the search backtrack
     // on each letter: 33 KB, from a single request, stalled an app thread for seconds.
-    private static final Pattern PARAM = Pattern.compile("(?:^|[?&;\\s])([A-Za-z0-9_-]*+)=");
+    private static final Pattern PARAM = Pattern.compile("(?:^|[?&;" + StatementStart.SPACES + "])([A-Za-z0-9_-]*+)=");
     private static final String[] SECRET_WORDS = {
         "token", "key", "senha", "secret", "password", "passwd", "code", "signature", "sig", "auth",
     };

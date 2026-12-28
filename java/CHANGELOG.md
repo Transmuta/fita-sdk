@@ -46,6 +46,9 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Fixed
 
+- The password in a connection address (`postgres://…`, and JDBC's own for SQL Server and Oracle) and the values of the row a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`; Postgres, MySQL, SQLite, SQL Server, Oracle, MongoDB, Redis and H2) become `[redacted]` in every text, plain logs included, and the rest of the sentence stays. So do the values the app wrote by hand, numbers included, in a statement that a library repeats in its error, wherever it is in the text (Spring, jOOQ, Hibernate, MyBatis, the Postgres driver), in Hibernate's HQL and the pieces of it its parser quotes, and in H2's own copy of the statement: the statement stays. In a step, it happens before the text is put in one line and cut. No option lets them through (`contract/driver_text.json`).
+- A parameter with a secret name (`token=…`) after every space beyond ASCII, as the one of `&nbsp;`, is hidden too: before, the value left the app.
+- `fita-tracing`: the values in the query of a database span (`db.query.text`, `db.statement`) become `?`, whatever instrumentation made the span, and in the span's name when it repeats the query. A MongoDB command keeps its fields, and a Redis command only its name and the start of the key (`GET session:?`). A command of Redis or MongoDB that does not exist is what somebody sent, and becomes `?` too, also in `db.operation.name` and in the span's name.
 - A Postgres error goes without what the driver adds to its message, the row's values (`Detail: Key (email)=(…)`), also in what caused it and in the span.
 - `withUser` and `identify` with the text of nobody (`"null"`, `""`) no longer make one user of every visitor.
 - `captureError(null)` arrives as `No error was given`; before, nothing was sent.

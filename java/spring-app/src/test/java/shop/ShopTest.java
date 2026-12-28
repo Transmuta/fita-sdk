@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -71,7 +72,9 @@ class ShopTest {
             if (e.containsKey("monitor_slug")) continue; // a heartbeat, which goes to the same address
             List<Map<String, Object>> values = (List<Map<String, Object>>) ((Map<String, Object>) e.get("exception")).get("values");
             Map<?, ?> extra = (Map<?, ?>) e.getOrDefault("extra", Map.of());
-            if (!String.valueOf(values.get(values.size() - 1).get("value")).contains(piece) && !piece.equals(extra.get("order"))) continue;
+            // the whole number of the order: the port of the upstream, in the same text, may have it inside (39111)
+            boolean written = Pattern.compile("(?<!\\d)" + Pattern.quote(piece) + "(?!\\d)").matcher(String.valueOf(values.get(values.size() - 1).get("value"))).find();
+            if (!written && !piece.equals(extra.get("order"))) continue;
             assertNull(found, "only once: " + piece);
             found = e;
         }

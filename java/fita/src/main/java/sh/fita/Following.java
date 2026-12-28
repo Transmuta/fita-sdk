@@ -96,7 +96,10 @@ final class Following {
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            return source.cancel(mayInterruptIfRunning) || isCancelled();
+            if (!source.cancel(mayInterruptIfRunning)) return isCancelled();
+            // another thread may be the one that ended the app's future, and be about to end this one
+            super.cancel(mayInterruptIfRunning);
+            return true;
         }
 
         @Override

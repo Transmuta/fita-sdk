@@ -30,6 +30,20 @@ class RedactErrorsTest {
 
     enum Color { BLUE }
 
+    /** What counts as a space before a name and after a value is what JavaScript, where the rule comes from, has. */
+    @Test
+    void theParametersAroundAnUnusualSpace() {
+        for (char space : "\u00a0\ufeff\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000".toCharArray()) {
+            assertEquals("a" + space + "token=[redacted]", clean("a" + space + "token=abc"), "U+" + Integer.toHexString(space));
+            assertEquals(space + "id=7&token=[redacted]", clean(space + "id=7&token=abc"));
+        }
+        // these are part of the value
+        for (char other : "\u0085\u001c\u001f\u200b".toCharArray()) {
+            assertEquals("token=[redacted] x", clean("token=abc" + other + "def x"), "U+" + Integer.toHexString(other));
+            assertEquals("token=[redacted] x", clean("token=[redacted]" + other + "def x"));
+        }
+    }
+
     @Test
     void neverThrowsCycleBrokenToStringAndDepth() {
         Map<String, Object> m = new LinkedHashMap<>();

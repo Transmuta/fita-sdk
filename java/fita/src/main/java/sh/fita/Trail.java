@@ -30,7 +30,9 @@ final class Trail {
         Map<String, Object> step = new LinkedHashMap<>();
         step.put("category", "log");
         step.put("level", level.equals("warn") ? "warning" : level);
-        step.put("message", shorten(message));
+        // before the cut, which could leave half a password, and with the lines, by which a driver's are known
+        String start = Text.cut(message, MAX_MESSAGE * 4);
+        step.put("message", shorten(DriverText.clean(start, start.length() < message.length())));
         add(step);
     }
 
