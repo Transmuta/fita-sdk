@@ -74,6 +74,30 @@ class TheQueue(unittest.TestCase):
             time.sleep(0.01)
         self.assertGreaterEqual(r.times[0] - started, 0.25)
 
+    def test_what_arrives_while_it_waits_does_not_wake_the_thread(self) -> None:
+        r = Recorder()
+        lane = r.lane(max_items=500, interval=0.3)
+        looked = []
+        take = lane._take
+        with mock.patch.object(lane, "_take", lambda: looked.append(1) or take()):
+            for i in range(200):
+                lane.push(b"%d" % i, 1)
+                # lets the thread run, if something woke it up
+                time.sleep(0.0005)
+            self.assertTrue(lane.wait(True, time.monotonic() + 3))
+        self.assertEqual([len(batch) for batch in r.batches], [200])
+        # when it starts, when the interval ends and after the batch, and never one per item
+        self.assertLess(len(looked), 10)
+
+    def test_a_full_batch_goes_without_waiting_for_the_interval(self) -> None:
+        r = Recorder()
+        lane = r.lane(interval=30.0)
+        for i in range(3):
+            lane.push(b"%d" % i, 1)
+            time.sleep(0.01)
+        self.assertTrue(lane.wait(True, time.monotonic() + 3))
+        self.assertEqual(r.batches, [[b"0", b"1", b"2"]])
+
     def test_the_byte_limit_splits_the_batch(self) -> None:
         r = Recorder()
         lane = r.lane(max_items=100, max_bytes=10)

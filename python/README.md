@@ -102,7 +102,7 @@ Everything goes in `fita.init`, and the environment variables (`FITA_KEY`, `FITA
 
 Passwords, tokens, keys, `authorization` and cookies become `[redacted]` before anything is sent, by field name, in English and Portuguese (`password`, `senha`), and also in the middle of a text: a `Bearer …`, a JWT, `?token=…`, a message built from a template (`"login %(password)s"`) and an object turned into text (`f"login {body}"`, a `json.dumps`, a `repr`).
 
-What cannot be a secret stays: `has_password=True`, and a count of tokens (`prompt_tokens=812`). To let another field through, name it exactly: `redact={"allow": ["token_count"]}`. Its value then goes to Fita in the clear, and the SDK warns once when the name is a credential's. `Bearer …` and a JWT are hidden even then. To hide more, `redact={"fields": ["nickname"]}`.
+What cannot be a secret stays: `has_password=True`, and a count of tokens (`prompt_tokens=812`). To let another field through, name it exactly: `redact={"allow": ["token_count"]}`. Its value then goes to Fita in the clear, and the SDK warns once when the name is a credential's. `Bearer …` and a JWT are hidden even then. The password in a connection address (`postgres://shop:password@db/shop`) and the values of a row that a database quotes in its error (`Key (email)=(…)`) are hidden in every text, and no option lets them through. To hide more, `redact={"fields": ["nickname"]}`.
 
 Card numbers and Brazilian documents (CPF and CNPJ) also become `[redacted]` by default, by field name and by format; `"patterns": False` turns off the search by format.
 

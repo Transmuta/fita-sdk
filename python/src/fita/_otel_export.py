@@ -12,7 +12,8 @@ from urllib.parse import unquote, urlsplit
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.trace import SpanKind, format_span_id, format_trace_id
 
-from ._text import without_row
+from ._driver_text import without_row
+from ._query_text import hide_span_query
 from ._trail import clean_url
 
 Clean = Callable[[dict[str, Any]], dict[str, Any]]
@@ -84,15 +85,17 @@ def _query(raw: Any) -> str:
 def _span(s: ReadableSpan, clean: Clean, full_paths: bool) -> dict[str, Any]:
     ctx = s.context
     status = s.status
+    # before the redaction and its cut, which would take away the quote that ends a value
+    name, attributes = hide_span_query(s.name, s.attributes)
     out: dict[str, Any] = {
         "traceId": format_trace_id(ctx.trace_id),
         "spanId": format_span_id(ctx.span_id),
-        "name": _text(s.name, clean),
+        "name": _text(name, clean),
         "kind": s.kind.value + 1,
         "startTimeUnixNano": str(int(s.start_time or 0)),
         "endTimeUnixNano": str(int(s.end_time or s.start_time or 0)),
         "attributes": _attributes(
-            safe_address(s.attributes) if s.kind is SpanKind.CLIENT and not full_paths else s.attributes, clean
+            safe_address(attributes) if s.kind is SpanKind.CLIENT and not full_paths else attributes, clean
         ),
         "events": [
             {

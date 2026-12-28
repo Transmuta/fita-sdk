@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import datetime as _dt
-import re
 import time
+
+from ._driver_text import without_row
 
 
 def safe_str(value: object) -> str:
@@ -15,23 +16,8 @@ def safe_str(value: object) -> str:
         return f"<{type(value).__name__}>"
 
 
-# What a database's driver writes in the message besides what went wrong: Postgres's detail (``Key
-# (email)=(ana@example.com) already exists.``) and the piece of the statement it points at, and SQLAlchemy's
-# statement and parameters. A statement written with the values in it has the row too.
-_ROW = re.compile(
-    r"\n(?:(?:DETAIL|LINE \d+|QUERY|CONTEXT):.*?(?=\n[A-Z]{4,}(?: \d+)?:|\n\[|\n\(Background|\Z)"
-    r"|\[(?:SQL|parameters): .*?\](?=\n\[parameters: |\n\(Background|\n[A-Z]{4,}:|\Z))",
-    re.DOTALL,
-)
-
-
 # how far from the driver's error one that repeats its text may be
 _CHAIN = 5
-
-
-def without_row(text: str) -> str:
-    """A database error's text without the values of the row."""
-    return _ROW.sub("", text)
 
 
 def error_text(error: object) -> str:

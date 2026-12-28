@@ -239,12 +239,17 @@ class Lane:
             if self._bytes > self._max_buffer:
                 dropped = self._shed()
             now = time.monotonic()
+            due = self._due
             if len(self._items) >= self._max_items or self._bytes >= self._max_bytes:
-                self._due = now
-            elif self._due is None:
+                # already due, it stays: the thread was woken for it
+                self._due = now if due is None else min(due, now)
+            elif due is None:
                 self._due = now + self._interval
             self._ensure_thread()
-            self._cond.notify_all()
+            # Only when there is something for a thread to do: one that already waits for this moment would wake up at
+            # every item, take the interpreter from the app and read the whole queue, to go back to waiting.
+            if self._due != due or self._idle:
+                self._cond.notify_all()
         if dropped and self._on_dropped:
             self._on_dropped(dropped)
 

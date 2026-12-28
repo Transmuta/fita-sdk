@@ -14,9 +14,10 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ._details import plain_error
+from ._driver_text import REDACTED
 from ._fields import hide_in_message, structured_fields
 from ._log_lines import read_log_line
-from ._redact import REDACTED, Policy
+from ._redact import Policy
 
 # (record): sends the log. Never raises
 Emit = Callable[[logging.LogRecord], None]

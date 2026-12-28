@@ -41,6 +41,11 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Fixed
 
+- The password in a connection address (`postgres://shop:password@db/shop`) and the values a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`, SQLAlchemy's `[SQL: …]` and `[parameters: …]`, the piece of the query) become `[redacted]` in every text, also in the `repr` of an error: plain logs, fields and their names, errors, breadcrumbs and spans. It covers Postgres, MySQL, SQLite, SQL Server, Oracle, MongoDB and Redis. No option lets them through (`contract/driver_text.json`).
+- The values written by hand in a statement that a library repeats in its error (SQLAlchemy's `[SQL: …]`, and others) become `[redacted]`, wherever the statement is in the text: the ones between quotes or `$$`, and the numbers. The statement stays.
+- A secret beside an unusual space (`U+FEFF` before the name, `U+0085` or `U+001C` inside the value: `token=abc`) went out whole or in part. It becomes `[redacted]`.
+- Each log, event or flag woke the thread that sends, which took the interpreter from the app and read the whole queue only to go back to waiting. It now wakes when there is something to send, and a request costs less.
+- The query of a database span (`db.query.text`, `db.statement`, and a name made from it) goes out without its values, whatever instrumentation made it: each one becomes `?`. It covers SQL, MongoDB and Elasticsearch documents, and Redis commands. A command that Redis or MongoDB doesn't have is what somebody sent, and becomes `?` in the operation and in the name of the span too. No option lets them through.
 - The message of a database's error no longer takes the row's values with it (Postgres's `DETAIL`, the piece of the statement, SQLAlchemy's `[SQL: …]` and `[parameters: …]`), in the error, its causes, a log and the span.
 - uWSGI with a master and without `lazy-apps`: the workers could stop answering, because the SDK's threads were running in the master when it forked. They now start in each worker.
 - A `fork` in the middle of the SDK's first request (Gunicorn with `--preload`) could leave the child stopped at its first use of the network.

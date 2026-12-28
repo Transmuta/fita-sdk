@@ -5,7 +5,8 @@ Every log, error, event and span goes through here before entering the queue. Tw
 - **credentials**: password, secret, token, API key, private key, credential, ``authorization``, cookie and
   CSRF, anywhere in the field name; and, in any text, ``Bearer …``, a JWT, the value of a URL parameter with
   a secret's name (``?token=…``) and the hidden-name field of an object the app turned into text
-  (``str(body)``, a JSON, a ``repr``). ``Bearer …`` and a JWT have no option that releases them;
+  (``str(body)``, a JSON, a ``repr``). ``Bearer …`` and a JWT have no option that releases them, and neither do
+  the password of a connection address and the row in a database's error (``_driver_text``);
 - **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field name and by format in any text (a
   card number that passes Luhn, a CPF or CNPJ with the right check digits). ``patterns: False`` turns off the
   search by format.
@@ -33,9 +34,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ._details import plain_error
+from ._driver_text import REDACTED, SPACES, hide_driver_text
 from ._text import error_text, safe_str
-
-REDACTED = "[redacted]"
 
 # The names of credentials, which count anywhere in the field name (``accesstoken``).
 _CREDENTIALS = (
@@ -84,11 +84,12 @@ _DIGIT_RUN = re.compile(r"(^|[^0-9A-Za-z])([0-9](?:[ ./-]?[0-9]){10,18})(?![0-9A
 # The expression matches only the name and the equals sign, and the secret word is searched for in the name,
 # in `_hide_params`. With the word inside the expression, a URL with "key" repeated and no equals sign made
 # the search backtrack at every letter: 32 KB, from a single request, stopped the process for 4 seconds.
-_PARAM = re.compile(r"(?:^|[?&;\s])([a-z0-9_-]*)=", re.IGNORECASE)
+# Before the name, any space of Python's counts too.
+_PARAM = re.compile(rf"(?:^|[?&;\s{SPACES}])([a-z0-9_-]*)=", re.IGNORECASE)
 _SECRET_WORD = re.compile(r"token|key|senha|secret|password|passwd|code|signature|sig|auth", re.IGNORECASE)
-_PARAM_VALUE = re.compile(r"[^&#\s\"']*")
+_PARAM_VALUE = re.compile(rf"[^&#{SPACES}\"']*")
 # what the object search has already redacted: the quoted value, or the whole `[redacted]`
-_PARAM_DONE = re.compile(r"""\\*["']|\[redacted\](?=[,}\])"'\s&#]|\Z)""")
+_PARAM_DONE = re.compile(rf"""\\*["']|\[redacted\](?=[,}}\])"'{SPACES}&#]|\Z)""")
 # `Bearer <token>`: 8 or more token characters. Something short with only letters is a word ("Bearer
 # authentication failed"), and stays.
 _BEARER = re.compile(r"(^|[^a-z0-9])(bearer[ \t]+)([a-z0-9._~+/=-]{8,})", re.IGNORECASE)
@@ -390,11 +391,12 @@ def hide_objects(text: str, is_secret_name: Callable[..., bool]) -> str:
 
 
 def redact_text(value: str, policy: Policy) -> str:
-    """The text without credentials (``Bearer``, the JWT, an object's field and a parameter with a secret's
-    name) and without cards, CPF and CNPJ when ``patterns`` is on. Order matters: a document replaced
-    in the middle of a JWT would break it apart, and in ``authorization=Bearer abc`` the field and the
-    parameter only go up to the space."""
+    """The text without what a driver wrote in it (the password of an address, the row), without credentials
+    (``Bearer``, the JWT, an object's field and a parameter with a secret's name) and without cards, CPF and CNPJ
+    when ``patterns`` is on. Order matters: a document replaced in the middle of a JWT would break it apart, and in
+    ``authorization=Bearer abc`` the field and the parameter only go up to the space."""
     out = value[:MAX_STRING] + "…" if len(value) > MAX_STRING else value
+    out = hide_driver_text(out)
     if "earer" in out or "EARER" in out.upper():
         out = _BEARER.sub(_bearer, out)
     if "eyJ" in out:

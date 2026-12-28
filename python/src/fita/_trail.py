@@ -10,9 +10,13 @@ from collections import deque
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from ._driver_text import REDACTED, hide_driver_text
+
 # how many steps a request keeps, and how much of a log's message goes in one
 MAX_CRUMBS = 50
 MAX_MESSAGE = 300
+# how much of it is read
+MAX_READ = 32 * 1024
 LEVELS = {"debug": "debug", "info": "info", "warn": "warning", "error": "error"}
 
 _SPACES = re.compile(r"\s+")
@@ -29,7 +33,6 @@ _SECRET_HOSTS = (
 )
 _MIN_MIXED = 16
 _MIN_ANY = 32
-_HIDDEN = "[redacted]"
 
 
 class Trail:
@@ -42,7 +45,7 @@ class Trail:
     def log(self, level: str, message: str) -> None:
         """A log the app wrote: the level and the message, without its fields."""
         # a message of megabytes is not kept whole
-        self._steps.append((time.time(), LEVELS[level], message[: MAX_MESSAGE * 10]))
+        self._steps.append((time.time(), LEVELS[level], message[:MAX_READ]))
 
     def http(self, method: str, url: str) -> dict[str, Any]:
         """An outgoing request that starts. ``answered`` adds the status to what comes back."""
@@ -67,8 +70,9 @@ def answered(step: dict[str, Any], status: object) -> None:
 
 
 def short(text: str) -> str:
-    """The text without line breaks or extra spaces, up to the limit."""
-    clean = _SPACES.sub(" ", text).strip()
+    """The text without line breaks or extra spaces, up to the limit. What a driver wrote is found by its
+    lines and by its end, which the redaction of the event no longer sees."""
+    clean = _SPACES.sub(" ", hide_driver_text(text)).strip()
     return clean[: MAX_MESSAGE - 1] + "…" if len(clean) > MAX_MESSAGE else clean
 
 
@@ -105,5 +109,5 @@ def clean_url(raw: str, full_paths: bool = False) -> str:
     if full_paths:
         return origin + path
     if _is_secret_host(host):
-        return f"{origin}/" if path == "/" else f"{origin}/{_HIDDEN}"
-    return origin + "/".join(_HIDDEN if _is_secret_segment(part) else part for part in path.split("/"))
+        return f"{origin}/" if path == "/" else f"{origin}/{REDACTED}"
+    return origin + "/".join(REDACTED if _is_secret_segment(part) else part for part in path.split("/"))
