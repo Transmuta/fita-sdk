@@ -56,7 +56,11 @@ final class ContractTests: XCTestCase {
         let limit = try XCTUnwrap(file["cost_max_ms"]?.number)
         let cases = (file["cost"]?.array ?? []) + (file["objects_cost"]?.array ?? [])
         XCTAssertGreaterThanOrEqual(cases.count, 20)
-        let policy = Redact()
+        try checkCost(cases, limit, Redact())
+    }
+
+    /// The texts of `cost`, each within the limit (the best time of three).
+    private func checkCost(_ cases: [JSON], _ limit: Double, _ policy: Redact) throws {
         func join(_ pieces: JSON?) -> String {
             (pieces?.array ?? []).map { piece in
                 String(repeating: piece.array?.first?.string ?? "", count: Int(piece.array?.last?.number ?? 0))
@@ -75,6 +79,28 @@ final class ContractTests: XCTestCase {
             }
             XCTAssertLessThan(best, limit, name)
         }
+    }
+
+    /// The password of an address and the row a database quotes: no option lets them through, and going over the text
+    /// again changes nothing.
+    func testDriverText() throws {
+        let file = try contract("driver_text.json")
+        let passwords = file["passwords"]?.array ?? []
+        let rows = file["rows"]?.array ?? []
+        XCTAssertGreaterThanOrEqual(passwords.count, 17)
+        XCTAssertGreaterThanOrEqual(rows.count, 87)
+        let statements = file["statements"]?.array ?? []
+        XCTAssertGreaterThanOrEqual(statements.count, 50)
+        let policy = Redact(FitaRedact(allow: ["password"], patterns: false))
+        for item in passwords + rows + statements {
+            let name = item["name"]?.string ?? ""
+            let expected = try XCTUnwrap(item["expected"]?.string)
+            XCTAssertEqual(policy.text(try XCTUnwrap(item["input"]?.string)), expected, name)
+            XCTAssertEqual(policy.text(expected), expected, "\(name), again")
+        }
+        let cost = file["cost"]?.array ?? []
+        XCTAssertGreaterThanOrEqual(cost.count, 17)
+        try checkCost(cost, try XCTUnwrap(file["cost_max_ms"]?.number), policy)
     }
 
     func testRedactFields() throws {

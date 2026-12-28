@@ -6,7 +6,8 @@ import Foundation
 /// in the field name; and CPF, CNPJ, card and CVV, as a whole word of the name (`card_number`, and not `discard`) and
 /// by the format in any text (a card that passes Luhn, a CPF and a CNPJ with the right check digits). What cannot be
 /// a secret stays: `true`, `false` and a count of tokens (`prompt_tokens: 812`). `allow` releases any exact name, and
-/// `patterns: false` turns off the search by format; `Bearer …` and a JWT never go out.
+/// `patterns: false` turns off the search by format; `Bearer …`, a JWT, the password in a connection address and the
+/// values of the row a database quotes in its error never go out.
 public struct FitaRedact: Sendable {
     /// Extra fields to hide: the name contains the text, ignoring case, `-` and `_`.
     public var fields: [String]
@@ -43,6 +44,9 @@ struct Redact: Sendable {
     /// write together.
     private static let personal: Set<String> = Set(
         ["cartao", "card", "cvv", "cpf", "cnpj", "creditcard", "debitcard", "cardnumber"].flatMap { [$0, $0 + "s"] } + ["cartoes"])
+
+    /// The size of the shortest name in the lists: `cpf`.
+    private static let shortestName = 3
 
     /// What every one of them has: the names without any of these need no splitting into words.
     private static let personalStems = ["cartao", "cartoes", "card", "cvv", "cpf", "cnpj"].map(Word.init)
@@ -131,6 +135,9 @@ struct Redact: Sendable {
         return expressions.match(name) ? true : nil
     }
 
+    /// Whether a name this short (`id`, `7`) is never a secret's, without reading it: a text may have thousands of them.
+    func isTooShort(_ bytes: Int) -> Bool { bytes < Redact.shortestName && added.isEmpty && expressions.isEmpty }
+
     /// Whether the value is hidden by the field name. Without the value, or with a text, the name alone decides.
     func isSecretName(_ name: String, _ value: JSON? = nil) -> Bool {
         let n = Redact.normalize(name)
@@ -165,18 +172,24 @@ struct Redact: Sendable {
     private static let digitRun = compile(
         "(^|[^0-9A-Za-z])([0-9](?:[ ./-]?[0-9]){10,18})(?![0-9A-Za-z])"
     )
+    /// The spaces, for the contract's expressions: the ones of the `\s` of JavaScript. ICU's leaves `\u{FEFF}` out and has
+    /// `\u{85}`, and Foundation's has `\u{200B}` too: a value that ended there would go out from it on.
+    private static let space =
+        "\t\n\u{0B}\u{0C}\r \u{A0}\u{1680}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}"
+        + String(String.UnicodeScalarView((0x2000...0x200A).compactMap(Unicode.Scalar.init)))
     // The parameter of an address: after ?, &, ; or a space, or at the start of the text. The expression matches only
     // the name and the equals sign, and the secret word is looked up in the name, in `hideParams`. With the word
     // inside it, an address with "key" repeated and without the equals sign made the search backtrack at every
     // letter: 33 KB stopped the app for seconds.
-    private static let param = compile("(?:^|[?&;\\s])([A-Za-z0-9_-]*)=")
+    private static let param = compile("(?:^|[?&;\u{85}\(space)])([A-Za-z0-9_-]*)=")
     private static let secretWords = [
         "token", "key", "senha", "secret", "password", "passwd", "code", "signature", "sig", "auth",
     ].map(Word.init)
     // The value that has already been redacted as an object's field: it is in quotes, or it is a whole [redacted].
     // Without this, `{id=7, senha=x, nome=Ana}` would lose the comma.
-    private static let alreadyHidden = compile("\\\\*[\"']|\\[redacted\\](?=[,}\\])\"'\\s&#]|$)")
-    private static let valueEnd = CharacterSet(charactersIn: "&#\"'").union(.whitespacesAndNewlines)
+    private static let alreadyHidden = compile("\\\\*[\"']|\\[redacted\\](?=[,}\\])\"'&#\(space)]|$)")
+    private static let hiddenStart = Array("\\\"'[".utf16)
+    private static let valueEnd = CharacterSet(charactersIn: "&#\"'" + space)
     // `Bearer <token>`: 8 characters of token or more. What is only letters, and short, is a word ("Bearer
     // authentication failed"), and stays.
     private static let bearer = compile(
@@ -189,16 +202,18 @@ struct Redact: Sendable {
         "(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*)"
     )
 
-    /// The text without credentials (`Bearer` and a JWT, always; the field of an object written in the text and the
-    /// parameter with a secret's name), and without cards, CPF and CNPJ when `patterns` is on. The order matters: a document
-    /// replaced in the middle of a JWT would break it apart, and in `authorization:Bearer abc` the field and the
-    /// parameter only go up to the space.
+    /// The text without what a driver writes (`DriverText`, always) and without credentials (`Bearer` and a JWT, always;
+    /// the field of an object written in the text and the parameter with a secret's name), and without cards, CPF and
+    /// CNPJ when `patterns` is on. The order matters: a document replaced in the middle of a JWT would break it apart,
+    /// and in `authorization:Bearer abc` the field and the parameter only go up to the space.
     func text(_ value: String) -> String {
         var out = value
         if out.utf8.count > Redact.maxString, out.unicodeScalars.count > Redact.maxString {
             out = String(String.UnicodeScalarView(out.unicodeScalars.prefix(Redact.maxString))) + "…"
         }
+        // hiding adds none of what the others look for, so one reading serves them all
         let has = Clues(out)
+        if has.driver { out = DriverText.hide(out) ?? out }
         if has.bearer {
             out = Redact.replace(Redact.bearer, in: out) { token in
                 let whole = NSRange(location: 0, length: (token as NSString).length)
@@ -219,12 +234,18 @@ struct Redact: Sendable {
     private struct Clues {
         private static let bearerWord = Word("bearer")
         private static let jwtStart = Word("eyJ")
+        private static let address = Word("://")
+        private static let inSql = Word("SQL ")
+        private static let dash = Word("- ")
 
         var digits = 0
         var colon = false
         var equals = false
         var bearer = false
         var jwt = false
+        /// What an address, a statement or a sentence of a database has: `://`, a colon and a space, ` - `, a quote, a line
+        /// break (`\\n` too) or what opens a value. One of Java's has none of them.
+        var driver = false
 
         init(_ text: String) {
             var text = text
@@ -232,9 +253,18 @@ struct Redact: Sendable {
                 for (i, byte) in bytes.enumerated() {
                     switch byte {
                     case 0x30...0x39: digits += 1
-                    case Ascii.colon: colon = true
+                    case Ascii.colon:
+                        colon = true
+                        driver = driver || (i + 1 < bytes.count && bytes[i + 1] == Ascii.space) || Clues.address.starts(bytes, at: i)
+                    case Ascii.quote, Ascii.apostrophe, Ascii.newline, Ascii.backslash, Ascii.openParen, Ascii.openBrace,
+                        Ascii.openBracket, Ascii.backtick, Ascii.dollar:
+                        driver = true
+                    // ` - `, which may come after a statement with none of them
+                    case Ascii.hyphen: driver = driver || Clues.dash.starts(bytes, at: i)
                     case Ascii.equals: equals = true
-                    case 0x42, 0x62: bearer = bearer || Clues.bearerWord.starts(bytes, at: i, mask: 0x20)
+                    case 0x42, 0x62:
+                        bearer = bearer || Clues.bearerWord.starts(bytes, at: i, mask: 0x20)
+                    case 0x53: driver = driver || Clues.inSql.starts(bytes, at: i)
                     case 0x65: jwt = jwt || Clues.jwtStart.starts(bytes, at: i)
                     default: break
                     }
@@ -276,7 +306,12 @@ struct Redact: Sendable {
             guard Redact.hasSecretWord(name) else { continue }
             let start = match.range.location + match.range.length
             let rest = NSRange(location: start, length: source.length - start)
-            if Redact.alreadyHidden.firstMatch(in: text, options: .anchored, range: rest) != nil { continue }
+            // each match reads the whole text again: only where one can start
+            if rest.length > 0, Redact.hiddenStart.contains(source.character(at: start)),
+                Redact.alreadyHidden.firstMatch(in: text, options: .anchored, range: rest) != nil
+            {
+                continue
+            }
             let next = source.rangeOfCharacter(from: Redact.valueEnd, options: [], range: rest)
             let stop = next.location == NSNotFound ? source.length : next.location
             guard isSecretParam(name, source.substring(with: NSRange(location: start, length: stop - start))) else { continue }

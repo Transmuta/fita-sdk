@@ -37,6 +37,9 @@ struct ObjectText {
             }
             let start = i
             while i < bytes.count, Ascii.isName(bytes[i]) { i += 1 }
+            if policy.isTooShort(i - start) { continue }
+            // `[redacted]`, of which a text may have thousands: between brackets, a name comes before ` =>`
+            if has(Ascii.closeBracket, at: i), !has(Ascii.space, at: i + 1), !has(Ascii.equals, at: i + 1) { continue }
             // the name last: it is what costs the most, and almost no word in a text is a field
             guard let value = value(of: start..<i) else { continue }
             let name = String(decoding: bytes[start..<i], as: UTF8.self)
@@ -81,11 +84,14 @@ struct ObjectText {
     private struct Value {
         let start: Int
         let stop: [UInt8]
+        /// Whether only `Optional(` says it is one: it ends at its parenthesis when another field may come after it.
+        var isOptional = false
     }
 
     private static let stopAtLine = Array("\r\n".utf8)
     private static let stopAtSpace = Array(",}] \r\n".utf8)
     private static let stopAtParen = Array(",}])\r\n".utf8)
+    private static let fieldSigns = Array("\"'`:=([{".utf8)
     private static let optional = Array("Optional(".utf8)
     private static let anyHashable = Array("AnyHashable(".utf8)
 
@@ -94,13 +100,17 @@ struct ObjectText {
     private func value(of name: Range<Int>) -> Value? {
         let before = name.lowerBound > 0 ? bytes[name.lowerBound - 1] : 0
         let closing = quote(at: name.upperBound).flatMap { bytes[$0] == before ? $0 : nil }
+        var isHashable = false
         let bracket = before == Ascii.openBracket && has(Ascii.closeBracket, at: name.upperBound)  // PHP's [name] =>
         var at = name.upperBound
         if let closing {
             at = closing + 1
             // the same quote, with the same backslashes, opens the name
             let opening = name.lowerBound - (at - name.upperBound)
-            if has(Ascii.closeParen, at: at), has(ObjectText.anyHashable, at: opening - ObjectText.anyHashable.count) { at += 1 }
+            if has(Ascii.closeParen, at: at), has(ObjectText.anyHashable, at: opening - ObjectText.anyHashable.count) {
+                at += 1
+                isHashable = true
+            }
         } else if bracket {
             at += 1
         }
@@ -115,17 +125,20 @@ struct ObjectText {
         }
         // `Token::new` is a name in code, and `token == x`, a comparison
         if has(Ascii.colon, at: at) || has(Ascii.equals, at: at) { return nil }
-        let start = skip(Ascii.space, from: at)
+        var start = skip(Ascii.space, from: at)
+        // after a name only this SDK looks for, any other space too: with it in the value, the value would go up to the
+        // name of the next field
+        while isHashable, start < bytes.count, bytes[start] <= Ascii.space || bytes[start] >= 0x80 { start += 1 }
         guard start < bytes.count else { return nil }
         if bracket { return Value(start: start, stop: ObjectText.stopAtLine) }
         // `name:value` with no space is how Go writes a map; `name://`, an address
         let glued = colon && start == at && !(has(Ascii.slash, at: start) && has(Ascii.slash, at: start + 1))
-        guard
+        let isField =
             closing != nil || glued || Ascii.opensField(before)
-                || (before == Ascii.space && name.lowerBound >= 2 && Ascii.opensField(bytes[name.lowerBound - 2]))
-                || quote(at: start) != nil || has(ObjectText.optional, at: start)
-        else { return nil }
-        return Value(start: start, stop: closing != nil || glued ? ObjectText.stopAtSpace : ObjectText.stopAtParen)
+            || (before == Ascii.space && name.lowerBound >= 2 && Ascii.opensField(bytes[name.lowerBound - 2]))
+            || quote(at: start) != nil
+        guard isField || has(ObjectText.optional, at: start) else { return nil }
+        return Value(start: start, stop: closing != nil || glued ? ObjectText.stopAtSpace : ObjectText.stopAtParen, isOptional: !isField)
     }
 
     /// Where the value ends; `quote` is the quote that opens it. Open and without the closing quote, `nil`.
@@ -139,7 +152,12 @@ struct ObjectText {
         while let paren = arguments(at: end) {
             end = closing(from: paren, open: [Ascii.openParen], close: [Ascii.closeParen])
         }
-        while end < bytes.count, !value.stop.contains(bytes[end]) { end += 1 }
+        let closed = end
+        while end < bytes.count, !value.stop.contains(bytes[end]) {
+            // to the comma, the value of the next field would go out from there on
+            if value.isOptional, ObjectText.fieldSigns.contains(bytes[end]) { return closed }
+            end += 1
+        }
         while end > value.start, bytes[end - 1] == Ascii.space { end -= 1 }
         return end
     }
@@ -215,6 +233,10 @@ struct ObjectText {
 /// The characters the rules look for, as UTF-8 bytes.
 enum Ascii {
     static let space: UInt8 = 0x20
+    static let newline: UInt8 = 0x0A
+    static let quote: UInt8 = 0x22
+    static let apostrophe: UInt8 = 0x27
+    static let backtick: UInt8 = 0x60
     static let backslash: UInt8 = 0x5C
     static let openBrace: UInt8 = 0x7B
     static let closeBrace: UInt8 = 0x7D
@@ -228,8 +250,10 @@ enum Ascii {
     static let slash: UInt8 = 0x2F
     static let dot: UInt8 = 0x2E
     static let comma: UInt8 = 0x2C
+    static let hyphen: UInt8 = 0x2D
+    static let dollar: UInt8 = 0x24
 
-    static func isQuote(_ byte: UInt8) -> Bool { byte == 0x22 || byte == 0x27 }
+    static func isQuote(_ byte: UInt8) -> Bool { byte == quote || byte == apostrophe }
 
     static func isSmall(_ byte: UInt8) -> Bool { (0x61...0x7A).contains(byte) }
     static func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
@@ -240,8 +264,11 @@ enum Ascii {
 
     /// An ASCII letter, a digit, a hyphen or an underscore.
     static func isName(_ byte: UInt8) -> Bool {
-        isSmall(byte) || isCapital(byte) || (0x30...0x39).contains(byte) || byte == 0x2D || byte == 0x5F
+        names.has[Int(byte)]
     }
+
+    /// A table: it is asked of each byte of each text.
+    private static let names = ByteSet("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 
     /// What comes before a field's name.
     static func opensField(_ byte: UInt8) -> Bool {

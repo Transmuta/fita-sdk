@@ -34,6 +34,9 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Fixed
 
+- The password in a connection address (`postgres://shop:password@db/shop`) and the values of the row a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`, GRDB's query; also the lines of Postgres, SQLite, SQL Server, Oracle, MongoDB, Redis and Prisma) become `[redacted]` in every text, plain logs included, and the rest of the sentence stays. No option lets them through (`contract/driver_text.json`).
+- The values written by hand in a statement that a library repeats in its error or in a log (`[SQL: … where email = '…']`, `insert into … values ('…') - …`) become `[redacted]` too, quoted or as a number, wherever the statement is in the text; the statement stays.
+- A parameter beside an unusual space is hidden whole: `\u{FEFF}token=abc` used to go out, and so did what came after `\u{85}` or `\u{200B}` in its value (`token=abc\u{85}def`).
 - `identify("nil")`, `"undefined"` or only spaces no longer makes one user of everybody who did not sign in.
 - `captureError(nil)` arrives as `No error was given`.
 - The `userInfo` of a Foundation error (the address that failed, the request) no longer goes out inside the text of the error that carries it.

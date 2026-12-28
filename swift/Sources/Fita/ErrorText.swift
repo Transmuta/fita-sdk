@@ -29,9 +29,12 @@ extension ErrorReport {
         return texts.prefix(3).joined(separator: "; ")
     }
 
-    /// GRDB ends its message with the query, and its arguments when the app asked for them: a row's values.
+    /// GRDB ends its message with the query, and its arguments when the app asked for them: a row's values. In any other
+    /// text, `DriverText` hides them.
+    static let query = " - while executing `"
+
     private static func withoutSQL(_ text: String) -> String {
-        text.range(of: " - while executing `").map { String(text[..<$0.lowerBound]) } ?? text
+        text.range(of: query).map { String(text[..<$0.lowerBound]) } ?? text
     }
 }
 

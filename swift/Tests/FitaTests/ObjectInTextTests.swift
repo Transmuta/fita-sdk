@@ -52,6 +52,7 @@ final class ObjectInTextTests: XCTestCase {
         XCTAssertEqual(clean("\(Vault())"), "Vault(token: [redacted], id: 7)")
         XCTAssertEqual(clean("\(["senha": Optional("a b, c)\" d")])"), #"["senha": [redacted]]"#)
         XCTAssertEqual(clean(#"senha: Optional("a, b") ok"#), "senha: [redacted]")
+        XCTAssertEqual(clean(#"senha: Optional("a") token: "b, c""#), #"senha: [redacted] token: "[redacted]""#)
         XCTAssertEqual(clean(#"{senha: Optional(Optional("a, b")), id: 7}"#), "{senha: [redacted], id: 7}")
         XCTAssertEqual(clean(#"{"senha":Optional("cut in the mi"#), #"{"senha":[redacted]"#)
         XCTAssertEqual(clean("WithOptional(senha: nil, id: 7)"), "WithOptional(senha: [redacted], id: 7)")
