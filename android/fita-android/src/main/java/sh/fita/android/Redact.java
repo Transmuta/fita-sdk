@@ -39,8 +39,8 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * <p>What cannot be a secret stays: {@code true}, {@code false} and a count of tokens ({@code prompt_tokens: 812}).
- * And {@code allow} lets any exact name through, credentials included, with a warning. The SQL that Android writes
- * in the message of a database error leaves the text too ({@link SqlText}).
+ * And {@code allow} lets any exact name through, credentials included, with a warning. The password of a connection
+ * address and what a database wrote of the row have no option that releases them, either ({@link DriverText}).
  *
  * <p>The field name goes through the same redaction as the text, and the search is linear in its size.
  *
@@ -74,21 +74,12 @@ final class Redact {
             "cartao", "cartoes", "card", "cards", "cvv", "cvvs", "cpf", "cpfs", "cnpj", "cnpjs",
             "creditcard", "creditcards", "debitcard", "debitcards", "cardnumber", "cardnumbers"));
 
-    private static final Pattern NOT_NAME = Pattern.compile("[^a-z0-9]");
-
     // Runs of 11 to 19 digits, with a dot, dash, slash or space between them, that do not touch an ASCII letter
     // or a digit on either side (like \b): a hexadecimal id, the release's SHA or a UUID do not become a
     // document. The cost: a CPF glued to a letter ("CPF52998224725") is not found through the text (a field
     // with a sensitive name is still hidden by its name). "_" does not count as a letter.
     private static final Pattern DIGIT_RUN =
             Pattern.compile("(^|[^0-9A-Za-z])([0-9](?:[ ./-]?[0-9]){10,18})(?![0-9A-Za-z])");
-    // A URL parameter: after ?, &, ; or a space, or at the start of the text. The start matters: OpenTelemetry
-    // records the query without the ? (url.query = "token=…&id=7"), and a log writes "token=abc".
-    //
-    // The expression matches only the name and the equals sign, and the secret word is looked up in the name, in
-    // hideParams. With the word inside it, a URL with "key" repeated and no equals sign made the search backtrack
-    // on each letter: 33 KB, from a single request, stalled an app thread for seconds.
-    private static final Pattern PARAM = Pattern.compile("(?:^|[?&;\\s])([A-Za-z0-9_-]*+)=");
     private static final String[] SECRET_WORDS = {
         "token", "key", "senha", "secret", "password", "passwd", "code", "signature", "sig", "auth",
     };
@@ -102,8 +93,18 @@ final class Redact {
     private static final Pattern JWT =
             Pattern.compile("(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]++\\.eyJ[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]*+)");
 
+    // of the names in the lists above: cvv, cpf
+    private static final int SHORTEST = 3;
+
+    /** The name in lower case, with only its letters and digits. No pattern: each field name in a text comes here. */
     static String normalize(String name) {
-        return NOT_NAME.matcher(name.toLowerCase(Locale.ROOT)).replaceAll("");
+        String all = name.toLowerCase(Locale.ROOT);
+        StringBuilder out = new StringBuilder(all.length());
+        for (int i = 0; i < all.length(); i++) {
+            char c = all.charAt(i);
+            if (lower(c) || (c >= '0' && c <= '9')) out.append(c);
+        }
+        return out.length() == all.length() ? all : out.toString();
     }
 
     static boolean isCredential(String normalized) {
@@ -227,7 +228,8 @@ final class Redact {
             String n = normalize(name);
             Boolean app = chosen(name, n);
             if (app != null) return app;
-            return (isCredential(n) || isPersonal(name)) && !harmless(name, value, Redact::isCredential);
+            // id, x, ok: a dump is full of them, and none of the lists has a name this short
+            return n.length() >= SHORTEST && (isCredential(n) || isPersonal(name)) && !harmless(name, value, Redact::isCredential);
         }
 
         private static boolean isPersonal(String name) {
@@ -345,31 +347,47 @@ final class Redact {
         return after == text.length() || ",}])".indexOf(text.charAt(after)) >= 0 || endsValue(text.charAt(after));
     }
 
-    /** The text with the value of each parameter with a secret name hidden. */
+    /**
+     * The text with the value of each parameter with a secret name hidden. A parameter comes after ?, &, ; or a space,
+     * or at the start of the text. The start matters: OpenTelemetry records the query without the ? (url.query =
+     * "token=…&id=7"), and a log writes "token=abc".
+     *
+     * <p>From each equals sign back to where its name starts, and with no expression: what {@code \s} is depends on
+     * the device, and a space it does not know would let the secret through.
+     */
     private static String hideParams(String text, Policy policy) {
-        Matcher m = PARAM.matcher(text);
-        StringBuilder out = null;
-        int from = 0;
-        for (int at = 0; at <= text.length() && m.find(at); ) {
-            at = m.end();
-            if (!secretParam(m.group(1)) || alreadyHidden(text, at)) continue;
+        DriverText.Copy out = new DriverText.Copy(text);
+        for (int from = 0, equals = text.indexOf('='); equals >= 0; equals = text.indexOf('=', from)) {
+            int start = equals;
+            while (start > from && ObjectText.isName(text.charAt(start - 1))) start--;
+            boolean opens = start == 0 || (start > from && opensParam(text.charAt(start - 1)));
+            from = equals + 1;
+            if (!opens || start == equals || alreadyHidden(text, from)) continue;
+            String name = text.substring(start, equals);
+            if (!secretParam(name)) continue;
             // the separator of the next one is not part of the value
-            int end = at;
+            int end = from;
             while (end < text.length() && !endsValue(text.charAt(end))) end++;
-            if (!policy.isSecretParam(m.group(1), text.substring(at, end))) continue;
-            if (out == null) out = new StringBuilder(text.length());
-            out.append(text, from, at).append(REDACTED);
-            from = at = end;
+            if (!policy.isSecretParam(name, text.substring(from, end))) continue;
+            out.hide(from, end);
+            from = end;
         }
-        return out == null ? text : out.append(text, from, text.length()).toString();
+        return out.end();
+    }
+
+    private static boolean opensParam(char c) {
+        return c == '?' || c == '&' || c == ';' || DriverText.isSpace(c);
     }
 
     private static boolean endsValue(char c) {
-        return c == '&' || c == '#' || c == '"' || c == '\'' || Character.isWhitespace(c) || Character.isSpaceChar(c);
+        return c == '&' || c == '#' || c == '"' || c == '\'' || DriverText.isSpace(c);
     }
 
     private static boolean hasBearer(String s) {
-        for (int i = 0; i + 6 <= s.length(); i++) if (s.regionMatches(true, i, "bearer", 0, 6)) return true;
+        // from each b, which the system finds faster than a comparison at each character of a long text
+        for (char b : new char[] {'b', 'B'}) {
+            for (int i = s.indexOf(b); i >= 0; i = s.indexOf(b, i + 1)) if (s.regionMatches(true, i, "bearer", 0, 6)) return true;
+        }
         return false;
     }
 
@@ -384,16 +402,18 @@ final class Redact {
         if (out.length() > MAX_STRING && out.codePointCount(0, out.length()) > MAX_STRING) {
             out = out.substring(0, out.offsetByCodePoints(0, MAX_STRING)) + "…";
         }
-        out = SqlText.clean(out);
-        if (hasBearer(out)) {
+        String cut = out;
+        out = DriverText.clean(out);
+        // what each search needs is looked for in the text as it came, which what is hidden only makes longer
+        if (hasBearer(cut)) {
             out = hide(out, BEARER, 1, token -> !WORD.matcher(token).matches());
         }
-        if (out.contains("eyJ")) out = hide(out, JWT, 1, null);
-        if (out.indexOf(':') >= 0 || out.indexOf('=') >= 0) out = ObjectText.hide(out, policy);
-        if (policy.patterns && hasDigit(out)) {
+        if (cut.contains("eyJ")) out = hide(out, JWT, 1, null);
+        if (cut.indexOf(':') >= 0 || cut.indexOf('=') >= 0) out = ObjectText.hide(out, policy);
+        if (policy.patterns && hasDigit(cut)) {
             out = hide(out, DIGIT_RUN, 2, Redact::isDocument);
         }
-        return out.indexOf('=') >= 0 ? hideParams(out, policy) : out;
+        return cut.indexOf('=') >= 0 ? hideParams(out, policy) : out;
     }
 
     /**

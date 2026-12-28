@@ -4,7 +4,8 @@ package sh.fita.android;
  * The SQL that Android writes in the message of a {@code SQLiteException} ({@code near "x": syntax error (code 1
  * SQLITE_ERROR): , while compiling: SELECT …}). An app that builds its SQL by joining texts has the values of the row in
  * there, so the SQL never leaves; what failed stays, and the code goes apart ({@link ErrorDetails}). The piece of the SQL
- * that SQLite quotes stays only when it is a name ({@code near "FORM"}): {@code 'ana@example.com'} is a value.
+ * that SQLite quotes before it is up to {@link DriverText}, except for a token with line breaks, whose end only
+ * Android's code tells.
  *
  * <p>It is a single forward pass over the text, because the same message also comes in the stack, in the error that
  * wraps this one and in a log.
@@ -16,36 +17,23 @@ final class SqlText {
     private static final String[] AFTER_SQL = {"\n\tat ", "\n\t... ", "\nCaused by: ", "\n\tSuppressed: ", "\n####"};
 
     static String clean(String text) {
-        String out = hide(text, "while compiling: ", false, true, AFTER_SQL);
-        out = hide(out, "unrecognized token: \"", true, true, "\" (code", "\", while", "\"\n");
-        return hide(out, "near \"", true, false, "\": syntax error");
+        return hide(hide(text, "while compiling: ", true, AFTER_SQL), "unrecognized token: \"", false, "\" (code", "\", while");
     }
 
     /**
-     * Hides what is between {@code start} and the first of {@code ends}, each time. {@code names}: a name in there
-     * stays. {@code toTheEnd}: without any of the ends, what is left of the text is hidden.
+     * Hides what is between {@code start} and the first of {@code ends}, each time. {@code toTheEnd}: without any of the
+     * ends, what is left of the text is hidden.
      */
-    private static String hide(String text, String start, boolean names, boolean toTheEnd, String... ends) {
-        StringBuilder out = null;
-        int from = 0;
-        for (int i = text.indexOf(start); i >= 0; i = text.indexOf(start, from)) {
+    private static String hide(String text, String start, boolean toTheEnd, String... ends) {
+        DriverText.Copy out = new DriverText.Copy(text);
+        for (int i = text.indexOf(start), end; i >= 0; i = text.indexOf(start, end)) {
             int value = i + start.length();
-            int end = first(text, value, ends);
-            if (end < 0) {
-                if (!toTheEnd) break;
-                end = text.length();
-            }
-            if (out == null) out = new StringBuilder(text.length());
-            out.append(text, from, value).append(names && isName(text, value, end) ? text.substring(value, end) : Redact.REDACTED);
-            from = end;
+            end = first(text, value, ends);
+            if (end < 0 && !toTheEnd) break;
+            if (end < 0) end = text.length();
+            out.hide(value, end);
         }
-        return out == null ? text : out.append(text, from, text.length()).toString();
-    }
-
-    private static boolean isName(String text, int from, int to) {
-        if (from < to && Character.isDigit(text.charAt(from))) return false;
-        for (int i = from; i < to; i++) if (!ObjectText.isName(text.charAt(i))) return false;
-        return true;
+        return out.end();
     }
 
     /** Where the first of {@code ends} is from {@code from} on, or -1. */

@@ -31,6 +31,8 @@ All notable changes to this line of packages. The format follows [Keep a Changel
 
 ### Fixed
 
+- The password in a connection address (`postgres://shop:[redacted]@db.example`) and the values of the row in a database's error message (`Key (email)=(…) already exists.`) no longer leave the app, in any text. It knows the messages of Postgres, MySQL, SQLite, SQL Server, Oracle, MongoDB, Redis and Prisma. In a statement that a library repeats in its error, wherever it is in the text, the statement stays and the values the app wrote in it, numbers included, become `[redacted]` (SQLAlchemy, Drizzle, MyBatis, Spring, Hibernate, knex and Ruby's sqlite3); the parameters listed beside it leave too, and so does the whole statement of Laravel, which writes the values with no quotes. No option releases them.
+- A parameter with a secret name (`token=…`) is hidden with any space before it, a non-breaking one included, on every version of Android, and up to where its value really ends: a control character in the value left the rest of it in the text.
 - The SQL that `SQLiteException` puts in its message, with the user's values, no longer leaves the app.
 - A request carries up to 100 items and 60 KB. A larger one was refused by Fita, and its logs or events were lost.
 - A log or an event over 8 KB, like that of an error with its causes, is cut to fit, with a warning. Fita does not take a larger one from an app, and it was lost.

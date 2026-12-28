@@ -15,9 +15,11 @@ public final class ContractOnDevice {
     /** Runs the contract and says the result as text: it starts with {@code passed} when everything passed. */
     public static String run(final Reader reader) throws Exception {
         Contract.Result r = Contract.check(reader::read);
-        if (r.failures.isEmpty()) return "passed: " + r.cases + " contract cases on Android";
-        StringBuilder sb = new StringBuilder("failed: " + r.failures.size() + " of " + r.cases + " cases\n");
+        StringBuilder sb = new StringBuilder(r.failures.isEmpty()
+                ? "passed: " + r.cases + " contract cases on Android\n"
+                : "failed: " + r.failures.size() + " of " + r.cases + " cases\n");
         for (String f : r.failures) sb.append("  ").append(f).append('\n');
+        for (String time : r.times) sb.append("  ").append(time).append('\n');
         return sb.toString();
     }
 }

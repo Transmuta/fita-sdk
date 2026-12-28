@@ -30,6 +30,8 @@ final class Contract {
     static final class Result {
         int cases;
         final List<String> failures = new ArrayList<>();
+        /** How long each text built to hang the search took. */
+        final List<String> times = new ArrayList<>();
 
         void expect(Object want, Object got, String what) {
             cases++;
@@ -59,6 +61,8 @@ final class Contract {
     static Result check(Source source) throws Exception {
         Result r = new Result();
         redact(load(source, "redact.json"), r);
+        driverText(load(source, "driver_text.json"), r);
+        spaces(r);
         keys(load(source, "keys.json"), r);
         errors(load(source, "errors.json"), r);
         errorDetails(load(source, "error_details.json"), r);
@@ -109,6 +113,64 @@ final class Contract {
         return new String(s.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
     }
 
+    /** Texts built to hang the search: the best time of three. */
+    private static void cost(List<Map<String, Object>> cases, long max, Redact.Policy policy, Result r) {
+        for (Map<String, Object> k : cases) {
+            String input = join((List<Object>) k.get("input"));
+            String want = join((List<Object>) k.get("expected"));
+            long best = Long.MAX_VALUE;
+            String got = null;
+            for (int i = 0; i < 3 && best > max; i++) {
+                long start = System.nanoTime();
+                got = Redact.redactText(input, policy);
+                best = Math.min(best, (System.nanoTime() - start) / 1_000_000);
+            }
+            // without the text in the message: it is 33 KB
+            r.expectTrue(want.equals(got), "time, the result: " + k.get("name"));
+            r.times.add(best + " ms, of " + max + ": " + k.get("name"));
+            r.expectTrue(best <= max, "time: " + k.get("name") + " took " + best + " ms, and the cap is " + max);
+        }
+    }
+
+    /** What a driver writes in a text. No option lets it through. The {@code steps} and the {@code queries} are left out: this SDK keeps no trail and sends no spans. */
+    static void driverText(Map<String, Object> c, Result r) {
+        Redact.Policy policy = new Redact.Policy(null, null, Collections.singletonList("password"), false);
+        List<Map<String, Object>> cases = new ArrayList<>(list(c, "passwords"));
+        cases.addAll(list(c, "rows"));
+        cases.addAll(list(c, "statements"));
+        r.expectTrue(cases.size() >= 154 && list(c, "statements").size() >= 50 && list(c, "cost").size() >= 17, "the cases of what a driver writes");
+        for (Map<String, Object> k : cases) {
+            String clean = Redact.redactText((String) k.get("input"), policy);
+            r.expect(k.get("expected"), clean, "driver: " + k.get("name"));
+            r.expect(clean, Redact.redactText(clean, policy), "driver, again on the redacted text: " + k.get("name"));
+        }
+        cost(list(c, "cost"), ((Number) c.get("cost_max_ms")).longValue(), policy, r);
+    }
+
+    /**
+     * Besides the contract: a secret with an unusual space around it. What a space is depends on the version of the
+     * system, and so this also runs on the device.
+     */
+    static void spaces(Result r) {
+        Redact.Policy policy = Redact.Policy.defaults();
+        for (char c : "\t\n\u000b\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".toCharArray()) {
+            for (String[] k : new String[][] {
+                {"a~token=abc~b", "a~token=[redacted]~b"}, {"~key=abc&id=7", "~key=[redacted]&id=7"}, {"code=[redacted]~b", "code=[redacted]~b"},
+                {"a~Bearer abcdefgh12~b", "a~Bearer [redacted]~b"}, {"a~eyJhbGci.eyJzdWIi.abc~b", "a~[redacted]~b"}, {"a~52998224725~b", "a~[redacted]~b"},
+                {"a~{password=abc}~b", "a~{password=[redacted]}~b"}, {"postgres://shop:test@db/shop~x@y", "postgres://shop:[redacted]@db/shop~x@y"},
+                {"x insert~into~t~values~('ana') - y", "x insert~into~t~values~('[redacted]') - y"},
+            }) {
+                r.expect(k[1].replace('~', c), Redact.redactText(k[0].replace('~', c), policy), "U+" + Integer.toHexString(c) + ": " + k[0]);
+            }
+        }
+        // these are not spaces, and so are part of the value
+        for (char c : "\u0085\u001c\u001d\u001e\u001f\u180e\u200b".toCharArray()) {
+            r.expect("a token=[redacted] b", Redact.redactText("a token=abc" + c + "def b", policy), "U+" + Integer.toHexString(c) + " in a value");
+            r.expect("a token=[redacted] b", Redact.redactText("a token=[redacted]" + c + "def b", policy), "U+" + Integer.toHexString(c) + " after what is hidden");
+            r.expect("http://a:[redacted]@db", Redact.redactText("http://a:b" + c + "c@db", policy), "U+" + Integer.toHexString(c) + " in an address");
+        }
+    }
+
     static void redact(Map<String, Object> c, Result r) {
         r.expect(c.get("redacted"), Redact.REDACTED, "the redaction text");
         for (Map<String, Object> k : list(c, "text")) {
@@ -130,21 +192,7 @@ final class Contract {
         List<Map<String, Object>> cost = new ArrayList<>(list(c, "cost"));
         cost.addAll(list(c, "objects_cost"));
         r.expectTrue(cost.size() >= 20, "the time cases");
-        long max = ((Number) c.get("cost_max_ms")).longValue();
-        for (Map<String, Object> k : cost) {
-            String input = join((List<Object>) k.get("input"));
-            String want = join((List<Object>) k.get("expected"));
-            long best = Long.MAX_VALUE;
-            String got = null;
-            for (int i = 0; i < 3 && best > max; i++) {
-                long start = System.nanoTime();
-                got = Redact.redactText(input, Redact.Policy.defaults());
-                best = Math.min(best, (System.nanoTime() - start) / 1_000_000);
-            }
-            // without the text in the message: it is 33 KB
-            r.expectTrue(want.equals(got), "time, the result: " + k.get("name"));
-            r.expectTrue(best <= max, "time: " + k.get("name") + " took " + best + " ms, and the cap is " + max);
-        }
+        cost(cost, ((Number) c.get("cost_max_ms")).longValue(), Redact.Policy.defaults(), r);
         for (Map<String, Object> k : v2(c, "fields", r)) {
             Redact.Policy policy = policy((Map<String, Object>) k.get("options"));
             r.expect(k.get("expected"), Redact.redact(k.get("input"), policy), "fields: " + k.get("name"));

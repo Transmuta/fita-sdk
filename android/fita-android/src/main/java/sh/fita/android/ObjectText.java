@@ -17,6 +17,9 @@ final class ObjectText {
     // the value of the field findValue found: where it starts, and what ends it when it is unquoted
     private int value;
     private String stop;
+    // the next separators, looked for once
+    private int colon = -1;
+    private int equals = -1;
 
     private ObjectText(String text, Redact.Policy policy) {
         this.text = text;
@@ -32,14 +35,16 @@ final class ObjectText {
         StringBuilder out = null;
         int from = 0;
         int i = 0;
-        while (i < text.length()) {
-            if (!isName(text.charAt(i))) {
-                i++;
+        for (int separator = nextSeparator(0); separator < text.length(); separator = nextSeparator(i)) {
+            // from the separator back, and not from each word on: almost no word of a text is a field
+            int start = nameBefore(separator, i);
+            i = start;
+            while (isName(text.charAt(i))) i++;
+            if (i == start) {
+                i = separator + 1;
                 continue;
             }
-            int start = i;
-            while (i < text.length() && isName(text.charAt(i))) i++;
-            // the name last: it costs the most, and almost no word of a text is a field
+            // the name last: it costs the most
             if (!findValue(start, i) || !policy.isSecretName(text.substring(start, i))) continue;
             int quote = quoteAt(value);
             String mark = quote < 0 ? "" : text.substring(value, quote + 1);
@@ -56,6 +61,33 @@ final class ObjectText {
         return out == null ? text : out.append(text, from, text.length()).toString();
     }
 
+    /** The next colon or equals sign from {@code from} on, or the end of the text. */
+    private int nextSeparator(int from) {
+        if (colon < from) colon = indexOf(':', from);
+        if (equals < from) equals = indexOf('=', from);
+        return Math.min(colon, equals);
+    }
+
+    private int indexOf(char c, int from) {
+        int at = text.indexOf(c, from);
+        return at < 0 ? text.length() : at;
+    }
+
+    /**
+     * Where the name before {@code separator} starts, from {@code from} on. Between the two there may be the quote or
+     * the bracket that closes it, and spaces. With no name there, what is at that place is not one either.
+     */
+    private int nameBefore(int separator, int from) {
+        int at = separator;
+        while (at > from && text.charAt(at - 1) == ' ') at--;
+        if (at > from && "\"']".indexOf(text.charAt(at - 1)) >= 0) {
+            at--;
+            while (at > from && text.charAt(at - 1) == '\\') at--;
+        }
+        while (at > from && isName(text.charAt(at - 1))) at--;
+        return at;
+    }
+
     /**
      * Finds the value of the field whose name goes from {@code start} to {@code end}. {@code false} when the
      * word is not a field name: this is what tells an object from prose ("the token: expired yesterday").
@@ -66,11 +98,11 @@ final class ObjectText {
         boolean quoted = quote >= 0 && before == text.charAt(quote);
         boolean bracket = before == '[' && is(end, "]"); // PHP's [name] =>
         int at = skip(quoted ? quote + 1 : bracket ? end + 1 : end, ' ');
-        boolean colon = false;
+        boolean isColon = false;
         if (text.startsWith("=>", at)) {
             at += 2;
         } else if (is(at, ":=") && !bracket) {
-            colon = text.charAt(at) == ':';
+            isColon = text.charAt(at) == ':';
             at++;
         } else {
             return false;
@@ -84,7 +116,7 @@ final class ObjectText {
             return true;
         }
         // name:value with no space is how Go writes a map; name://, a URL
-        boolean glued = colon && value == at && !text.startsWith("//", value);
+        boolean glued = isColon && value == at && !text.startsWith("//", value);
         stop = quoted || glued ? ",}] \r\n" : ",}])\r\n";
         return quoted || glued || opensField(before) || (before == ' ' && start >= 2 && opensField(text.charAt(start - 2)))
                 || quoteAt(value) >= 0;

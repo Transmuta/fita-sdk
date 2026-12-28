@@ -250,8 +250,93 @@ class ErrorsTest {
         for (int i = 0; i < 20; i++) SqlText.clean(many);
         long ms = (System.nanoTime() - start) / 20_000_000;
         assertTrue(ms < 50, ms + " ms");
-        assertEquals("near \"[redacted]\": syntax error", SqlText.clean("near \"'ana@example.com'\": syntax error"));
-        assertEquals("near \"[redacted]\": syntax error", SqlText.clean("near \"5512345\": syntax error"));
+        assertEquals("near \"[redacted]\": syntax error", DriverText.clean("near \"'ana@example.com'\": syntax error"));
+        assertEquals("near \"[redacted]\": syntax error", DriverText.clean("near \"5512345\": syntax error"));
+        assertEquals("unrecognized token: \"[redacted]\"", DriverText.clean("unrecognized token: \"'ana\""));
+        assertEquals("unrecognized token: \"[redacted]\" (code 1): x", DriverText.clean("unrecognized token: \"'a \"b\"\nana\" (code 1): x"));
+    }
+
+    @Test
+    void whatADriverWritesLeavesByNoPath() throws Exception {
+        Client c = start(new FitaOptions().redact(new RedactOptions().patterns(false).allow("password")));
+        for (String text : new String[] {"connect failed: postgres://shop:test@db.example/shop", "Duplicate entry 'ana@example.com' for key 'users.email'",
+            "duplicate key\nDETAIL:  Key (email)=(ana@example.com) already exists.",
+            "SqliteError: insert into people (email, phone) values ('ana@example.com', 5550042) - UNIQUE constraint failed: people.email"}) {
+            c.log("info", text, null);
+            c.log("info", "not saved", map("reason", text, text, Arrays.asList(text)));
+            c.log("error", "not saved", map("error", new IllegalStateException("not saved: " + text, new RuntimeException(text))));
+            c.captureError(new IllegalStateException("not saved: " + text, new RuntimeException(text)), map("reason", text));
+            c.track("failed", map("reason", text));
+        }
+        assertTrue(c.flush(5000));
+        assertEquals(12, net.items("/v1/logs").size());
+        assertEquals(4, net.errors().size());
+        for (Fakes.Sent s : net.sent) assertFalse(s.body.contains("ana@example.com") || s.body.contains(":test") || s.body.contains("5550042"), s.body);
+        assertEquals("connect failed: postgres://shop:[redacted]@db.example/shop", net.items("/v1/logs").get(0).get("message"));
+        assertTrue(net.errors().toString().contains("Duplicate entry '[redacted]' for key 'users.email'"));
+    }
+
+    @Test
+    void theLinesOfTheServerAndTheStatementsBesidesTheContract() {
+        Redact.Policy open = new Redact.Policy(null, null, null, false);
+        for (String[] k : new String[][] {
+            {"x\nLÍNEA 12: 'ana'\nHINT:  y", "x\nLÍNEA 12: [redacted]\nHINT:  y"},
+            {"x\nDETAIL:  ana\nand ana\n  ana\nCaused by: y", "x\nDETAIL:  [redacted]\nCaused by: y"},
+            {"x\nDETAIL:  ana\nABCDEFGHIJKLM: ana\nLINE ana: x\n\t... 3 more", "x\nDETAIL:  [redacted]\n\t... 3 more"},
+            {"x\nLINE : y", "x\nLINE : y"}, {"x\nLINE 1234567890: y", "x\nLINE 1234567890: y"},
+            {"Update users set name = 'D\\'Ana' where id = '7' - oops", "Update users set name = '[redacted]' where id = '[redacted]' - oops"},
+            {" delete  from users where name = 'ana' - oops 'x'", " delete  from users where name = '[redacted]' - oops 'x'"},
+            {"update a\nset x = 'x' - done", "update a\nset x = '[redacted]' - done"}, {"update a\nb set x = 'x' - done", "update a\nb set x = 'x' - done"},
+            {"x\\nDETAIL:  Key (a)=(ana) already exists.\\nSTATEMENT:  ana\\n  at y", "x\\nDETAIL:  Key (a)=([redacted]) already exists.\\nSTATEMENT:  [redacted]\\n  at y"},
+            {"http://shop:pass\nword@db", "http://shop:pass\nword@db"}, {"http://shop:pass \"word@db", "http://shop:pass \"word@db"},
+            {"http://shop:a " + "b".repeat(98) + "@db", "http://shop:[redacted]@db"}, {"http://shop:a " + "b".repeat(99) + "@db", "http://shop:a " + "b".repeat(99) + "@db"},
+            {" (" + "a".repeat(995) + ")=(ana)", " (" + "a".repeat(995) + ")=([redacted])"}, {" (" + "a".repeat(996) + ")=(ana)", " (" + "a".repeat(996) + ")=(ana)"},
+            {"E('x\\nparams: ana')", "E('x\\nparams: [redacted]"},
+            {"malformed record literal: \"(ana\"", "malformed record literal: \"[redacted]\""},
+            {"Duplicate entry 'ana\nana' for key 'x'", "Duplicate entry '[redacted]' for key 'x'"}, {"Duplicate entry 'ana", "Duplicate entry '[redacted]"},
+            {"x\\n[SQL: select 'ana']\\n(it's y's)", "x\\n[SQL: select '[redacted]']\\n(it's y's)"},
+            {"Key (a\nb)=(ana)", "Key (a\nb)=(ana)"},
+            {"column \"a-b $c.d\" does not exist", "column \"a-b $c.d\" does not exist"}, {"column \"" + "a".repeat(301) + "\" does not exist", "column \"[redacted]\" does not exist"},
+            {"SQL [select '\\'ana'], 'b'", "SQL [select '[redacted]'], 'b'"}, {"SQL [select 'ana'é' ], 'b'", "SQL [select '[redacted]' ], 'b'"},
+            {"SQL [select 'ana]; x…", "SQL [select '[redacted]"}, {"SQL [select '[redacted]", "SQL [select '[redacted]"},
+            {"SQL [select 'ana\\' b'], 'b'", "SQL [select '[redacted]'], 'b'"}, {"SQL [select 'ana'5'], 'b'", "SQL [select '[redacted]'], 'b'"},
+            {"Failed query: select 'ana] x", "Failed query: select '[redacted]"}, {"[x] [WITH a as (select 'ana') b]", "[x] [WITH a as (select '[redacted]') b]"},
+            {"[x] [update a set b = 'ana'] [update c set d = 'ana']", "[x] [update a set b = '[redacted]'] [update c set d = '[redacted]']"},
+            {"x\nDETAIL:  [redacted]\nand more", "x\nDETAIL:  [redacted]\nand more"},
+            {"SQL [select 'ana b] x", "SQL [select '[redacted]] x"}, {"SQL [select 'ana", "SQL [select '[redacted]"},
+            {"SQL [select \"" + "a".repeat(300) + "\"]", "SQL [select \"" + "a".repeat(300) + "\"]"}, {"SQL [select \"" + "a".repeat(301) + "\"]", "SQL [select \"[redacted]\"]"},
+            {"SQL [a [b] 'ana'] 'b'", "SQL [a [b] '[redacted]'] 'b'"}, {"executing SQL ['b']", "executing SQL ['b']"},
+            {"[SQL: select 'a ]\nana']\n'b'", "[SQL: select '[redacted]']\n'b'"}, {"[SQL: 'a']\n'b' [SQL: 'c']\n'd'", "[SQL: '[redacted]']\n'b' [SQL: '[redacted]']\n'd'"},
+            {"Failed query: select 'ana'\\nparams: 7", "Failed query: select '[redacted]'\\nparams: [redacted]"}, {"### SQL: select 'ana'\\n### 'b'", "### SQL: select '[redacted]'\\n### 'b'"},
+            {"x:\n" + " ".repeat(20) + "select 'ana'", "x:\n" + " ".repeat(20) + "select '[redacted]'"}, {"x:\n" + " ".repeat(21) + "select 'b'", "x:\n" + " ".repeat(21) + "select 'b'"},
+            {"x:\nupdate " + "a".repeat(300) + " set b = 'ana'", "x:\nupdate " + "a".repeat(300) + " set b = '[redacted]'"}, {"x:\nupdate " + "a".repeat(301) + " set b = 'c'", "x:\nupdate " + "a".repeat(301) + " set b = 'c'"},
+            {"x:\nupdate a\nb:\nupdate c set d = 'ana'", "x:\nupdate a\nb:\nupdate c set d = '[redacted]'"}, {"[x] [update a set b = 'ana'] [update c 'd']", "[x] [update a set b = '[redacted]'] [update c 'd']"},
+            {"invalid value \\\"ana\\\" for \\\"YYYY\\\"", "invalid value \\\"[redacted]\\\" for \\\"YYYY\\\""}, {"Bad value for type " + "a".repeat(298) + " : ana", "Bad value for type " + "a".repeat(298) + " : ana"},
+            {" started at position 7 in SQL select 'ana", " started at position 7 in SQL [redacted]"}, {"x (SQL: select ana", "x (SQL: [redacted]"},
+            {"update 'x' - done", "update 'x' - done"}, {"insert 'x' - done", "insert 'x' - done"}, {"delete 'x' - done", "delete 'x' - done"},
+        }) {
+            assertEquals(k[1], Redact.redactText(k[0], open));
+        }
+    }
+
+    @Test
+    void aBeginningOverAndOverTakesTimeProportionalToTheText() {
+        Redact.Policy open = new Redact.Policy(null, null, null, false);
+        for (String piece : new String[] {"a://b:c@", "a://b:c@d@", "invalid input syntax for ", "invalid input syntax for : \\\\\"", " at or near \"",
+            "Failing row contains ()x", "dup key: {", "[parameters: ", "\nLINE 1: x", "\n   ", "update x ", ")=(", " (a)=(b\n", "Duplicate entry '", "\\nDETAIL:  x", "column \"", "a://b:c d", "near \"a\"", "[SQL: '",
+            "SQL ['a'", "SQL [\"é", "SQL ['a]; ", ":\nupdate a", "] [update a ", "[SQL: \"a b", "Failed query: ", " (SQL: ", "Bad value for type ", " in SQL "}) {
+            String text = piece.repeat(32_000 / piece.length());
+            long best = Long.MAX_VALUE;
+            for (int i = 0; i < 3; i++) {
+                long start = System.nanoTime();
+                Redact.redactText(text, open);
+                best = Math.min(best, (System.nanoTime() - start) / 1_000_000);
+            }
+            assertTrue(best <= 50, piece + ": " + best + " ms");
+        }
+        // the end of a value that has none is only looked for once
+        String endless = " value: '".repeat(100_000);
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> DriverText.clean(endless));
     }
 
     @Test
