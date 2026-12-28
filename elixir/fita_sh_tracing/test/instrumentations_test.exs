@@ -197,9 +197,29 @@ defmodule FitaSh.Tracing.InstrumentationsTest do
         end)
 
       assert spans |> Enum.map(&attrs(&1)["db.query.text"]) |> Enum.sort() == [
-               "SELECT 1 WHERE a = '?''?' AND b = $1 AND c = '?'",
-               "SELECT 2 WHERE a = E'?'"
+               "SELECT ? WHERE a = ? AND b = $1 AND c = ?",
+               "SELECT ? WHERE a = ? AND b = ?"
              ]
+    end
+
+    test "a long query is cut after its values are gone", %{fake: fake} do
+      emit([:ecto, :repo, :init], %{repo: Repo, opts: [telemetry_prefix: [:test, :repo]]})
+      long = "SELECT #{String.duplicate("a, ", 1360)}'must-not"
+
+      spans =
+        inside(fake, fn ->
+          # the cut falls in the value, and after one
+          emit([:test, :repo, :query], %{repo: Repo, query: long <> "-leak', b"})
+          emit([:test, :repo, :query], %{repo: Repo, query: "SELECT 'a\\'must-not', #{long}"})
+          # and what comes after a long value stays
+          value = String.duplicate("must-not", 1000)
+          emit([:test, :repo, :query], %{repo: Repo, query: "SELECT '#{value}', b"})
+        end)
+
+      texts = Enum.map(spans, &attrs(&1)["db.query.text"])
+      assert length(texts) == 3 and "SELECT ?, b" in texts
+      refute Enum.join(texts) =~ "must"
+      assert Enum.all?(texts, &(String.length(&1) <= 4096))
     end
 
     test "the query carries the times and the database; one that fails, the error; and the parameters, never",

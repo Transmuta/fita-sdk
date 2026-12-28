@@ -12,36 +12,37 @@ defmodule FitaSh.Redact.Credentials do
   alias FitaSh.Redact
   alias FitaSh.Redact.{Names, Search}
 
-  # the spaces outside ASCII, in UTF-8
-  @wide_spaces for c <-
-                     [0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF] ++
-                       Enum.to_list(0x2000..0x200A),
-                   do: <<c::utf8>>
-
   @doc "The text with the token of each `Bearer` and each JWT replaced by `[redacted]`."
   @spec tokens(String.t()) :: String.t()
-  def tokens(text), do: text |> bearer() |> jwt()
+  def tokens(text), do: text |> bearer(&spaces/1) |> jwt()
+
+  @doc """
+  The same for a `Bearer` with another space after it (a line break, `\\u00a0`), beyond the contract. It comes after the
+  fields: the `]` of what is hidden here would end the value of one.
+  """
+  @spec spaced_tokens(String.t()) :: String.t()
+  def spaced_tokens(text), do: bearer(text, &spaces(&1, 0))
 
   defp from(text, at), do: binary_part(text, at, byte_size(text) - at)
 
   # What comes after "Bearer " and looks like a token. Letters only, fewer than 20 and maybe a period at
   # the end, is a word ("Bearer authentication failed"), and stays.
-  defp bearer(text) do
-    spans = text |> Search.matches(:bearer) |> bearer_spans(text, 0, [])
+  defp bearer(text, spaces) do
+    spans = text |> Search.matches(:bearer) |> bearer_spans(text, spaces, 0, [])
     Search.hide(text, spans)
   end
 
-  defp bearer_spans([], _text, _past, spans), do: Enum.reverse(spans)
+  defp bearer_spans([], _text, _spaces, _past, spans), do: Enum.reverse(spans)
 
-  defp bearer_spans([{at, size} | rest], text, past, spans) do
+  defp bearer_spans([{at, size} | rest], text, count, past, spans) do
     with true <- at >= past and (at == 0 or not alnum?(:binary.at(text, at - 1))),
-         spaces when spaces > 0 <- spaces(from(text, at + size), 0),
+         spaces when spaces > 0 <- count.(from(text, at + size)),
          start = at + size + spaces,
          length when length >= 8 <- token(from(text, start), 0),
          false <- word?(binary_part(text, start, length), 0) do
-      bearer_spans(rest, text, start + length, [{start, start + length} | spans])
+      bearer_spans(rest, text, count, start + length, [{start, start + length} | spans])
     else
-      _not_a_token -> bearer_spans(rest, text, past, spans)
+      _not_a_token -> bearer_spans(rest, text, count, past, spans)
     end
   end
 
@@ -112,7 +113,7 @@ defmodule FitaSh.Redact.Credentials do
   defp done?(rest), do: quoted?(rest)
 
   defp ends?(<<c, _rest::binary>>) when c in ~c",}])\"'&#", do: true
-  defp ends?(rest), do: space(rest) > 0
+  defp ends?(rest), do: Search.space(rest) > 0
 
   defp quoted?(<<?\\, rest::binary>>), do: quoted?(rest)
   defp quoted?(<<c, _rest::binary>>), do: c in ~c"\"'"
@@ -128,34 +129,24 @@ defmodule FitaSh.Redact.Credentials do
   defp separated?(text, at) do
     c = :binary.at(text, at - 1)
 
-    c in ~c"?&; \t\n\v\f\r" or c in 0x1C..0x1F or
-      (c >= 128 and Enum.any?(@wide_spaces, &ends_with?(text, at, &1)))
-  end
-
-  defp ends_with?(text, at, space) do
-    size = byte_size(space)
-    at >= size and binary_part(text, at - size, size) == space
+    # a name after `\\u0085` or `\\x1c` is one too, though they end no value
+    c in ~c"?&;" or c in 0x1C..0x1F or Search.space_before(text, at) > 0 or
+      (at >= 2 and binary_part(text, at - 2, 2) == "\u0085")
   end
 
   defp value(<<c, _rest::binary>>, n) when c in ~c"&#\"'", do: n
 
   defp value(<<_c, rest::binary>> = text, n),
-    do: if(space(text) > 0, do: n, else: value(rest, n + 1))
+    do: if(Search.space(text) > 0, do: n, else: value(rest, n + 1))
 
   defp value(<<>>, n), do: n
 
-  # the size of the space at the start of the text, ASCII or not
-  defp space(<<c, _rest::binary>>) when c in ~c" \t\n\v\f\r" or c in 0x1C..0x1F, do: 1
-  defp space(<<c, _rest::binary>>) when c < 128, do: 0
+  defp spaces(<<c, rest::binary>>) when c in ~c" \t", do: 1 + spaces(rest)
+  defp spaces(_text), do: 0
 
-  for space <- @wide_spaces do
-    defp space(<<unquote(space), _rest::binary>>), do: unquote(byte_size(space))
-  end
-
-  defp space(_text), do: 0
-
+  # of any kind
   defp spaces(text, n) do
-    case space(text) do
+    case Search.space(text) do
       0 -> n
       size -> spaces(from(text, size), n + size)
     end

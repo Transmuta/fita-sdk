@@ -54,6 +54,9 @@ defmodule FitaShIntegrations.Test do
   defp attrs(span),
     do: Map.new(span["attributes"], fn %{"key" => k, "value" => v} -> {k, hd(Map.values(v))} end)
 
+  # what is around the value, to know which text let it out
+  defp leaked(body), do: ~r/.{0,300}xana.{0,100}/s |> Regex.scan(body) |> Enum.join("\n\n")
+
   defp named(spans, name), do: Enum.find(spans, &(&1["name"] == name))
 
   describe "Phoenix" do
@@ -373,6 +376,114 @@ defmodule FitaShIntegrations.Test do
              } = attrs(select)
 
       refute JSON.encode!(select) =~ "ana"
+    end
+
+    @tag :postgres
+    test "a value written by hand in the SQL doesn't go out: in the span, in the error or in a text",
+         %{
+           fake: fake
+         } do
+      require OpenTelemetry.Tracer, as: Tracer
+      on(fake)
+
+      failed = [
+        # the value of the wrong type, the row a constraint refuses, the wrong statement and the quote that never closes
+        "SELECT 'xana@xana'::int, 987654",
+        "INSERT INTO orders (id, customer) VALUES (null, 'xana@xana') RETURNING 987654",
+        "SELECT 987654 FORM orders WHERE customer = 'xana@xana'",
+        "SELECT id FROM orders WHERE \"xana@xana\" = 987654",
+        "SELECT 987654, 'xana@xana",
+        "SELECT to_date('xana@xana', 'YYYY-MM-DD'), 987654"
+      ]
+
+      Tracer.with_span "outer" do
+        for sql <- failed do
+          assert {:error, error} = Repo.query(sql)
+          assert inspect(error) <> Exception.message(error) =~ "xana"
+          FitaSh.capture_error(error, %{note: Exception.message(error)})
+          Logger.error("failed: " <> Exception.message(error))
+          Logger.error("failed: #{inspect(error)}")
+          Logger.error("failed", reason: error)
+        end
+
+        Repo.query!("SELECT 987654 FROM orders WHERE customer = 'xana@xana'")
+      end
+
+      sent = spans(fake)
+      assert Enum.count(sent, &attrs(&1)["db.query.text"]) == length(failed) + 1
+
+      assert "SELECT ? FROM orders WHERE customer = ?" in Enum.map(
+               sent,
+               &attrs(&1)["db.query.text"]
+             )
+
+      assert length(errors(fake)) >= length(failed)
+      assert length(logs(fake)) >= 3 * length(failed)
+
+      for request <- FakeFita.requests(fake) do
+        refute request.body =~ "xana"
+      end
+
+      refute JSON.encode!(sent) =~ "987654"
+    end
+
+    @tag :postgres
+    test "a parameter of a query that failed doesn't go out: in the message, the stack, a log or a span",
+         %{
+           fake: fake
+         } do
+      require OpenTelemetry.Tracer, as: Tracer
+      import Ecto.Query
+      on(fake)
+      value = "xana@xana"
+
+      failed = [
+        # refused by the database, with the value in what it says
+        fn -> Repo.query!("SELECT $1::text::int", [value]) end,
+        fn -> Repo.query!("SELECT $1::text::json", [value]) end,
+        fn -> Repo.query!("SELECT $1::text::regclass", [value]) end,
+        fn -> Repo.query!("SELECT to_date($1, 'YYYY-MM-DD')", [value]) end,
+        fn -> Repo.query!("INSERT INTO orders (id, customer) VALUES (null, $1)", [value]) end,
+        fn -> Repo.query!("INSERT INTO orders (id, customer) VALUES (1, $1)", [value]) end,
+        fn -> Repo.insert_all("orders", [%{id: 1, customer: value}]) end,
+        # refused by Postgrex and by Ecto, before the database
+        fn -> Repo.query!("SELECT $1::int", [value]) end,
+        fn -> Repo.all(from(o in "orders", where: o.id == ^value, select: o.id)) end,
+        fn ->
+          Repo.all(from(o in "orders", where: o.id == type(^value, :integer), select: o.id))
+        end,
+        # the query as Ecto writes it, with its values
+        fn ->
+          Repo.one!(from(o in "orders", where: o.customer == ^value, select: o.id))
+        end
+      ]
+
+      Tracer.with_span "outer" do
+        for query <- failed do
+          try do
+            query.()
+            flunk("the query went through")
+          rescue
+            error in ExUnit.AssertionError ->
+              reraise error, __STACKTRACE__
+
+            error ->
+              FitaSh.capture_error(error, stacktrace: __STACKTRACE__)
+              Logger.error("failed: " <> Exception.message(error))
+              Logger.error("failed: #{inspect(error)}")
+              Logger.error(Exception.format(:error, error, __STACKTRACE__))
+              Logger.error("failed", reason: error)
+          end
+        end
+      end
+
+      assert Enum.count(spans(fake), &attrs(&1)["db.query.text"]) >= 7
+      assert length(errors(fake)) >= length(failed)
+      assert length(logs(fake)) >= 4 * length(failed)
+
+      for request <- FakeFita.requests(fake) do
+        refute request.body =~ "xana", leaked(request.body)
+      end
     end
 
     @tag :postgres

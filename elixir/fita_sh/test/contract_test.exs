@@ -25,6 +25,9 @@ defmodule FitaSh.ContractTest do
     Enum.reject(cases, &(&1["name"] in replaced)) ++ v2
   end
 
+  # `[["a", 3]]` is "aaa"
+  defp pieces(pieces), do: Enum.map_join(pieces, fn [text, n] -> String.duplicate(text, n) end)
+
   describe "flags.json" do
     test "the bucket of each user" do
       %{"buckets" => buckets} = read("flags.json")
@@ -73,13 +76,9 @@ defmodule FitaSh.ContractTest do
       assert length(cost) >= 10 and length(objects) >= 7
       policy = Redact.policy()
 
-      build = fn parts ->
-        Enum.map_join(parts, fn [text, times] -> String.duplicate(text, times) end)
-      end
-
       for %{"name" => name, "input" => input, "expected" => expected} <- cost ++ objects do
-        input = build.(input)
-        assert Redact.text(input, policy) == build.(expected), name
+        input = pieces(input)
+        assert Redact.text(input, policy) == pieces(expected), name
         times = for _ <- 1..3, do: elem(:timer.tc(fn -> Redact.text(input, policy) end), 0)
         assert Enum.min(times) / 1000 <= limit, "#{name}: #{Enum.min(times) / 1000} ms"
       end
@@ -175,6 +174,40 @@ defmodule FitaSh.ContractTest do
         [_header, item, body, ""] = event |> Errors.envelope(%{}) |> String.split("\n")
         assert byte_size(body) == expected
         assert JSON.decode!(item) == %{"type" => "event", "length" => expected}
+      end
+    end
+  end
+
+  describe "driver_text.json" do
+    # no option lets it through
+    @strict Redact.policy(patterns: false, allow: ["password"])
+
+    test "the password of an address, the row a database quotes and a repeated statement; the second pass changes nothing" do
+      %{"passwords" => passwords, "rows" => rows, "statements" => statements} =
+        read("driver_text.json")
+
+      assert length(passwords) >= 17 and length(rows) >= 87 and length(statements) >= 50
+
+      for %{"name" => name, "input" => input, "expected" => expected} <-
+            passwords ++ rows ++ statements do
+        assert Redact.text(input, @strict) == expected, name
+        assert Redact.text(expected, @strict) == expected, "#{name}, again"
+      end
+    end
+
+    test "the texts built to hang the search" do
+      %{"cost" => cases, "cost_max_ms" => max} = read("driver_text.json")
+      assert length(cases) >= 17
+
+      for %{"name" => name, "input" => input, "expected" => expected} <- cases do
+        text = pieces(input)
+        assert Redact.text(text, @strict) == pieces(expected), name
+
+        best =
+          for(_ <- 1..3, do: elem(:timer.tc(fn -> Redact.text(text, @strict) end), 0))
+          |> Enum.min()
+
+        assert best < max * 1000, "#{name}: #{best} us"
       end
     end
   end

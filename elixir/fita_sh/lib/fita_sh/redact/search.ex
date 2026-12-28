@@ -4,6 +4,8 @@ defmodule FitaSh.Redact.Search do
   using it: they are built once, on first use, and stay in `:persistent_term`.
   """
 
+  alias FitaSh.Redact.{DriverText, Rows, Statements, StatementShape}
+
   @key {__MODULE__, :patterns}
 
   @doc "Does the text have any of the words of `pattern`?"
@@ -13,6 +15,64 @@ defmodule FitaSh.Redact.Search do
   @doc "Where the words of `pattern` are: `[{start, length}]`, in order."
   @spec matches(String.t(), atom()) :: [{non_neg_integer(), pos_integer()}]
   def matches(text, pattern), do: :binary.matches(text, Map.fetch!(patterns(), pattern))
+
+  @doc "Where `marks` are in `length` bytes of the text from `from` on: `[{start, length}]`, in order."
+  @spec all(String.t(), non_neg_integer(), String.t() | [String.t()], non_neg_integer()) ::
+          [{non_neg_integer(), pos_integer()}]
+  def all(text, from, marks, length),
+    do: :binary.matches(text, compiled(marks), scope: {from, length})
+
+  @doc "The first of `marks`, or of the words of a pattern, from `from` on, `within` that many bytes: `{start, length}`."
+  @spec find(
+          String.t(),
+          non_neg_integer(),
+          String.t() | [String.t()] | atom(),
+          non_neg_integer() | :infinity
+        ) ::
+          {non_neg_integer(), pos_integer()} | nil
+  def find(text, from, marks, within \\ :infinity) do
+    left = min(within, byte_size(text) - from)
+
+    case left > 0 and :binary.match(text, compiled(marks), scope: {from, left}) do
+      {_start, _length} = found -> found
+      _none -> nil
+    end
+  end
+
+  @doc "The byte at that place, or `nil` outside the text."
+  @spec byte(String.t(), integer()) :: byte() | nil
+  def byte(text, at) when at >= 0 and at < byte_size(text), do: :binary.at(text, at)
+  def byte(_text, _at), do: nil
+
+  # the spaces outside ASCII, in UTF-8
+  @wide_spaces for c <-
+                     [0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF] ++
+                       Enum.to_list(0x2000..0x200A),
+                   do: <<c::utf8>>
+
+  @doc """
+  How many bytes the space at the start of the text has, in any script, or 0: the ones of JavaScript's `\\s`, which the
+  contract is in. `\\u0085` and `\\x1c` aren't: a value that ended there would go out from it on.
+  """
+  @spec space(String.t()) :: 0..3
+  def space(<<c, _rest::binary>>) when c < 128,
+    do: if(c in ~c" \t\n\v\f\r", do: 1, else: 0)
+
+  for space <- @wide_spaces do
+    def space(<<unquote(space), _rest::binary>>), do: unquote(byte_size(space))
+  end
+
+  def space(_text), do: 0
+
+  @doc "The same for the space that ends at `at`."
+  @spec space_before(String.t(), non_neg_integer()) :: 0..3
+  def space_before(text, at) do
+    case byte(text, at - 1) do
+      nil -> 0
+      c when c < 128 -> space(<<c>>)
+      _wide -> Enum.find([2, 3], 0, &(at >= &1 and space(binary_part(text, at - &1, &1)) == &1))
+    end
+  end
 
   @doc "Replaces the pieces `[{start, end}]` of the text, in order, with `[redacted]`."
   @spec hide(String.t(), [{non_neg_integer(), non_neg_integer()}]) :: String.t()
@@ -25,10 +85,20 @@ defmodule FitaSh.Redact.Search do
   defp hide([], text, at, out),
     do: IO.iodata_to_binary([out, binary_part(text, at, byte_size(text) - at)])
 
+  # building the search for several marks costs more than most searches
+  defp compiled(marks) when is_list(marks), do: Map.get(patterns(), marks, marks)
+  defp compiled(pattern) when is_atom(pattern), do: Map.fetch!(patterns(), pattern)
+  defp compiled(mark), do: mark
+
   defp patterns do
     case :persistent_term.get(@key, nil) do
       nil ->
-        patterns = Map.new(words(), fn {name, words} -> {name, :binary.compile_pattern(words)} end)
+        patterns =
+          Map.new(words() ++ Enum.map(Rows.marks() ++ Statements.marks(), &{&1, &1}), fn {name,
+                                                                                          words} ->
+            {name, :binary.compile_pattern(words)}
+          end)
+
         :persistent_term.put(@key, patterns)
         patterns
 
@@ -48,41 +118,24 @@ defmodule FitaSh.Redact.Search do
       bearer: casings("bearer"),
       jwt: ["eyJ"],
       token: ["eyJ" | casings("bearer")],
+      # what hides a value with no sign beside it: a token, a statement before a dash, and the one Java's driver repeats
+      unplain: ["eyJ", " - ", " in SQL " | casings("bearer")],
       equal: ["="],
       # between the name and the value of an object turned into text
       separator: ["=>", ":", "="],
-      # where the message of a database error starts to quote the row or the query (`FitaSh.Redact.Exceptions`)
-      row:
-        [
-          "Key (",
-          "Failing row contains (",
-          "Duplicate entry '",
-          "\n    query: ",
-          "detail: \"",
-          "}, connection_id: "
-        ] ++
-          [
-            "invalid input syntax for ",
-            "invalid input value for ",
-            "time field value out of range: ",
-            "malformed array literal: "
-          ] ++
-          [
-            "value \"",
-            "value \\\"",
-            "syntax error at or near ",
-            "Incorrect ",
-            "Postgrex expected ",
-            "value `"
-          ] ++
-          [" in query:\n", "\n\nApplied changes\n", "\n\nParams\n", " a stale struct:\n"],
+      # what a driver writes (`FitaSh.Redact.DriverText`), all of it and each kind
+      driver: ["://"] ++ Statements.starts() ++ Rows.starts() ++ DriverText.lines(),
+      address: ["://"],
+      row: Rows.starts(),
+      line: DriverText.lines(),
       digit: ~w(0 1 2 3 4 5 6 7 8 9)
-    ]
+    ] ++ StatementShape.words()
   end
 
-  # the word in every combination of upper and lower case
-  defp casings(""), do: [""]
+  @doc "The word in every combination of upper and lower case."
+  @spec casings(String.t()) :: [String.t()]
+  def casings(""), do: [""]
 
-  defp casings(<<c, rest::binary>>),
+  def casings(<<c, rest::binary>>),
     do: for(tail <- casings(rest), first <- [c, c - 32], do: <<first>> <> tail)
 end

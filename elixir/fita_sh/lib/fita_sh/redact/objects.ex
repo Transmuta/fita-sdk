@@ -34,9 +34,15 @@ defmodule FitaSh.Redact.Objects do
   defp spans([], _text, _policy, _past, spans), do: Enum.reverse(spans)
 
   defp spans([{at, size} | rest], text, policy, past, spans) do
+    stop = skip_back(text, at)
+    name_stop = before_binary(stop, text)
+
     with true <- at >= past and byte(text, at + size) not in ~c":=",
-         {first, last, closing} <- name(text, text |> skip_back(at) |> before_binary(text), past),
+         {first, last, closing} <- name(text, name_stop, past),
          start = skip(text, at + size),
+         # after Erlang's name, which only this SDK looks for, any other space too: with it in the value, the value
+         # would go up to the name of the next field
+         start = if(name_stop < stop, do: skip_any(text, start), else: start),
          separator = binary_part(text, at, size),
          # `name:value`, as Go writes a map: with a space after it, it may be prose, and `token://` is a
          # URL
@@ -201,6 +207,11 @@ defmodule FitaSh.Redact.Objects do
   defp slashes?(text, at), do: byte(text, at) == ?/ and byte(text, at + 1) == ?/
 
   defp skip(text, at), do: if(byte(text, at) == ?\s, do: skip(text, at + 1), else: at)
+
+  defp skip_any(text, at) do
+    c = byte(text, at)
+    if (c > 0 and c <= ?\s) or c >= 0x80, do: skip_any(text, at + 1), else: at
+  end
 
   # the byte, or 0 outside the text
   defp byte(text, at) when at >= 0 and at < byte_size(text), do: :binary.at(text, at)

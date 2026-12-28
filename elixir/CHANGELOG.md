@@ -41,11 +41,16 @@ All notable changes to `fita_sh` and `fita_sh_tracing`, which go out together wi
 - Errors go up to 20 at a time: one at a time, a burst was lost when the app ended (`contract/sending.json`).
 - The exposure of a flag goes once per flag, user **and variant**.
 - Flag rules in a shape this SDK doesn't know (a `schema` other than 1) are not used: the last ones it understood stay, with one warning.
-- The address of an outgoing call goes to its span with the path cleaned: a webhook's, a token, an email or an id becomes `[redacted]`. The text between quotes in a query goes as `'?'`.
+- The address of an outgoing call goes to its span with the path cleaned: a webhook's, a token, an email or an id becomes `[redacted]`.
 - A log costs the app the same as before: a text with nothing to hide is read only once.
 
 ### Fixed
 
+- The password in a connection address (`postgres://shop:password@db/shop`) and the values of the row a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`, the lines of Postgres; also SQLite, SQL Server, Oracle, MongoDB, Redis and Prisma) become `[redacted]` in every text, plain logs included, and the rest of the sentence stays. In a breadcrumb it happens before the text is put in one line and cut. No option lets them through (`contract/driver_text.json`).
+- The values written by hand in a statement that a library repeats in its error or in a log (`[SQL: … where email = '…']`, `insert into … values ('…') - …`) become `[redacted]` too, quoted or as a number, wherever the statement is in the text; the statement stays.
+- A secret beside an unusual space (`\u00a0`, `\ufeff`, `\u2028`…) is hidden whole, in every text and in a query. In `token=abc\u0085def`, `def` used to go out: that character, like `\x1c`, no longer ends the value.
+- `fita_sh_tracing`: the values in the query of a database span (`db.query.text`, `db.statement`) become `?`, whatever instrumentation made the span, numbers included (`WHERE id = 7 AND email = 'ana@…'` goes as `WHERE id = ? AND email = ?`). A MongoDB command keeps its fields, and a Redis command only its name and the start of the key (`GET session:?`); a command that isn't one of theirs becomes `?`, also in the span's name and operation. The names, the `$1` and the rest of the query stay, and Ecto's query is only cut after that.
+- `capture_crashes: false` also stops the errors of the processes that crash, which still went out through the `Logger`; the crash stays as a log.
 - `with_user(nil, fun)`, with nobody signed in, runs `fun` with no user, and `identify(nil)` sends nothing.
 - A flag with a rule by cohort no longer counts the exposure before Fita says the user's cohorts.
 - The errors inside a class of Ash go with it, and so do what `Plug.Conn.WrapperError` wraps and the error in a log's field.

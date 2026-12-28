@@ -8,14 +8,15 @@ defmodule FitaSh.Tracing.Otlp do
   The span name, the attributes, the events and the status message go through the main package's
   redaction before becoming OTLP. The address of a call the app makes also loses what can be a secret in its
   path (`contract/breadcrumbs.json`), whoever made the span: a `?token=` in the URL, a CPF in an error message, a credential in an
-  attribute with a secret's name go out as `[redacted]`, as in the logs.
+  attribute with a secret's name go out as `[redacted]`, as in the logs. Before all that, the values in a database's
+  query become `?` (`FitaSh.Tracing.QueryText`).
   """
 
   import FitaSh.Tracing.SpanRecord,
     only: [span: 1, event: 1, scope: 1, status: 1]
 
   alias FitaSh.Bridge
-  alias FitaSh.Tracing.SpanRecord
+  alias FitaSh.Tracing.{QueryText, SpanRecord}
 
   @kinds %{internal: 1, server: 2, client: 3, producer: 4, consumer: 5}
   @status %{unset: 0, ok: 1, error: 2}
@@ -58,6 +59,9 @@ defmodule FitaSh.Tracing.Otlp do
       status: status
     ) = s
 
+    attrs = Map.new(SpanRecord.attributes(attrs), fn {name, value} -> {text(name), value} end)
+    {name, attrs} = QueryText.hide_span(text(name), attrs)
+
     out = %{
       "traceId" => hex(trace_id, 32),
       "spanId" => hex(span_id, 16),
@@ -65,8 +69,7 @@ defmodule FitaSh.Tracing.Otlp do
       "kind" => Map.get(@kinds, kind, 1),
       "startTimeUnixNano" => nanos(start_time),
       "endTimeUnixNano" => nanos(end_time || start_time),
-      "attributes" =>
-        attrs |> SpanRecord.attributes() |> address(kind) |> Map.merge(extra) |> attributes(clean),
+      "attributes" => attrs |> address(kind) |> Map.merge(extra) |> attributes(clean),
       "events" => Enum.map(SpanRecord.events(events), &event_json(&1, clean)),
       "status" => status_json(status, clean)
     }
@@ -98,7 +101,6 @@ defmodule FitaSh.Tracing.Otlp do
   @host ["server.address", "net.peer.name", "http.host"]
 
   defp address(attributes, :client) do
-    attributes = Map.new(attributes, fn {name, value} -> {text(name), value} end)
     full = first(attributes, @full)
     host = first(attributes, @host) || (full && URI.parse(full).host) || ""
 

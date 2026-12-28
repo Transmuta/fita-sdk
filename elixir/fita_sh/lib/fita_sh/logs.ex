@@ -52,22 +52,26 @@ defmodule FitaSh.Logs do
     send_log(config, "warn", 2, Burst.message(n), %{"fita.dropped" => n}, nil)
   end
 
-  # the step is the log's level and message, in one line and without its fields
+  # The step is the log's level and message, in one line and without its fields. What a driver writes in it is hidden
+  # first: in one line and cut, a password would lose the `@` that ends it, and Postgres's lines the break that starts
+  # them, and the redaction before sending would let them through.
   defp crumb(level, message) do
-    %{"category" => "log", "level" => @crumb_levels[level], "message" => line(message)}
+    %{
+      "category" => "log",
+      "level" => @crumb_levels[level],
+      "message" => message |> Redact.driver_text() |> line()
+    }
   end
 
   # one with no line break and that fits is already a line
   defp line(message) when byte_size(message) <= @max_crumb do
-    message = Text.valid(message)
-
     if :binary.match(message, ["\n", "\r", "\t", "  "]) == :nomatch,
       do: String.trim(message),
       else: joined(message)
   end
 
   defp line(message) do
-    line = message |> Text.valid() |> String.slice(0, 4 * @max_crumb) |> joined()
+    line = message |> String.slice(0, 4 * @max_crumb) |> joined()
 
     if String.length(line) > @max_crumb,
       do: String.slice(line, 0, @max_crumb - 1) <> "…",

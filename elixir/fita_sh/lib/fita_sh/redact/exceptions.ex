@@ -9,19 +9,18 @@ defmodule FitaSh.Redact.Exceptions do
       the atoms, the structs) and loses its values, which become `…`. The text of an `{:error, reason}`,
       of a throw and of an exit stays, outside a map: it says what went wrong;
     * **the row and the query** (Postgres's `DETAIL`, MySQL's duplicate entry, the SQL, Ecto's query, struct and
-      parameters) are left out, also when another error quotes the message as text.
+      parameters) are left out. The rest of the text, another error's message included, goes through
+      `FitaSh.Redact.DriverText`.
 
   A field with a sensitive name is hidden before all of this (`FitaSh.Redact.scrub/2`).
   """
 
   alias FitaSh.Redact
-  alias FitaSh.Redact.Search
+  alias FitaSh.Redact.{DriverText, Search}
   alias FitaSh.Text
 
   @hidden "…"
   @max_depth 12
-  # how far the end of the names of a key can be
-  @max_columns 1000
 
   # the exceptions that write a term into the message, and the field with it
   @terms %{
@@ -60,7 +59,7 @@ defmodule FitaSh.Redact.Exceptions do
         _kind, _reason -> Text.describe(clean)
       end
 
-    text |> Text.valid() |> cut(exception) |> without_row()
+    text |> Text.valid() |> cut(exception) |> DriverText.hide()
   end
 
   # ----- the exception, without the values in its fields -----
@@ -109,7 +108,7 @@ defmodule FitaSh.Redact.Exceptions do
          [_ | _] = quotes <-
            :binary.matches(message, "\"", scope: {from, byte_size(message) - from}),
          {to, 1} = List.last(quotes),
-         false <- word?(slice(message, from, to)) do
+         false <- word?(binary_part(message, from, to - from)) do
       %{pg | message: Search.hide(message, [{from, to}])}
     else
       _none -> pg
@@ -214,157 +213,4 @@ defmodule FitaSh.Redact.Exceptions do
   # the sentence stays whole
   defp kept(" a stale struct" <> _rest), do: " a stale struct"
   defp kept(_tail), do: ""
-
-  @doc """
-  The text without the row and the query a database error quotes in it (`Key (email)=(…)`, `Failing row
-  contains (…)`, `Duplicate entry '…'`, `query: …`), however it got there: a log of the library, the message of
-  another error, the state of a process.
-  """
-  @spec without_row(String.t()) :: String.t()
-  def without_row(text) do
-    spans = text |> Search.matches(:row) |> row_spans(text, 0, [])
-    Search.hide(text, spans)
-  end
-
-  defp row_spans([], _text, _past, spans), do: Enum.reverse(spans)
-
-  defp row_spans([{at, size} | rest], text, past, spans) do
-    with true <- at >= past,
-         {from, to} <- row(binary_part(text, at, size), text, at + size) do
-      row_spans(rest, text, to, [{from, to} | spans])
-    else
-      _not_a_row -> row_spans(rest, text, past, spans)
-    end
-  end
-
-  # From the start of the values to the end of the line where they end: a value can have a line break in it, and even
-  # the words that come after the values. Without those words, all that is left.
-  defp row("Key (", text, at) do
-    with {from, 3} <- find(text, at, ")=(", @max_columns),
-         false <- String.contains?(slice(text, at, from), "\n"),
-         # already hidden: a second pass changes nothing
-         false <- String.starts_with?(slice(text, from + 3, byte_size(text)), Redact.redacted()) do
-      case find(text, from, [
-             ") already exists",
-             ") is not present",
-             ") is still ref",
-             ") conflicts"
-           ]) do
-        {to, _size} -> {from + 3, line_end(text, to)}
-        nil -> {from + 3, byte_size(text)}
-      end
-    else
-      _none -> nil
-    end
-  end
-
-  defp row("Failing row" <> _rest, text, at), do: {at, paragraph_end(text, at)}
-  defp row("\n    query: ", text, at), do: {at, paragraph_end(text, at)}
-
-  defp row("Duplicate" <> _rest, text, at) do
-    case find(text, at, "' for key") do
-      {to, _size} -> {at, to}
-      nil -> {at, byte_size(text)}
-    end
-  end
-
-  # `invalid input syntax for type integer: "…"`, and with `inspect`, whose quotes are escaped
-  defp row("invalid input " <> _rest, text, at) do
-    case find(text, at, ": ", 200) do
-      {to, _size} -> quoted(text, to + 2)
-      nil -> nil
-    end
-  end
-
-  defp row("syntax error at or near ", text, at) do
-    with {from, to} <- quoted(text, at),
-         false <- text |> slice(from, to) |> String.trim_trailing("\"") |> word?(),
-         do: {from, to},
-         else: (_none -> nil)
-  end
-
-  defp row(value, text, at)
-       when value in ["time field value out of range: ", "malformed array literal: "],
-       do: quoted(text, at)
-
-  defp row(value, text, at) when value in ["value \"", "value \\\""] do
-    case find(
-           text,
-           at,
-           ["\" is out of range for type", "\\\" is out of range for type"],
-           @max_columns
-         ) do
-      {to, _size} -> {at, to}
-      nil -> nil
-    end
-  end
-
-  # MySQL: `Incorrect integer value: 'x' for column 'age'`
-  defp row("Incorrect ", text, at) do
-    with {from, size} <- find(text, at, " value: '", 40),
-         {to, _size} <- find(text, from + size, ["' for column", "' for function"], @max_columns),
-         do: {from + size, to}
-  end
-
-  defp row("Postgrex expected ", text, at) do
-    with {from, size} <- find(text, at, ", got ", @max_columns) do
-      {to, _size} = find(text, from, ". Please make sure") || {byte_size(text), 0}
-      {from + size, to}
-    end
-  end
-
-  # Ecto: "value `1` for `User.email` in `insert` does not match type :string"
-  defp row("value `", text, at) do
-    with {to, _size} <- find(text, at, ["` for `", "` in `", "` cannot be "], @max_columns),
-         do: {at, to}
-  end
-
-  # the error written with `inspect`: the text goes up to the quote that closes it
-  defp row("}, connection_id: ", text, at) do
-    with {from, size} <- find(text, at, ", query: \"", 60),
-         do: {from + size, quote_end(text, from + size)}
-  end
-
-  defp row("detail: \"", text, at), do: {at, quote_end(text, at)}
-
-  # what comes after these of Ecto (the query, the struct, the parameters) goes until the stacktrace
-  defp row(_tail, text, at) do
-    if String.starts_with?(slice(text, at, byte_size(text)), Redact.redacted()),
-      do: nil,
-      else: {at, elem(find(text, at, "\n    (") || {byte_size(text), 0}, 0)}
-  end
-
-  # from after the opening quote to the one that closes it. In a text that isn't `inspect`'s, the value can have
-  # quotes: it goes until the end of the paragraph.
-  defp quoted(text, at) do
-    case slice(text, at, byte_size(text)) do
-      "\"[redacted]" <> _done -> nil
-      "\\\"[redacted]" <> _done -> nil
-      "\"" <> _value -> {at + 1, paragraph_end(text, at)}
-      "\\\"" <> _value -> {at + 2, quote_end(text, at + 2)}
-      _other -> nil
-    end
-  end
-
-  defp find(text, from, needles, within \\ :infinity) do
-    case :binary.match(text, needles, scope: {from, min(within, byte_size(text) - from)}) do
-      :nomatch -> nil
-      found -> found
-    end
-  end
-
-  defp slice(text, from, to), do: binary_part(text, from, to - from)
-
-  defp line_end(text, at), do: elem(find(text, at, "\n") || {byte_size(text), 0}, 0)
-  defp paragraph_end(text, at), do: elem(find(text, at, "\n\n") || {byte_size(text), 0}, 0)
-
-  defp quote_end(text, at) when at >= byte_size(text), do: byte_size(text)
-
-  defp quote_end(text, at) do
-    case :binary.at(text, at) do
-      ?" -> at
-      ?\\ -> quote_end(text, at + 2)
-      _other -> quote_end(text, at + 1)
-    end
-  end
 end

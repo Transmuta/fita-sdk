@@ -6,15 +6,15 @@ defmodule FitaSh.Tracing.Ecto do
 
   The span is a client one, with the time of the query (the pool queue, the query and the reading of the
   result), the database (`db.system.name`), the table, the operation and the SQL (`db.query.text`), which
-  uses `$1` in place of the values. **The parameters never go**: they are the user's data. Nor does a text
-  the app wrote inside the SQL (`WHERE email = 'ana@…'` goes as `WHERE email = '?'`).
+  uses `$1` in place of the values. **The parameters never go**: they are the user's data. Nor does a value
+  the app wrote inside the SQL (`WHERE email = 'ana@…'` goes as `WHERE email = ?`).
 
   Only inside a trace (a request, a job, a task of a request): a loose query (Oban's, looking for jobs
   every second, or one from an app process with no request) doesn't become a trace with a single span.
   """
 
   alias FitaSh.Fields
-  alias FitaSh.Tracing.Spans
+  alias FitaSh.Tracing.{QueryText, Spans}
 
   @max_query 4096
   @operations ~w(SELECT INSERT UPDATE DELETE WITH BEGIN COMMIT ROLLBACK CREATE ALTER DROP
@@ -83,13 +83,14 @@ defmodule FitaSh.Tracing.Ecto do
     operation = operation(sql)
     source = Spans.present(meta[:source])
     repo = meta[:repo]
+    system = system(repo)
     name = if source, do: "#{operation} #{source}", else: operation
 
     attributes =
       %{
-        "db.system.name" => system(repo),
+        "db.system.name" => system,
         "db.operation.name" => operation,
-        "db.query.text" => sql |> String.slice(0, @max_query) |> without_texts()
+        "db.query.text" => sql |> QueryText.hide(system) |> String.slice(0, @max_query)
       }
       |> Fields.put_if("db.collection.name", source)
       |> Fields.put_if("ecto.repo", if(repo != nil and is_atom(repo), do: inspect(repo)))
@@ -102,18 +103,6 @@ defmodule FitaSh.Tracing.Ecto do
     with {:error, error} <- meta[:result], do: Spans.error(span, :error, error)
     :otel_span.end_span(span)
   end
-
-  # each piece between quotes; with a quote escaped by a backslash, where one ends isn't known
-  defp without_texts(sql) do
-    case :binary.split(sql, "'", [:global]) do
-      [_no_text] -> sql
-      [before | rest] -> if sql =~ "\\'", do: before <> "'?'", else: hide([before | rest])
-    end
-  end
-
-  defp hide([outside, _text | rest]), do: outside <> "'?'" <> hide(rest)
-  defp hide([outside]), do: outside
-  defp hide([]), do: ""
 
   defp operation(sql) do
     word =

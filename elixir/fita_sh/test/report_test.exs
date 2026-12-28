@@ -45,7 +45,7 @@ defmodule FitaSh.ReportTest do
        %{
          fake: fake
        } do
-    start(fake)
+    start(fake, capture_crashes: true)
     level = :logger.get_primary_config().level
     :logger.update_primary_config(%{level: :debug})
 
@@ -129,7 +129,7 @@ defmodule FitaSh.ReportTest do
        %{
          fake: fake
        } do
-    start(fake)
+    start(fake, capture_crashes: true)
     error = %RuntimeError{message: "in the request"}
     stack = [{__MODULE__, :request, 0, [file: ~c"x.ex", line: 1]}]
     me = self()

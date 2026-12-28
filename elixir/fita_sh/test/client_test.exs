@@ -217,6 +217,19 @@ defmodule FitaSh.ClientTest do
       assert value["value"] == "crashed on its own"
       assert value["mechanism"] == %{"type" => "onuncaughtexception", "handled" => false}
     end
+
+    test "with capture_crashes: false, a process that crashes is only a log", %{fake: fake} do
+      start(fake, capture_crashes: false)
+
+      {:ok, pid} = Task.start(fn -> raise ArgumentError, "crashed on its own" end)
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1000
+
+      [request | _] = FakeFita.wait(fake, "/v1/logs")
+      assert request.body =~ "crashed on its own"
+      assert FitaSh.flush(2000)
+      assert FakeFita.requests(fake, "/api/1/envelope/") == []
+    end
   end
 
   describe "flags" do

@@ -56,6 +56,10 @@ defmodule FitaSh.Bridge do
     end
   end
 
+  @doc "How many bytes the space at the start of the text has, in any script, or 0."
+  @spec space(String.t()) :: 0..3
+  defdelegate space(text), to: Redact.Search
+
   @doc "The spans already in OTLP (one `resourceSpans`), through the SDK's queue."
   @spec send_spans(map()) :: :ok | :not_running
   def send_spans(resource_spans) do

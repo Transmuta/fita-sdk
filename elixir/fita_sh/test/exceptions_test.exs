@@ -3,7 +3,7 @@ defmodule FitaSh.ExceptionsTest do
   use ExUnit.Case, async: true
 
   alias FitaSh.{Errors, Redact}
-  alias FitaSh.Redact.Exceptions
+  alias FitaSh.Redact.DriverText
 
   defmodule User do
     defstruct [:id, :email, :address]
@@ -99,10 +99,11 @@ defmodule FitaSh.ExceptionsTest do
     test "the row a library quotes as text is left out, and the rest stays" do
       cases = [
         {"ERROR 23505 (unique_violation) #{@unique}\n\n    table: users\n\n#{@detail}\nafter",
-         "Key (email)=([redacted]\nafter"},
-        {"Key (a, b)=(1, x\ny) is not present in table \"t\".", "Key (a, b)=([redacted]"},
+         "Key (email)=([redacted]) already exists.\nafter"},
+        {"Key (a, b)=(1, x\ny) is not present in table \"t\".",
+         "Key (a, b)=([redacted]) is not present in table"},
         {"no\nFailing row contains (7, ana@example.com, null).\n\nend",
-         "no\nFailing row contains ([redacted]\n\nend"},
+         "no\nFailing row contains ([redacted]).\n\nend"},
         {"(1062) Duplicate entry 'ana@example.com' for key 'users.email'",
          "(1062) Duplicate entry '[redacted]' for key 'users.email'"},
         {"x\n\n    query: INSERT INTO t VALUES ('ana@example.com')\n\nhint",
@@ -110,12 +111,14 @@ defmodule FitaSh.ExceptionsTest do
         {~S|%{code: :unique_violation, detail: "Key (email)=(ana\"@example.com) already", table: "users"}|,
          ~s|%{code: :unique_violation, detail: "[redacted]", table: "users"}|},
         {~s|(invalid_text_representation) invalid input syntax for type integer: "ana's "x""\n\n    query: SELECT 'ana'|,
-         ~s|for type integer: "[redacted]\n\n    query: [redacted]|},
+         ~s|for type integer: "[redacted]"\n\n    query: [redacted]|},
         {~S|%{message: "invalid input syntax for type uuid: \"ana\"", position: "8"}|,
-         ~S|uuid: \"[redacted]", position: "8"}|},
+         ~S|uuid: \"[redacted]"}|},
         {~s|invalid input value for enum status: "ana"|, ~s|enum status: "[redacted]|},
         {~s|date/time field value out of range: "ana 30/02"|, ~s|out of range: "[redacted]|},
         {~s|malformed array literal: "ana"|, ~s|literal: "[redacted]|},
+        # the redaction's search for fields would hide this one too, for its `token:`
+        {~s|unrecognized token: "'ana"|, ~s|unrecognized token: "[redacted]"|},
         {~s|value "ana9" is out of range for type integer|, ~s|value "[redacted]" is out of range|},
         {~s|syntax error at or near "'ana'"|, ~s|at or near "[redacted]|},
         {~s|syntax error at or near "FROM"|, ~s|syntax error at or near "FROM"|},
@@ -134,10 +137,10 @@ defmodule FitaSh.ExceptionsTest do
       ]
 
       for {text, expected} <- cases do
-        clean = Exceptions.without_row(text)
+        clean = DriverText.hide(text)
         assert clean =~ expected
         refute clean =~ "ana"
-        assert Exceptions.without_row(clean) == clean
+        assert DriverText.hide(clean) == clean
         assert message(%RuntimeError{message: text}) =~ expected
       end
     end
@@ -145,27 +148,85 @@ defmodule FitaSh.ExceptionsTest do
     test "Ecto's query goes until the stacktrace, or the end" do
       query = "but got 2 in query:\n\nfrom u in U,\n  where: u.email == ^\"ana\"\n"
 
-      assert Exceptions.without_row(query <> "\n    (ecto 3.15.0) lib/x.ex") ==
+      assert DriverText.hide(query <> "\n    (ecto 3.15.0) lib/x.ex") ==
                "but got 2 in query:\n[redacted]\n    (ecto 3.15.0) lib/x.ex"
 
       assert Redact.text(query) == "but got 2 in query:\n[redacted]"
       assert message(%RuntimeError{message: query}) == "but got 2"
     end
 
+    test "the same in an error written with `inspect`, up to the end of its message" do
+      for tail <- [" in query:\n", " a stale struct:\n", "\n\nParams\n", "\n\nApplied changes\n"] do
+        text = inspect(%RuntimeError{message: "none#{tail}\nwhere: u.email == ^\"ana\""}) <> " end"
+        assert DriverText.hide(text) == inspect_head(tail) <> "[redacted]\"} end"
+      end
+
+      assert DriverText.hide(~S|%Ecto.Query.CastError{type: :id, value: "ana", message: "no"}|) ==
+               ~S|%Ecto.Query.CastError{type: :id, value: [redacted], message: "no"}|
+
+      assert DriverText.hide(
+               ~S|%Ecto.CastError{message: "cannot cast \"ana\" to :id", type: :id, value: "ana"} x|
+             ) ==
+               ~S|%Ecto.CastError{message: "cannot cast \"[redacted]\" to :id", type: :id, value: [redacted]} x|
+    end
+
+    test "what Postgres says in its detail, which Postgrex writes with no label" do
+      for {start, value, tail} <- [
+            {"Token \"", "ana@x", "\" is invalid."},
+            {"Expected JSON value, but found \"", "ana", "\"."},
+            {"Expected \":\", but found \"", "ana", "\"."},
+            {~S|Expected "," or "}", but found "|, "ana", "\"."},
+            {~S|Expected "," or "]", but found "|, "ana", "\"."},
+            {"Expected string, but found \"", "7", "\"."},
+            {"Expected end of input, but found \"", "ana", "\"."},
+            {"Partition key of the failing row contains (born, name) = (", "7, ana", ")."}
+          ] do
+        text = "ERROR 22P02 (code) no\n\n" <> start
+        assert DriverText.hide(text <> value <> tail) == text <> "[redacted]" <> tail
+      end
+    end
+
+    defp inspect_head(tail),
+      do: "%RuntimeError{message: \"none" <> String.replace(tail, "\n", "\\n")
+
     test "the search for a row costs what the text costs" do
       for text <- [
             String.duplicate("Key (", 20_000),
             String.duplicate("detail: \"", 10_000),
             String.duplicate("Duplicate entry '", 6_000),
+            String.duplicate("value \\\"", 4_000),
+            String.duplicate(" near '", 40_000),
+            String.duplicate("a://b:c@", 4_000),
+            String.duplicate("a://b:1:", 4_000),
+            String.duplicate(" at or near \"FROM", 2_000),
+            String.duplicate(" at or near \"", 3_000),
+            String.duplicate("Failing row contains (", 1_500) <> String.duplicate(")", 20_000),
+            "insert into t values (" <> String.duplicate("'", 30_000) <> " - x",
+            String.duplicate("\nLINE 1: )=([redacted]", 1_500),
             String.duplicate("Key (a)=(", 10_000),
-            String.duplicate("value \"", 4_000),
+            String.duplicate(")=(", 10_000),
+            String.duplicate("\n (a)=()", 5_000),
+            String.duplicate("column \"a", 5_000),
+            String.duplicate("column \"a\" does not exist", 1_500),
+            String.duplicate("a://b:c ", 4_000) <> "@",
+            "[SQL: " <> String.duplicate("'a'", 10_000),
+            String.duplicate("\\nDETAIL:  x", 2_900),
+            String.duplicate("value \"", 40_000),
             String.duplicate("value `", 4_000),
             String.duplicate("Postgrex expected , got ", 4_000),
             String.duplicate("invalid input syntax for x: \"", 3_000),
-            String.duplicate(" in query:\n", 8_000)
+            String.duplicate(" in query:\n", 8_000),
+            String.duplicate(" in query:\\n", 8_000),
+            String.duplicate("Token \"", 12_000),
+            String.duplicate("CastError{type: , value: ", 4_000),
+            String.duplicate("CastError{message: , value: ", 4_000),
+            String.duplicate("Partition key of the failing row contains (", 2_000)
           ] do
-        {us, _text} = :timer.tc(fn -> Exceptions.without_row(text) end)
-        assert us < 200_000, "#{us} us"
+        # the best of three, for a busy machine
+        us =
+          for(_ <- 1..3, do: elem(:timer.tc(fn -> DriverText.hide(text) end), 0)) |> Enum.min()
+
+        assert us < 200_000, "#{String.slice(text, 0, 20)}: #{us} us"
       end
     end
   end

@@ -5,7 +5,7 @@ defmodule FitaSh.LoggerHandlerTest do
   alias FitaSh.LoggerHandler
 
   setup %{fake: fake} do
-    start(fake, env: "staging")
+    start(fake, env: "staging", capture_crashes: true)
     :ok
   end
 

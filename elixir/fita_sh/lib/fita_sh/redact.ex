@@ -6,7 +6,8 @@ defmodule FitaSh.Redact do
     * **credentials**: password, secret, token, API key, private key, credential, `authorization`, cookie and
       CSRF, anywhere in the field name, and in text the token after a `Bearer`, a JWT, the value of a parameter
       with a secret's name (`?token=…`) and the field with a hidden name of an object the app turned into text
-      (`"login \#{inspect(body)}"`). The `Bearer` and the JWT have no option that releases them;
+      (`"login \#{inspect(body)}"`), the password in a connection address and the values of the row a database
+      quotes in its error. The `Bearer`, the JWT and these last two have no option that releases them;
     * **personal data**: CPF, CNPJ, card and CVV, as a whole word of the field name and by the format in any
       text (a card that passes Luhn, a CPF and a CNPJ with the right check digits, not counting digits that are
       all the same). `patterns: false` turns off the search by format.
@@ -26,7 +27,7 @@ defmodule FitaSh.Redact do
   """
 
   alias FitaSh.{Errors, Text}
-  alias FitaSh.Redact.{Credentials, Documents, Exceptions, Names, Objects, Search}
+  alias FitaSh.Redact.{Credentials, Documents, DriverText, Exceptions, Names, Objects, Search}
 
   @redacted "[redacted]"
   @max_string 32_768
@@ -127,10 +128,11 @@ defmodule FitaSh.Redact do
   end
 
   @doc """
-  The text without credentials (`FitaSh.Redact.Credentials`) and without the value of the hidden fields of
-  an object (`FitaSh.Redact.Objects`), and without cards, CPF and CNPJ, when `patterns` is on
-  (`FitaSh.Redact.Documents`). The order matters: a document replaced in the middle of a JWT would break
-  it apart, and in `authorization:Bearer abc` the field only goes as far as the space.
+  The text without what a driver writes (`FitaSh.Redact.DriverText`), without credentials
+  (`FitaSh.Redact.Credentials`) and without the value of the hidden fields of an object
+  (`FitaSh.Redact.Objects`), and without cards, CPF and CNPJ, when `patterns` is on (`FitaSh.Redact.Documents`).
+  The order matters: a document replaced in the middle of a JWT would break it apart, and in `authorization:Bearer
+  abc` the field only goes as far as the space.
 
   **The cost is linear in the size of the text.** The text comes from outside: the URL of a request
   reaches the log with whatever the caller wrote.
@@ -142,13 +144,14 @@ defmodule FitaSh.Redact do
   @spec text(String.t(), t()) :: String.t()
   def text(value, policy \\ policy()) when is_binary(value),
     do:
-      if(byte_size(value) <= @max_plain and plain?(value, 0) and not Search.has?(value, :token),
+      if(byte_size(value) <= @max_plain and plain?(value, 0) and not Search.has?(value, :unplain),
         do: value,
         else: search(value, policy)
       )
 
   # Most texts (a field's name, a service, `order paid`) have nothing any of the searches starts from: no quote,
-  # separator or bracket, fewer digits than a document. One walk instead of nine.
+  # separator or bracket, fewer digits than a document. One walk instead of nine. The words that start one with none
+  # of these are looked for apart (`:unplain`).
   defp plain?(<<c, rest::binary>>, digits)
        when c in ?a..?z or c in ?A..?Z or c in [?\s, ?_, ?-, ?., ?/],
        do: plain?(rest, digits)
@@ -160,11 +163,15 @@ defmodule FitaSh.Redact do
   defp plain?(_rest, _digits), do: false
 
   defp search(value, policy) do
-    out = value |> Text.valid() |> truncate() |> Exceptions.without_row()
-    out = out |> Credentials.tokens() |> Objects.hide(policy)
+    out = driver_text(value)
+    out = out |> Credentials.tokens() |> Objects.hide(policy) |> Credentials.spaced_tokens()
     out = if policy.patterns, do: Documents.hide(out), else: out
     Credentials.params(out, policy)
   end
+
+  @doc "The first step of `text/2`: the text in the size it goes out with, without what a driver writes in it."
+  @spec driver_text(String.t()) :: String.t()
+  def driver_text(value), do: value |> Text.valid() |> truncate() |> DriverText.hide()
 
   defp truncate(value) when byte_size(value) <= @max_string, do: value
 

@@ -87,9 +87,11 @@ defmodule FitaSh.LoggerHandler do
   defp skip?(%{fita_sh: true}), do: true
   defp skip?(_meta), do: false
 
-  # a process crash is an error too, besides the log
+  # a process crash is an error too, besides the log; `capture_crashes: false` leaves only the log
   defp capture_crash(%{crash_reason: reason}) do
-    with {error, stack} <- Errors.from_exit(reason), do: Capture.automatic(error, %{}, stack)
+    with %{capture_crashes: true} <- Client.config(),
+         {error, stack} <- Errors.from_exit(reason),
+         do: Capture.automatic(error, %{}, stack)
   end
 
   defp capture_crash(_meta), do: :ok
