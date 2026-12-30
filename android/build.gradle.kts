@@ -156,7 +156,7 @@ if (providers.gradleProperty("coverage").isPresent) {
         "sh.fita.android.okhttp" to "0.94",
         "sh.fita.android.timber" to "0.93",
     )
-    val packages = listOf("fita-android", "fita-android-androidx", "fita-android-ndk", "fita-android-okhttp", "fita-android-timber")
+    val packages = listOf("fita-android", "fita-android-androidx", "fita-android-ndk", "fita-android-okhttp", "fita-android-replay", "fita-android-timber")
         .filter { findProject(":$it") != null } // -ndk is left out without the NDK
 
     fun JacocoReportBase.measured() {
@@ -187,6 +187,17 @@ if (providers.gradleProperty("coverage").isPresent) {
                         counter = "LINE"
                         minimum = floor.toBigDecimal()
                     }
+                }
+            }
+            // What decides what is recorded, and what a block tells, runs here. The rest of the package only exists with a
+            // real screen, and is tested on the emulator (e2e/android.sh replay).
+            rule {
+                element = "CLASS"
+                includes = listOf("Area", "Block", "Events", "Inbox", "Keypads", "Lines", "Pace", "Palette", "Recorder", "Scene", "Wanted")
+                    .map { "sh.fita.android.replay.$it" }
+                limit {
+                    counter = "LINE"
+                    minimum = "0.95".toBigDecimal()
                 }
             }
         }

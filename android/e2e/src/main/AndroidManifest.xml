@@ -7,7 +7,10 @@
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/network">
         <activity android:name=".CheckoutActivity" android:exported="false" />
+        <!-- opened from outside by e2e/android.sh starts -->
+        <activity android:name=".LaunchActivity" android:exported="true" />
         <activity android:name=".ShopActivity" android:exported="false" />
+        <activity android:name=".ReplayActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name=".ShopActivity$SearchActivity" android:exported="false" />
     </application>
     <instrumentation

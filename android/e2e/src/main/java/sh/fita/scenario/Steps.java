@@ -18,13 +18,17 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import androidx.fragment.app.DialogFragment;
 import com.shop.checkout.Native;
 import com.shop.checkout.Payment;
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -34,6 +38,7 @@ import sh.fita.android.FitaOptions;
 import sh.fita.android.androidx.FitaScreens;
 import sh.fita.android.ndk.FitaNdk;
 import sh.fita.android.okhttp.FitaInterceptor;
+import sh.fita.android.replay.FitaReplay;
 import sh.fita.android.timber.FitaTree;
 import timber.log.Timber;
 
@@ -111,6 +116,15 @@ public class Steps extends Instrumentation {
                     break;
                 case "screens":
                     screens();
+                    break;
+                case "traces":
+                    traces();
+                    break;
+                case "traces-offline":
+                    tracesOffline();
+                    break;
+                case "replay":
+                    replay();
                     break;
                 case "flags-arrive":
                     flagsArrive();
@@ -325,6 +339,95 @@ public class Steps extends Instrumentation {
         }
     }
 
+    /** The device's traces: how long the screens took, and the requests, with why each one had no answer. */
+    private void traces() throws Exception {
+        try (FakeFita fita = new FakeFita(); ServerSocket plain = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+            args.putString("host", fita.host());
+            init();
+            ShopActivity shop = open(ShopActivity.class); // the first one: no screen to come from
+            Bundle order = new Bundle();
+            order.putString("id", "88231");
+            onMain(() -> shop.nav().navigate(R.id.order, order));
+            onMain(() -> shop.nav().navigate(R.id.coupon)); // a dialog
+            onMain(() -> shop.nav().popBackStack());
+            Activity checkout = open(CheckoutActivity.class);
+            SystemClock.sleep(300);
+            onMain(checkout::finish); // back to one that was there
+            ShopActivity.SearchActivity search = open(ShopActivity.SearchActivity.class);
+            onMain(search::results);
+
+            OkHttpClient http = new OkHttpClient.Builder().addInterceptor(new FitaInterceptor("127.0.0.1")).build();
+            call(http, fita.host() + "/shop/orders?token=qwerty");
+            call(http, "https://no-such.example/dns");
+            // what answers is not TLS
+            Thread server = new Thread(() -> {
+                try (Socket s = plain.accept()) {
+                    s.getOutputStream().write("this is no TLS\r\n".getBytes(StandardCharsets.UTF_8));
+                    s.getOutputStream().flush();
+                    SystemClock.sleep(200);
+                } catch (IOException e) {
+                    // the check below fails
+                }
+            });
+            server.start();
+            call(http.newBuilder().retryOnConnectionFailure(false).build(), "https://127.0.0.1:" + plain.getLocalPort() + "/tls");
+            server.join(5000);
+            plain.close();
+            call(http, "http://127.0.0.1:" + plain.getLocalPort() + "/gone");
+            try (ServerSocket mute = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+                String slow = "http://127.0.0.1:" + mute.getLocalPort();
+                call(http.newBuilder().readTimeout(300, TimeUnit.MILLISECONDS).build(), slow + "/slow");
+                Call given = http.newCall(new Request.Builder().url(slow + "/given-up").build());
+                new Handler(Looper.getMainLooper()).postDelayed(given::cancel, 300);
+                try (Response r = given.execute()) {
+                    expect("the call was canceled", false);
+                } catch (IOException e) {
+                    // what the check below is about
+                }
+            }
+            expect("close(10000): true", Fita.close(10000));
+
+            List<String> screens = new ArrayList<>();
+            List<String> requests = new ArrayList<>();
+            boolean sane = true;
+            for (JSONObject span : fita.spans()) {
+                long ms = FakeFita.millis(span);
+                if (FakeFita.attribute(span, "fita.action").equals("screen")) {
+                    screens.add(FakeFita.attribute(span, "fita.page"));
+                    log.append("  ").append(span.getString("name")).append(' ').append(ms).append(" ms\n");
+                    sane &= ms > 0 && ms < 5000;
+                } else {
+                    requests.add(span.getString("name") + " " + FakeFita.attribute(span, "http.response.status_code") + FakeFita.attribute(span, "error.type"));
+                }
+            }
+            expect("the screens that were drawn: " + screens, Arrays.asList("/orders/{id}", "/checkout", "/search", "/search-result").equals(screens));
+            expect("each one in a time that makes sense", sane);
+            expect("the requests: " + requests, Arrays.asList("GET /shop/orders 200", "GET /dns dns", "GET /tls tls", "GET /gone network",
+                    "GET /slow timeout", "GET /given-up abort").equals(requests));
+            expect("nothing personal left", !fita.all().contains("/88231") && !fita.all().contains("qwerty"));
+        }
+    }
+
+    /** In airplane mode. */
+    private void tracesOffline() throws Exception {
+        try (FakeFita fita = new FakeFita()) {
+            args.putString("host", fita.host());
+            init();
+            call(new OkHttpClient.Builder().addInterceptor(new FitaInterceptor()).build(), "https://no-such.example/plane");
+            expect("close(10000): true", Fita.close(10000));
+            List<JSONObject> spans = fita.spans();
+            expect("one request, and the kind is offline", spans.size() == 1 && FakeFita.attribute(spans.get(0), "error.type").equals("offline"));
+        }
+    }
+
+    private static void call(OkHttpClient http, String url) {
+        try (Response r = http.newCall(new Request.Builder().url(url).build()).execute()) {
+            r.body().string();
+        } catch (IOException e) {
+            // the span says why
+        }
+    }
+
     /** The flags arrive, and the process dies at that moment. */
     private void flagsArrive() throws Exception {
         try (FakeFita fita = new FakeFita()) {
@@ -379,6 +482,18 @@ public class Steps extends Instrumentation {
         else new Handler(Looper.getMainLooper()).post(() -> Native.charge(last));
         Thread.sleep(30_000);
         expect("the app did not close with the native crash", false);
+    }
+
+    /** The session recording: nothing that is on the screen can be read in what leaves. */
+    private void replay() throws Exception {
+        try (FakeFita fita = new FakeFita()) {
+            args.putString("host", fita.host());
+            // the screens are named one by one, by the steps
+            runOnMainSync(() -> Fita.init(getTargetContext(), new FitaOptions().key(args.getString("key")).host(fita.host()).screens(false)));
+            FitaReplay.ignoreScreens("/pin*");
+            expect("the session recording is on", FitaReplay.install(getTargetContext()));
+            new ReplaySteps(this, fita, this::expect).run();
+        }
     }
 
     /** The contract (the files in contract/, inside the APK) on real Android. */

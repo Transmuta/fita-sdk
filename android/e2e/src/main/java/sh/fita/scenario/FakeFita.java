@@ -20,6 +20,8 @@ import org.json.JSONObject;
 final class FakeFita implements AutoCloseable {
     private final ServerSocket server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
     private final List<String> events = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> traces = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> recording = Collections.synchronizedList(new ArrayList<>());
 
     FakeFita() throws IOException {
         Thread t = new Thread(() -> {
@@ -53,9 +55,43 @@ final class FakeFita implements AutoCloseable {
         return out;
     }
 
+    /** The spans of the device's traces, in order: each one's name, with its attributes inside. */
+    List<JSONObject> spans() throws JSONException {
+        List<JSONObject> out = new ArrayList<>();
+        for (String body : new ArrayList<>(traces)) {
+            JSONArray spans = new JSONObject(body).getJSONArray("resourceSpans").getJSONObject(0)
+                    .getJSONArray("scopeSpans").getJSONObject(0).getJSONArray("spans");
+            for (int i = 0; i < spans.length(); i++) out.add(spans.getJSONObject(i));
+        }
+        return out;
+    }
+
+    /** The chunks of the session recording, in order. */
+    List<JSONObject> recording() throws JSONException {
+        List<JSONObject> out = new ArrayList<>();
+        for (String body : new ArrayList<>(recording)) out.add(new JSONObject(body));
+        return out;
+    }
+
+    static String attribute(JSONObject span, String key) throws JSONException {
+        JSONArray all = span.getJSONArray("attributes");
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject a = all.getJSONObject(i);
+            if (key.equals(a.getString("key"))) {
+                JSONObject value = a.getJSONObject("value");
+                return value.getString(value.keys().next());
+            }
+        }
+        return "";
+    }
+
+    static long millis(JSONObject span) throws JSONException {
+        return (Long.parseLong(span.getString("endTimeUnixNano")) - Long.parseLong(span.getString("startTimeUnixNano"))) / 1_000_000;
+    }
+
     /** Everything that arrived about what the user did. */
     String all() {
-        return events.toString();
+        return events.toString() + traces;
     }
 
     private void answer(Socket s) {
@@ -72,11 +108,16 @@ final class FakeFita implements AutoCloseable {
             int length = at < 0 ? 0 : Integer.parseInt(lower.substring(at + 15, lower.indexOf('\r', at)).trim());
             byte[] body = new byte[length];
             for (int n = 0; n < length; ) n += Math.max(0, in.read(body, n, length - n));
-            if (head.contains("/v1/events")) events.add(lower.contains("content-encoding: gzip") ? unzip(body) : new String(body, StandardCharsets.UTF_8));
+            String text = lower.contains("content-encoding: gzip") ? unzip(body) : new String(body, StandardCharsets.UTF_8);
+            if (head.contains("/v1/events")) events.add(text);
+            if (head.contains("/v1/traces")) traces.add(text);
+            if (head.contains("/v1/replay")) recording.add(text);
             // many flags, so that writing them takes a while
             StringBuilder flags = new StringBuilder("{\"flags\":{\"new-checkout\":{\"variant\":\"on\"}");
             for (int i = 0; i < 1000; i++) flags.append(",\"f").append(i).append("\":{\"variant\":\"on\"}");
-            byte[] out = (head.contains("/v1/flags") ? flags.append("}}").toString() : "{}").getBytes(StandardCharsets.UTF_8);
+            String answer = head.contains("/v1/flags") ? flags.append("}}").toString()
+                    : head.contains("/v1/app") ? "{\"traces\":{\"sample_rate\":1},\"replay\":{\"enabled\":true,\"sample_rate\":1,\"on_error\":1}}" : "{}";
+            byte[] out = answer.getBytes(StandardCharsets.UTF_8);
             socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: " + out.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             socket.getOutputStream().write(out);
         } catch (IOException e) {

@@ -1,6 +1,6 @@
 // The Fita SDK for Android: the main package (sh.fita:fita-android), with no dependencies, the integrations
 // with the app's libraries, each in its own artifact (sh.fita:fita-android-timber,
-// sh.fita:fita-android-okhttp and sh.fita:fita-android-androidx), and the native crash (sh.fita:fita-android-ndk). e2e is the end-to-end test
+// sh.fita:fita-android-okhttp and sh.fita:fita-android-androidx), the session recording (sh.fita:fita-android-replay), and the native crash (sh.fita:fita-android-ndk). e2e is the end-to-end test
 // app, which is not published. The Gradle plugin is a separate build (gradle-plugin/), included here.
 pluginManagement {
     // Fita's Gradle plugin (sh.fita.android), which the end-to-end test app applies
@@ -23,7 +23,7 @@ pluginManagement {
 
 rootProject.name = "fita-android"
 
-include("fita-android", "fita-android-timber", "fita-android-okhttp", "fita-android-androidx")
+include("fita-android", "fita-android-timber", "fita-android-okhttp", "fita-android-androidx", "fita-android-replay")
 
 // The native crash and the end-to-end test app have C code. Without the NDK on this machine (the build of the
 // Flutter SDK and of the React Native one, which only use fita-android), they are left out, instead of stopping
