@@ -27,7 +27,7 @@ FILES = {
     "dotnet": ["dotnet/CHANGELOG.md"],
     "java": ["java/CHANGELOG.md"],
     "android": ["android/CHANGELOG.md"],
-    "flutter": ["flutter/fita_sh/CHANGELOG.md", "flutter/fita_sh_logging/CHANGELOG.md"],
+    "flutter": ["flutter/fita_sh/CHANGELOG.md", "flutter/fita_sh_logging/CHANGELOG.md", "flutter/fita_sh_replay/CHANGELOG.md"],
     "php": ["php/CHANGELOG.md"],
     "go": ["go/CHANGELOG.md"],
     "swift": ["swift/CHANGELOG.md"],

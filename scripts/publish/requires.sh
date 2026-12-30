@@ -29,4 +29,15 @@ curl -fsSI -o /dev/null "https://repo1.maven.org/maven2/sh/fita/fita-android/$an
 	{ echo "::error::publish sh.fita:fita-android $android first (Maven Central)"; exit 1; }
 git ls-remote --exit-code --tags https://github.com/Transmuta/fita-swift.git "refs/tags/$swift" >/dev/null ||
 	{ echo "::error::publish fita-swift $swift first"; exit 1; }
+if [ "$1" = react-native ]; then
+	replay="$(grep -oE 'sh\.fita:fita-android-replay:[0-9.]+' js/packages/react-native-replay/android/build.gradle | cut -d: -f3)"
+	curl -fsSI -o /dev/null "https://repo1.maven.org/maven2/sh/fita/fita-android-replay/$replay/fita-android-replay-$replay.pom" ||
+		{ echo "::error::publish sh.fita:fita-android-replay $replay first (Maven Central)"; exit 1; }
+	# both podspecs ask for the same Swift package, and CocoaPods only keeps what the first one says
+	[ "$(grep -oE 'minimumVersion: "[0-9.]+"' js/packages/react-native-replay/FitaReactNativeReplay.podspec | cut -d'"' -f2)" = "$swift" ] ||
+		{ echo "::error::the two podspecs ask for different versions of fita-swift"; exit 1; }
+	# the recording is a product of the package only from the version after 0.1.0 on
+	curl -fsS "https://raw.githubusercontent.com/Transmuta/fita-swift/$swift/Package.swift" | grep '"FitaReplay"' >/dev/null ||
+		{ echo "::error::fita-swift $swift has no FitaReplay: raise minimumVersion in the two podspecs"; exit 1; }
+fi
 echo "published: fita-android $android and fita-swift $swift"
