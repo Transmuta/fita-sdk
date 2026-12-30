@@ -15,7 +15,8 @@ internal static partial class Redact
     // A value that was found: where it starts, and what ends it when it is loose.
     private readonly record struct FieldValue(int Start, string Stop);
 
-    private static string HideFields(string text, Policy policy)
+    // The text with the value of each field with a secret name covered, or, with no cover, hidden.
+    private static string HideFields(string text, Policy policy, Func<string, string>? cover)
     {
         StringBuilder? output = null;
         var from = 0;
@@ -36,7 +37,7 @@ internal static partial class Redact
             var (end, hidden) = HideValue(text, value, name, policy);
             if (end == value.Start) continue;
             output ??= new StringBuilder(text.Length);
-            output.Append(text, from, value.Start - from).Append(hidden);
+            output.Append(text, from, value.Start - from).Append(cover is null ? hidden : cover(text[value.Start..end]));
             from = i = end;
         }
         return output is null ? text : output.Append(text, from, text.Length - from).ToString();
@@ -71,10 +72,10 @@ internal static partial class Redact
         if (value == text.Length) return null;
         if (bracket) return new(value, "\r\n");
         // name:value stuck together is how Go writes a map; name://, a URL
-        var glued = colon && value == at && string.CompareOrdinal(text, value, "//", 0, 2) != 0;
+        var glued = colon && text[at] != ' ' && string.CompareOrdinal(text, value, "//", 0, 2) != 0;
         if (quoted || glued) return new(value, ",}] \r\n");
-        var opened = OpensField(before) || (before == ' ' && start >= 2 && OpensField(text[start - 2]));
-        return opened || QuoteAt(text, value) >= 0 ? new(value, ",}])\r\n") : null;
+        var opened = OpensField(before) || (start >= 2 && Spaces.Contains(before) && OpensField(text[start - 2]));
+        return opened || QuoteAt(text, value) >= 0 ? new(value, Phrase) : null;
     }
 
     // Where the value ends and what goes in its place; it ends where it starts when it cannot be a secret
@@ -91,9 +92,7 @@ internal static partial class Redact
             return close < 0 ? (text.Length, mark + Redacted) : (close, mark + Redacted + mark);
         }
         if (text[start] is '{' or '[') return (ClosingBracket(text, start), Redacted);
-        var length = text.AsSpan(start).IndexOfAny(value.Stop);
-        var end = length < 0 ? text.Length : start + length;
-        while (end > start && text[end - 1] == ' ') end--;
+        var end = EndOfBare(text, start, value.Stop);
         return (policy.IsSecretField(name, text.AsSpan(start, end - start)) ? end : start, Redacted);
     }
 
@@ -102,10 +101,43 @@ internal static partial class Redact
     // What comes before the name of a field.
     private static bool OpensField(char c) => c is '{' or '[' or '(' or ',';
 
+    /// <summary>The spaces inside a line: the ones of the keyboard and the ones a text gets from a page, a document or a
+    /// phone (<c>contract/redact.json</c>, <c>spaces</c>). Written out: .NET's own may be others.</summary>
+    internal static readonly System.Buffers.SearchValues<char> Spaces =
+        System.Buffers.SearchValues.Create(" \t\v\f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff");
+
+    // the same, for an expression
+    internal const string AnySpace = @" \t\v\f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
     private static int SkipBlanks(string text, int i)
     {
-        while (i < text.Length && text[i] == ' ') i++;
+        while (i < text.Length && Spaces.Contains(text[i])) i++;
         return i;
+    }
+
+    /// <summary>Where the value of a field that starts at <c>start</c> ends, whatever it is: quoted, a list, an object or
+    /// bare.</summary>
+    internal static int EndOfValue(string text, int start)
+    {
+        if (start == text.Length) return start;
+        var quote = QuoteAt(text, start);
+        if (quote >= 0)
+        {
+            var close = ClosingQuote(text, start, quote);
+            return close < 0 ? text.Length : close;
+        }
+        return text[start] is '{' or '[' ? ClosingBracket(text, start) : EndOfBare(text, start, Phrase);
+    }
+
+    private const string Phrase = ",}])\r\n";
+
+    // The spaces at the end are not part of the value.
+    private static int EndOfBare(string text, int start, string stop)
+    {
+        var length = text.AsSpan(start).IndexOfAny(stop);
+        var end = length < 0 ? text.Length : start + length;
+        while (end > start && text[end - 1] == ' ') end--;
+        return end;
     }
 
     private static int SkipBars(string text, int i)
@@ -123,7 +155,7 @@ internal static partial class Redact
 
     // After the quote that closes the one at quote (with the backslashes, from start): the same one, with the
     // same number of backslashes before it. -1 without it.
-    private static int ClosingQuote(string text, int start, int quote)
+    internal static int ClosingQuote(string text, int start, int quote)
     {
         var bars = quote - start;
         var from = quote + 1;
@@ -140,7 +172,7 @@ internal static partial class Redact
 
     // After the end of the list or object that starts at start, not counting what is between quotes; without
     // one, the end of the text.
-    private static int ClosingBracket(string text, int start)
+    internal static int ClosingBracket(string text, int start)
     {
         var depth = 0;
         var i = start;

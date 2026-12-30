@@ -176,10 +176,6 @@ public class RedactCost
     public static TheoryData<int> Costs => ContractFiles.Cases("redact.json", "cost");
     public static TheoryData<int> ObjectCosts => ContractFiles.Cases("redact.json", "objects_cost");
 
-    // a text in repeated pieces: [text, times]
-    internal static string Join(object? pieces) => string.Concat(((IReadOnlyList<object?>)pieces!).Cast<IReadOnlyList<object?>>()
-        .Select(p => string.Concat(Enumerable.Repeat((string)p[0]!, Convert.ToInt32(p[1])))));
-
     [Theory]
     [MemberData(nameof(Costs))]
     public void cost(int i) => InTime(ContractFiles.Case("redact.json", "cost", i));
@@ -190,18 +186,9 @@ public class RedactCost
 
     private static void InTime(IReadOnlyDictionary<string, object?> c)
     {
-        var text = Join(c["input"]);
-        var expected = Join(c["expected"]);
-        var best = TimeSpan.MaxValue;
-        for (var n = 0; n < 3; n++)
-        {
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var got = Redact.Text(text, new Policy(null));
-            var took = System.Diagnostics.Stopwatch.GetElapsedTime(started);
-            if (took < best) best = took;
-            Assert.Equal(expected, got);
-        }
-        Assert.True(best.TotalMilliseconds <= Convert.ToDouble(ContractFiles.Read("redact.json")["cost_max_ms"]), c["name"] + ": " + best.TotalMilliseconds + " ms");
+        var policy = new Policy(null);
+        Assert.Equal(Growth.Join(c["expected"]), Redact.Text(Growth.Join(c["input"]), policy));
+        new Growth(ContractFiles.Read("redact.json")).Check(c["input"], text => Redact.Text(text, policy));
     }
 }
 
@@ -217,6 +204,19 @@ public class RedactContract
     {
         Assert.SkipWhen(ContractFiles.Dir is null, "without the contract/ folder");
         Assert.Equal(ContractFiles.Read("redact.json")["redacted"], Redact.Redacted);
+    }
+
+    // written out in each language, whose own may be others
+    [Fact]
+    public void the_spaces()
+    {
+        Assert.SkipWhen(ContractFiles.Dir is null, "without the contract/ folder");
+        var v2 = (IReadOnlyDictionary<string, object?>)ContractFiles.Read("redact.json")["v2"]!;
+        var spaces = ((IReadOnlyList<object?>)v2["spaces"]!).Select(code => (char)Convert.ToInt32((string)code!, 16)).Order().ToArray();
+        var all = Enumerable.Range(0, char.MaxValue + 1).Select(code => (char)code).ToArray();
+        var expression = new Regex("[" + Redact.AnySpace + "]", RegexOptions.CultureInvariant);
+        Assert.Equal(spaces, all.Where(Redact.Spaces.Contains));
+        Assert.Equal(spaces, all.Where(c => expression.IsMatch(c.ToString())));
     }
 
     [Theory]

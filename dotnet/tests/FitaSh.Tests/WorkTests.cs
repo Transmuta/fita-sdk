@@ -45,19 +45,28 @@ public sealed class Work : IDisposable
         var ran = 0;
         Fita.WithHeartbeat("job", () => { ran++; });
         Assert.Equal(7, Fita.WithHeartbeat("job", () => 7));
-        await Fita.WithHeartbeat("job", async () => { await Task.Delay(30); ran++; });
-        Assert.Equal(8, await Fita.WithHeartbeat("job", async () => { await Task.Delay(1); return 8; }));
+        Assert.Equal(8, await Fita.WithHeartbeat("job", async () => { await Task.Yield(); return 8; }));
         await Fita.WithHeartbeat("job", new Func<ValueTask>(async () => await Task.Yield()));
         Assert.Equal(9, await Fita.WithHeartbeat("job", () => new ValueTask<int>(9)));
-        var hidden = Task.Delay(30);
-        Assert.Same(hidden, Fita.WithHeartbeat<object>("job", () => hidden));
-        await hidden;
-        await Task.Delay(20);
+        // two that are still running: a function that waits, and a Task that only shows as an object
+        var end = new TaskCompletionSource();
+        var hidden = new TaskCompletionSource();
+        var running = Fita.WithHeartbeat("job", async () => { await end.Task; ran++; });
+        Assert.Same(hidden.Task, Fita.WithHeartbeat<object>("job", () => hidden.Task));
+        var watch = Stopwatch.StartNew();
+        Assert.Equal(5, Beats().Count);
+        Assert.Equal(1, ran);
+        var held = watch.Elapsed.TotalSeconds;
+        // each one beats when it ends, and says all the time it took
+        end.SetResult();
+        await running;
+        hidden.SetResult();
         Assert.Equal(2, ran);
         var beats = Beats();
         Assert.Equal(7, beats.Count);
         Assert.All(beats, beat => Assert.Equal("ok", beat["status"]));
-        Assert.Equal(2, beats.Count(beat => Convert.ToDouble(beat["duration"]) >= 0.025));
+        // rounded to the millisecond
+        Assert.All(beats.Skip(5), beat => Assert.True(Convert.ToDouble(beat["duration"]) >= held - 0.001));
     }
 
     [Fact]
@@ -106,9 +115,10 @@ public sealed class Work : IDisposable
         Assert.Equal(4, ran);
         Assert.Equal(["task", "value task", "value"], _spans.Select(s => s.DisplayName));
         // a Task that only shows as an object is followed too, down to its error
-        var broken = Task.Run(async () => { await Task.Delay(20); throw new InvalidOperationException("late"); });
-        await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)Fita.WithHeartbeat<object>("job", () => broken));
-        await Task.Delay(30);
+        var broken = new TaskCompletionSource();
+        var followed = (Task)Fita.WithHeartbeat<object>("job", () => broken.Task);
+        broken.SetException(new InvalidOperationException("late"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => followed);
         Assert.Equal("error", Assert.Single(Beats())["status"]);
     }
 

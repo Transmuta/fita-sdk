@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using FitaSh.Tests;
 using Xunit;
 
 namespace FitaSh.Tracing.Tests;
@@ -30,9 +30,6 @@ public class QueryTextTests
         (Contract.GetValueOrDefault(list) as IReadOnlyList<object?> ?? []).Cast<IReadOnlyDictionary<string, object?>>().ToList();
 
     private static string Text(IReadOnlyDictionary<string, object?> c, string key) => c.GetValueOrDefault(key) as string ?? "";
-
-    private static string Join(object? pieces) => string.Concat(((IReadOnlyList<object?>)pieces!).Cast<IReadOnlyList<object?>>()
-        .SelectMany(p => Enumerable.Repeat((string)p[0]!, Convert.ToInt32(p[1]))));
 
     [Fact]
     public void the_queries_of_the_contract() =>
@@ -65,8 +62,8 @@ public class QueryTextTests
     [Fact]
     public void the_cost_of_the_contract() => Assert.All(Cases("query_cost"), c =>
     {
-        Assert.Equal(Join(c["expected"]), QueryText.HideValues(Join(c["input"]), Text(c, "system")));
-        InTime(Join(c["input"]), Text(c, "system"));
+        Assert.Equal(Growth.Join(c["expected"]), QueryText.HideValues(Growth.Join(c["input"]), Text(c, "system")));
+        new Growth(Contract).Check(c["input"], text => QueryText.HideValues(text, Text(c, "system")));
     });
 
     [Theory]
@@ -84,18 +81,7 @@ public class QueryTextTests
     [InlineData(" ")]
     public void each_piece_over_and_over(string piece)
     {
-        foreach (var system in new[] { "", "mysql", "postgresql", "mongodb", "redis" }) InTime(string.Concat(Enumerable.Repeat(piece, 32_000 / piece.Length)), system);
-    }
-
-    private static void InTime(string text, string system)
-    {
-        var best = Enumerable.Range(0, 3).Min(_ =>
-        {
-            var started = Stopwatch.GetTimestamp();
-            QueryText.HideValues(text, system);
-            return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        });
-        Assert.True(best <= 50, system + ": " + best + " ms");
+        foreach (var system in new[] { "", "mysql", "postgresql", "mongodb", "redis" }) new Growth(Contract).Check(piece, text => QueryText.HideValues(text, system));
     }
 
     // what the cases of the contract do not say
@@ -108,12 +94,17 @@ public class QueryTextTests
     [InlineData("mysql", "select 1 --", "select ? -- ?")]
     [InlineData("mysql", "select `ana@example.com`, $$ana$$", "select ?, ?")]
     [InlineData("oracle", "select q'!ana", "select ?")]
+    [InlineData("", "update or ignore `people` set name = \"ana\"", "update or ignore `people` set name = ?")]
+    [InlineData("", "update or ignore people set name = \"ana\"", "update or ignore people set name = \"ana\"")]
     [InlineData("oracle", "select q'", "select ?")]
     [InlineData("mongodb", "{'a\\'b': -1.5, x: .5}", "{\"?\": \"?\", x: \"?\"}")]
     [InlineData("mongodb", "{\"\":1}", "{\"?\":\"?\"}")]
     [InlineData("redis", " get  a_b-c:7 x", "get a_b-c:?")]
     [InlineData("redis", "", "?")]
     [InlineData("redis", "PING ", "PING")]
+    [InlineData("postgresql", "select a from t where b = Bearer 8S-4932-joRpTiLi", "select a from t where b = Bearer [redacted]")]
+    [InlineData("mysql", "select eyJhbGciOi-7-J9.eyJzdWIi-4932-OiJ1.c2ln-41-bmF0, 7", "select [redacted], ?")]
+    [InlineData("postgresql", "select bearer authorization, 7", "select bearer authorization, ?")]
     public void the_ends(string system, string query, string expected) => Assert.Equal(expected, QueryText.HideValues(query, system));
 
     [Fact]

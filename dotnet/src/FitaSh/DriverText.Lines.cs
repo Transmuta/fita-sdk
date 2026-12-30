@@ -45,11 +45,15 @@ internal static partial class DriverText
         foreach (var label in Numbered)
         {
             if (!At(text, at, label)) continue;
-            var end = AfterNumber(text, at + label.Length);
+            var end = AfterLineNumber(text, at + label.Length);
             if (end > at + label.Length && At(text, end, ": ")) return end + 2;
         }
         return -1;
     }
+
+    // After a space and the number of a line, which may be hidden as one of a statement's, or `at` itself.
+    private static int AfterLineNumber(string text, int at) =>
+        At(text, at, " " + Redact.Redacted) ? at + 1 + Redact.Redacted.Length : AfterNumber(text, at);
 
     // After a space and up to nine digits, or `at` itself.
     private static int AfterNumber(string text, int at)

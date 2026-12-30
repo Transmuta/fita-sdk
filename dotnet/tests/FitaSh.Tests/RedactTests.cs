@@ -13,19 +13,21 @@ public class RedactTests
     public void the_underscore_is_not_a_letter_for_the_document_search(string input, string expected) =>
         Assert.Equal(expected, Redact.Text(input, new Policy(null)));
 
-    /// <summary>What counts as a space before a name and after a value is what JavaScript, where the rule comes
-    /// from, has.</summary>
+    /// <summary>The ones a text gets from a page, a document or a phone.</summary>
     [Fact]
     public void the_parameters_around_an_unusual_space()
     {
         static string Clean(string text) => Redact.Text(text, new Policy(null));
-        Assert.All("\u00a0\ufeff\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000", space =>
+        Assert.All("\t\v\f\u0085\u00a0\ufeff\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000", space =>
         {
             Assert.Equal($"a{space}token=[redacted]", Clean($"a{space}token=abc"));
             Assert.Equal($"{space}id=7&token=[redacted]", Clean($"{space}id=7&token=abc"));
+            Assert.Equal($"{{token{space}:{space}[redacted]}}", Clean($"{{token{space}:{space}abc}}"));
+            Assert.Equal($"{{{space}token: [redacted]}}", Clean($"{{{space}token: abc}}"));
+            Assert.Equal($"Bearer{space}[redacted]", Clean($"Bearer{space}abc123def456"));
         });
-        // these are part of the value
-        Assert.All("\u0085\u001c\u001f\u200b", other =>
+        // in the middle of a value they are part of it: nobody knows which side of them the secret is on
+        Assert.All("\v\f\u0085\u001c\u001f\u00a0\u200b\u2003\ufeff", other =>
         {
             Assert.Equal("token=[redacted] x", Clean($"token=abc{other}def x"));
             Assert.Equal("token=[redacted] x", Clean($"token=[redacted]{other}def x"));

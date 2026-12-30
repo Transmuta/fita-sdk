@@ -107,8 +107,13 @@ internal sealed class Policy
 
     /// <summary>Whether this value of a parameter in a text (<c>?code=…</c>) with one of those names is
     /// hidden.</summary>
-    public bool IsSecretParameter(string name, ReadOnlySpan<char> value) =>
-        Hides(Chosen(name, Normalize(name)) ?? BuiltIn(name, Parameters), value);
+    public bool IsSecretParameter(string name, ReadOnlySpan<char> value)
+    {
+        var n = Normalize(name);
+        if (Chosen(name, n) is { } chosen) return Hides(chosen, value);
+        // Ecto's time to read the rows, whose name has "code" in it
+        return !(n == "decode" && DriverText.IsTime(value)) && Hides(BuiltIn(name, Parameters), value);
+    }
 
     private static bool Hides(Rule rule, ReadOnlySpan<char> value)
     {
@@ -119,7 +124,7 @@ internal sealed class Policy
     }
 
     // -12, 0.5
-    private static bool IsNumber(ReadOnlySpan<char> value)
+    public static bool IsNumber(ReadOnlySpan<char> value)
     {
         if (value.StartsWith("-")) value = value[1..];
         var dot = value.IndexOf('.');

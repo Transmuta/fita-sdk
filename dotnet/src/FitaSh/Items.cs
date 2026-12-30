@@ -29,7 +29,7 @@ internal sealed class Items(Config c, Guard guard, People people, Lanes lanes)
     /// <summary>A log from the app.</summary>
     public void Log(string level, string? message, object? fields)
     {
-        if (Levels.Of(level) < c.MinLevel || !Admit(level, message ?? "")) return;
+        if (Levels.Of(level) < c.MinLevel || !Admit(level, message ?? "", null)) return;
         SendLog(level, message ?? "", FieldsOf(fields), null);
     }
 
@@ -51,21 +51,22 @@ internal sealed class Items(Config c, Guard guard, People people, Lanes lanes)
         {
             message = Templates.Rewrite(template, data, c.Policy, quoteStrings, CultureInfo.CurrentCulture) ?? message;
         }
-        message = WithoutStatementValues(message, data);
-        if (!Admit(level, message)) return;
+        message = DriverText.CleanCommand(WithoutStatementValues(message, data, c.Policy), data);
+        DriverText.CleanFields(data, logger, c.Policy);
+        if (!Admit(level, message, logger)) return;
         if (error is not null) data["error"] = Errors.Describe(error);
         SendLog(level, message, data, logger);
     }
 
     // Entity Framework and Npgsql log each statement, in a field and in the message, with the values the app wrote in
     // it by hand: the statement stays, without them (DriverText).
-    private static string WithoutStatementValues(string message, Dictionary<string, object?> data)
+    private static string WithoutStatementValues(string message, Dictionary<string, object?> data, Policy policy)
     {
         foreach (var name in StatementFields)
         {
             if (data.GetValueOrDefault(name) is not string statement) continue;
-            var clean = DriverText.Statement(statement);
-            if (ReferenceEquals(clean, statement)) continue;
+            var clean = Redact.AroundSecrets(statement, policy, text => DriverText.Statement(text));
+            if (clean == statement) continue;
             data[name] = clean;
             message = message.Replace(statement, clean, StringComparison.Ordinal);
             // Serilog writes a text in the message with its quotes escaped
@@ -81,9 +82,9 @@ internal sealed class Items(Config c, Guard guard, People people, Lanes lanes)
         fields is Exception error ? new(StringComparer.Ordinal) { ["error"] = Errors.Describe(error) } : Redact.Fields(fields);
 
     // The step of the request, and whether the burst cap lets the log out.
-    private bool Admit(string level, string message)
+    private bool Admit(string level, string message, string? logger)
     {
-        if (c.Breadcrumbs) people.Around?.Trail.Log(level, message);
+        if (c.Breadcrumbs) people.Around?.Trail.Log(level, message, logger, c.Policy);
         var keep = _burst.Admit(Environment.TickCount64, Levels.Of(level) >= Levels.Of("warn"), out var dropped);
         if (dropped > 0) SayDropped(dropped);
         return keep;
@@ -180,7 +181,7 @@ internal sealed class Items(Config c, Guard guard, People people, Lanes lanes)
             ["sdk"] = Client.Sdk,
         };
         if (c.Release is not null) evt["release"] = c.Release;
-        if (c.Breadcrumbs && around?.Trail.Values() is { Count: > 0 } steps) evt["breadcrumbs"] = new Dictionary<string, object?> { ["values"] = steps };
+        if (c.Breadcrumbs && around?.Trail.Values(c.Policy) is { Count: > 0 } steps) evt["breadcrumbs"] = new Dictionary<string, object?> { ["values"] = steps };
         if (method is not null || route is not null)
         {
             var request = new Dictionary<string, object?>();

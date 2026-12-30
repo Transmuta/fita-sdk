@@ -104,6 +104,7 @@ internal sealed class Client
             _items = items;
             _flags = new FlagsClient(c, _guard, _people, items.Exposure);
             _config = c;
+            Errors.Policy = c.Policy;
             _sink = new SpanSink(c, lanes.Traces, _guard);
             Bridge.Sink = _sink;
             _hooks = new ProcessHooks((error, mechanism) => CaptureUnhandled(error, mechanism), AtExit);

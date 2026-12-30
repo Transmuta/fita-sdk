@@ -3,6 +3,8 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
+using FitaSh.Internal;
 
 namespace FitaSh.Tracing;
 
@@ -13,7 +15,7 @@ namespace FitaSh.Tracing;
 /// </summary>
 /// <remarks>No option lets a value through. It goes forward over the text, once, and an end that is not there takes
 /// everything up to the end.</remarks>
-internal sealed class QueryText
+internal sealed partial class QueryText
 {
     private static readonly string[] Queries = ["db.query.text", "db.statement"];
     private static readonly string[] Operations = ["db.operation.name", "db.operation"];
@@ -41,6 +43,8 @@ internal sealed class QueryText
 
     private readonly string _text;
     private readonly bool _mysql;
+    // whether what is between double quotes is a text, and not a name
+    private readonly bool _texts;
     private readonly Backslash _backslash;
 
     // of a document of MongoDB: whether its first text is still to come, and what the span says it does
@@ -51,6 +55,8 @@ internal sealed class QueryText
     {
         _text = text;
         _mysql = StartsWithAny(system, LikeMysql);
+        // SQLite takes a text between double quotes, and GORM writes its values so
+        _texts = _mysql || (text.Contains('`') && IsTableInBackticks());
         _backslash = _mysql ? Backslash.Escapes : StartsWithAny(system, PlainBackslash) ? Backslash.Plain : Backslash.Unknown;
     }
 
@@ -122,7 +128,10 @@ internal sealed class QueryText
 
     /// <summary>The query without the values in it. <paramref name="operation"/> is what the span says it does, or an
     /// empty text.</summary>
-    public static string HideValues(string query, string system, string operation = "")
+    public static string HideValues(string query, string system, string operation = "") =>
+        Bridge.AroundSecrets(query, text => WithoutValues(text, system, operation));
+
+    private static string WithoutValues(string query, string system, string operation)
     {
         var name = system.ToLowerInvariant();
         if (StartsWithAny(name, LikeRedis)) return Command(query);
@@ -149,7 +158,7 @@ internal sealed class QueryText
 
     private string Rewrite(Func<int, Piece> read)
     {
-        var output = new StringBuilder(Math.Min(_text.Length, MaxOut));
+        var output = new StringBuilder();
         var done = 0;
         var at = 0;
         while (at < _text.Length && output.Length + at - done <= MaxOut)
@@ -175,7 +184,7 @@ internal sealed class QueryText
         switch (c)
         {
             case '\'':
-            case '"' when _mysql:
+            case '"' when _texts:
                 return new(TextEnd(at + 1, c, _backslash), "?");
             case '"' or '`':
                 return Name(at, c);
@@ -244,9 +253,36 @@ internal sealed class QueryText
         };
     }
 
+    // like '%a%' escape '\': right after that word, the backslash is the whole value, and escapes no quote.
+    private bool IsEscapeMark(int from, char quote) =>
+        CharAt(from) == '\\' && CharAt(from + 1) == quote && CharAt(from + 2) != quote
+        && AfterEscape().IsMatch(_text.AsSpan(Math.Max(0, from - 50), Math.Min(from, 50) - 1));
+
+    // a space, or one written out, as in a text shown as code
+    private const string Space = @"(?:[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|\\[nrtNRT])";
+
+    [GeneratedRegex("(?:^|[^A-Za-z0-9_$])(?i:escape)" + Space + @"{0,20}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AfterEscape();
+
+    private bool IsTableInBackticks()
+    {
+        if (FirstTable().Match(_text) is not { Success: true } table) return false;
+        if (CharAt(table.Index + table.Length) == '`') return true;
+        // update or ignore `people`: the words between are not the name
+        return Updated().Match(_text, table.Index) is { Success: true } updated && CharAt(table.Index + updated.Length) == '`';
+    }
+
+    [GeneratedRegex(@"\G(?i:update)" + Space + "{1,20}(?:(?:(?i:or)" + Space + "{1,20}(?i:abort|fail|ignore|replace|rollback)|(?i:low_priority|ignore|only))" + Space + @"{1,20}){0,2}\\?", RegexOptions.CultureInvariant)]
+    private static partial Regex Updated();
+
+    // up to the name of the first table
+    [GeneratedRegex("(?<![A-Za-z0-9_])(?i:from|into|update|join|table)" + Space + @"{1,20}\\?", RegexOptions.CultureInvariant)]
+    private static partial Regex FirstTable();
+
     // After the quote that closes the text that starts at `from`.
     private int TextEnd(int from, char quote, Backslash how)
     {
+        if (IsEscapeMark(from, quote)) return from + 2;
         for (var i = from; i < _text.Length; i++)
         {
             var next = CharAt(i + 1);
@@ -397,9 +433,9 @@ internal sealed class QueryText
     private static bool StartsWithAny(string text, string[] starts) => starts.Any(start => text.StartsWith(start, StringComparison.Ordinal));
 
     // What a quote before it is part of the value: 'O'Brien', which nobody escaped.
-    private static bool IsInValue(char c) => IsWord(c) || c >= '\u0080';
+    private static bool IsInValue(char c) => IsWord(c) || (c >= '\u0080' && !IsSpace(c));
 
     private static bool IsWord(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';
 
-    private static bool IsSpace(char c) => (char.IsWhiteSpace(c) && c != '\u0085') || c == '\ufeff';
+    private static bool IsSpace(char c) => char.IsWhiteSpace(c) || c == '\ufeff';
 }

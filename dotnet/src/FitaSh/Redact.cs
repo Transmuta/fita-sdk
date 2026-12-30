@@ -44,12 +44,12 @@ internal static partial class Redact
     /// A copy of the value that can become JSON, already without what cannot go out. Never throws: what
     /// cannot be read (a property that throws, a cycle, a strange type) becomes text or disappears.
     /// </summary>
-    public static object? Clean(object? value, Policy policy) => Clean(value, policy, null);
+    public static object? Clean(object? value, Policy policy) => Clean(value, policy, null, default);
 
-    private static object? Clean(object? value, Policy policy, Func<string, bool>? uncounted)
+    private static object? Clean(object? value, Policy policy, Func<string, bool>? uncounted, DriverText.Known known)
     {
         var walker = new Walker(policy, uncounted);
-        var result = walker.Walk(value, 0);
+        var result = walker.Walk(value, 0, known);
         return ReferenceEquals(result, Missing) ? null : result;
     }
 
@@ -72,7 +72,7 @@ internal static partial class Redact
         name is "dt" or "level" or "message" or "service" or "env" or "release" or "user_id" or "trace_id" or "span_id" or "logger"
         || name.StartsWith("flag.", StringComparison.Ordinal);
 
-    private static object? Dig(object? value, string[] path, int count)
+    internal static object? Dig(object? value, string[] path, int count)
     {
         for (var i = 0; i < count; i++)
         {
@@ -91,7 +91,9 @@ internal static partial class Redact
     /// </summary>
     public static object? CleanItem(string type, object? data, Policy policy)
     {
-        var clean = Clean(data, policy, type == "log" ? IsLogField : null);
+        var isLog = type == "log";
+        var known = new DriverText.Known(MysqlErrors.IsIn(data), isLog && DriverText.IsQueryLogger(Dig(data, ["logger"], 1) as string));
+        var clean = Clean(data, policy, isLog ? IsLogField : null, known);
         if (!Ids.TryGetValue(type, out var ids)) return clean;
         foreach (var (path, shape) in ids)
         {

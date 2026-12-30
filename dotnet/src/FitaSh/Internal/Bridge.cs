@@ -47,6 +47,15 @@ public static class Bridge
     /// returns.</summary>
     public static string WriteJson(object? value) => Json.Write(value);
 
+    /// <summary>What <paramref name="read"/> leaves of the query of a span, with each secret in it (a token, the value of a
+    /// secret name) seen whole and as <c>?</c>.</summary>
+    public static string AroundSecrets(string query, Func<string, string> read)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(read);
+        return Redact.AroundSecrets(query, Errors.Policy, read, "?");
+    }
+
     /// <summary>The SDK's version.</summary>
     public static string Version => Fita.Version;
 

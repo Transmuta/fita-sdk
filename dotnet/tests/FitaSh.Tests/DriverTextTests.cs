@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using Xunit;
 
@@ -32,6 +31,35 @@ public class DriverTextContract
     [MemberData(nameof(Statements))]
     public void statements(int i) => Same(ContractFiles.Case(File, "statements", i));
 
+    public static TheoryData<int> QueryLogs => ContractFiles.Cases(File, "query_logs");
+
+    [Theory]
+    [MemberData(nameof(QueryLogs))]
+    public void query_logs(int i) => Same(ContractFiles.Case(File, "query_logs", i));
+
+    [Fact]
+    public void the_loggers_of_the_queries()
+    {
+        Assert.SkipWhen(ContractFiles.Dir is null, "without the contract/ folder");
+        Assert.Equal(ContractFiles.Read(File)["query_loggers"], DriverText.QueryLoggers);
+        Assert.All(DriverText.QueryLoggers, name =>
+        {
+            Assert.All([name, name + ".x", name + ":x", name.ToUpperInvariant()], logger => Assert.True(DriverText.IsQueryLogger(logger)));
+            Assert.All([name + "x", "x." + name, null], logger => Assert.False(DriverText.IsQueryLogger(logger)));
+        });
+    }
+
+    public static TheoryData<int> WholeItems => ContractFiles.Cases(File, "items");
+
+    // a whole item, whose fields say more than the text
+    [Theory]
+    [MemberData(nameof(WholeItems))]
+    public void items(int i)
+    {
+        var c = ContractFiles.Case(File, "items", i);
+        ContractFiles.Same(c["expected"], Redact.CleanItem((string)c["type"]!, c["input"], new Policy(null)));
+    }
+
     public static TheoryData<int> Steps => ContractFiles.Cases(File, "steps");
 
     // a log as a step of the trail: hidden before it is joined in one line and cut
@@ -41,15 +69,116 @@ public class DriverTextContract
     {
         var c = ContractFiles.Case(File, "steps", i);
         var trail = new Trail();
-        trail.Log("info", (string)c["input"]!);
-        Assert.Equal(c["expected"], ((IReadOnlyDictionary<string, object?>)trail.Values()[0]!)["message"]);
+        trail.Log("info", (string)c["input"]!, c.GetValueOrDefault("logger") as string, Open);
+        Assert.Equal(c["expected"], ((IReadOnlyDictionary<string, object?>)trail.Values(Open)[0]!)["message"]);
+    }
+
+    // knowing the logger never hides less: no word stays only because of it
+    [Fact]
+    public void the_logger_never_hides_less()
+    {
+        Assert.SkipWhen(ContractFiles.Dir is null, "without the contract/ folder");
+        foreach (var list in new[] { "passwords", "rows", "statements", "query_logs", "steps" })
+        {
+            Assert.All(List(list), c =>
+            {
+                var text = (string)c["input"]!;
+                NothingMore(Redact.Text(text, Open), Redact.Text(text, Open, new(false, true)));
+            });
+        }
+        Assert.All(List("items"), c =>
+        {
+            var item = ((IReadOnlyDictionary<string, object?>)c["input"]!).Where(field => field.Key != "logger").ToDictionary();
+            var without = Json.Write(Redact.CleanItem("log", item, Open));
+            Assert.All(DriverText.QueryLoggers, logger => NothingMore(without + logger, Json.Write(Redact.CleanItem("log", new Dictionary<string, object?>(item) { ["logger"] = logger }, Open)).Replace("\"logger\":", "", StringComparison.Ordinal)));
+        });
+    }
+
+    private static IEnumerable<IReadOnlyDictionary<string, object?>> List(string name) =>
+        ((IReadOnlyList<object?>)ContractFiles.Read(File)[name]!).Cast<IReadOnlyDictionary<string, object?>>();
+
+    private static void NothingMore(string without, string with)
+    {
+        var more = Words(with);
+        foreach (var word in Words(without)) more.Remove(word);
+        more.RemoveAll(word => word is "" or "redacted");
+        Assert.True(more.Count == 0, string.Join(", ", more) + "\n" + with + "\n" + without);
+    }
+
+    private static List<string> Words(string text) => [.. System.Text.RegularExpressions.Regex.Split(text, @"[^\p{L}\p{N}@.]+")];
+
+    // a statement takes its numbers out, and never one of the middle of a token, which would let the rest go
+    [Theory]
+    [InlineData("Bearer 8S-4932-joRpTiLi", "Bearer [redacted]")]
+    [InlineData("eyJhbGciOi-7-J9.eyJzdWIi-4932-OiJ1.c2ln-41-bmF0", "[redacted]")]
+    public void tokens_in_a_statement(string token, string left)
+    {
+        void NoToken(string text)
+        {
+            foreach (var piece in new[] { "8S", "joRp", "eyJ", "OiJ1", "c2ln", "bmF0" }) Assert.DoesNotContain(piece, text);
+        }
+        foreach (var text in new[]
+        {
+            $"select * from t where a = {token} and b = 1", $"updaet {token} set a = 1", $"Failing row contains (7, {token}).",
+            $"insert into t values ({token}, 7) - duplicate entry", $"Executing DbCommand [Parameters=[], CommandType='Text', CommandTimeout='30']\nselect {token}, 7",
+        })
+        {
+            foreach (var query in new[] { false, true })
+            {
+                NoToken(Redact.Text(text, Open, new(false, query)));
+            }
+            var trail = new Trail();
+            trail.Log("info", text, "sequelize", Open);
+            NoToken((string)((IReadOnlyDictionary<string, object?>)trail.Values(Open)[0]!)["message"]!);
+            NoToken(Errors.Message(new InvalidOperationException(text)));
+        }
+        var item = (IReadOnlyDictionary<string, object?>)Redact.CleanItem("log", new Dictionary<string, object?> { ["message"] = "x", ["logger"] = "sequelize", ["query"] = "select 1", ["where"] = $"a = {token} and b = 1" }, Open)!;
+        Assert.Equal($"a = {left} and b = [redacted]", item["where"]);
+        var fields = new Dictionary<string, object?> { ["queryExpression"] = $"Where(a => a == {token} && b == 1)" };
+        DriverText.CleanFields(fields, "Microsoft.EntityFrameworkCore.Query", Open);
+        NoToken((string)fields["queryExpression"]!);
+    }
+
+    // the same for what a secret name has, and the names the app added are known too
+    [Theory]
+    [InlineData("token=%s")]
+    [InlineData("token = %s")]
+    [InlineData("api_key: %s")]
+    [InlineData("{token:%s, b:1}")]
+    [InlineData("{'token': '%s'}")]
+    [InlineData("password=\"%s\"")]
+    [InlineData("voucher = %s")]
+    [InlineData("[token] => %s")]
+    [InlineData("x = syntax error at or near \"{\"token\":[\"joRp','8S-4932']}\"")]
+    public void secrets_by_name_in_a_statement(string field)
+    {
+        var policy = new Policy(new RedactOptions { Fields = { "voucher" } });
+        var text = "updaet t set a = 7 where b in (3) and " + field.Replace("%s", "8S-4932-joRpTiLi", StringComparison.Ordinal);
+        foreach (var query in new[] { false, true }) Assert.DoesNotContain("joRp", Redact.Text(text, policy, new(false, query)));
+        var trail = new Trail();
+        trail.Log("info", text, "sequelize", policy);
+        Assert.DoesNotContain("joRp", (string)((IReadOnlyDictionary<string, object?>)trail.Values(policy)[0]!)["message"]!);
+        var fields = new Dictionary<string, object?> { ["plan"] = text };
+        DriverText.CleanFields(fields, "Microsoft.EntityFrameworkCore.Query", policy);
+        Assert.DoesNotContain("joRp", Redact.Text((string)fields["plan"]!, policy));
+    }
+
+    // what ends the value may be far from the piece that goes
+    [Fact]
+    public void a_long_step()
+    {
+        var trail = new Trail();
+        trail.Log("info", "Failing row contains (" + string.Concat(Enumerable.Repeat("ana, ", 500)) + "7).", null, Open);
+        Assert.Equal("Failing row contains ([redacted]).", ((IReadOnlyDictionary<string, object?>)trail.Values(Open)[0]!)["message"]);
     }
 
     private static void Same(IReadOnlyDictionary<string, object?> c)
     {
-        Assert.Equal(c["expected"], Redact.Text((string)c["input"]!, Open));
-        Assert.Equal(c["expected"], Redact.Text((string)c["expected"]!, Open));
+        Assert.Equal(c["expected"], Redact.Text((string)c["input"]!, Open, Known(c)));
+        Assert.Equal(c["expected"], Redact.Text((string)c["expected"]!, Open, Known(c)));
     }
+
+    internal static DriverText.Known Known(IReadOnlyDictionary<string, object?> c) => new(false, DriverText.IsQueryLogger(c.GetValueOrDefault("logger") as string));
 }
 
 /// <summary>The time the search takes, on a text built to hang it.</summary>
@@ -63,9 +192,9 @@ public class DriverTextCost
     public void cost(int i)
     {
         var c = ContractFiles.Case("driver_text.json", "cost", i);
-        var text = RedactCost.Join(c["input"]);
-        Assert.Equal(RedactCost.Join(c["expected"]), Redact.Text(text, DriverTextContract.Open));
-        InTime(text);
+        var known = DriverTextContract.Known(c);
+        Assert.Equal(Growth.Join(c["expected"]), Redact.Text(Growth.Join(c["input"]), DriverTextContract.Open, known));
+        new Growth(ContractFiles.Read("driver_text.json")).Check(c["input"], text => Redact.Text(text, DriverTextContract.Open, known));
     }
 
     [Theory]
@@ -120,17 +249,82 @@ public class DriverTextCost
     [InlineData("password=';")]
     [InlineData("host=;pwd=")]
     [InlineData("pwd=x;")]
-    public void each_beginning_over_and_over(string piece) => InTime(string.Concat(Enumerable.Repeat(piece, 32_000 / piece.Length)));
-
-    private static void InTime(string text)
+    [InlineData("Token \"")]
+    [InlineData("Expected JSON value, but found \"")]
+    [InlineData("error processing query: Tree: ")]
+    [InlineData("failingDocumentId: {")]
+    [InlineData("consideredValue: \"")]
+    [InlineData("bindings: [")]
+    [InlineData("bindings: []__knexQueryUid")]
+    [InlineData("binding parameter - [")]
+    [InlineData("[Parameters=[")]
+    [InlineData("near \"'")]
+    [InlineData("select 'a': pq: ")]
+    [InlineData(": ERROR: near 'select ")]
+    [InlineData("do cast(")]
+    [InlineData("Query: ")]
+    [InlineData("Hibernate: select ")]
+    [InlineData("(0.001) select a; args=(")]
+    [InlineData("(0.001) select a; alias=")]
+    [InlineData("Executing (default): select 'a'; ")]
+    [InlineData("Execut")]
+    [InlineData("(1ms) ")]
+    [InlineData("(1ms) select ")]
+    [InlineData("(1ms) /* ")]
+    [InlineData("QUERY OK db=1 ")]
+    [InlineData("[1ms] [rows:1] [")]
+    [InlineData("[1ms] [rows:1] a {'")]
+    [InlineData("[generated in 1s] (")]
+    [InlineData("\nselect a from b ")]
+    [InlineData("\nselect a from b where ")]
+    [InlineData("\nupdate a set ")]
+    [InlineData("\nwith a as (")]
+    [InlineData("select a from b where c = 1 - ")]
+    [InlineData("__knexQueryUid: 'a', ")]
+    [InlineData("[1ms] [rows:1] [ \"")]
+    [InlineData("\u001b[1m query ")]
+    [InlineData("{\"sql\": \"select ")]
+    [InlineData("{\"sql\":\"")]
+    [InlineData("{\"sql\":\"select a\",\"binds\":[")]
+    [InlineData("unable to encode ")]
+    [InlineData("unable to encode a into text format for ")]
+    [InlineData("'a' does not appear to be an IPv4 or IPv6 ")]
+    [InlineData("b'")]
+    [InlineData("SlowQuery: 1 milliseconds. SQL: 'select ")]
+    [InlineData("while executing `")]
+    [InlineData("no such table: a\n")]
+    [InlineData("\": syntax error\n")]
+    [InlineData("select a from `b` where c = \"")]
+    [InlineData("[a] ")]
+    [InlineData("select ?1 args: [")]
+    [InlineData("; update a set b = 'c'")]
+    [InlineData("'insert into a (b) values (1)' ")]
+    [InlineData("\"insert into a (b) values ('c') ")]
+    [InlineData("\\\"select a from b where c = 1\\\", ")]
+    [InlineData(" - merge into a using b on c = d ")]
+    [InlineData("caused by: insert into a as b values ('c")]
+    public void each_beginning_over_and_over(string piece)
     {
-        var best = Enumerable.Range(0, 3).Min(_ =>
+        var growth = new Growth(ContractFiles.Read("driver_text.json"));
+        foreach (var known in new DriverText.Known[] { default, new(true, true), new(false, true, true) }) growth.Check(piece, text => Redact.Text(text, DriverTextContract.Open, known));
+    }
+
+    // what measures the cost sees a rule that is quadratic
+    [Fact]
+    public void the_measure_of_the_cost()
+    {
+        var growth = new Growth(ContractFiles.Read("driver_text.json"));
+        growth.Check("ab", text => Assert.Equal(-1, text.IndexOf("no end", StringComparison.Ordinal)));
+        // one character at a time: a search of the runtime's reads so many at once that a short text hides the growth
+        Assert.Throws<Xunit.Sdk.TrueException>(() => growth.Check(new object?[] { new object?[] { "ab", 2000 } }, text =>
         {
-            var started = Stopwatch.GetTimestamp();
-            Redact.Text(text, DriverTextContract.Open);
-            return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        });
-        Assert.True(best <= Convert.ToDouble(ContractFiles.Read("driver_text.json").GetValueOrDefault("cost_max_ms", 50L)), best + " ms");
+            var found = 0;
+            for (var i = 0; i < text.Length; i += 2)
+            {
+                for (var j = i; j < text.Length; j++) if (text[j] == 'n') found++;
+            }
+            Assert.Equal(0, found);
+        }));
     }
 }
 
@@ -230,6 +424,63 @@ public class DriverTextTests : ClientBase
         Assert.Equal(expected, Clean(text));
         Assert.Equal(expected, Clean(expected));
     }
+
+    // as Entity Framework writes them with EnableSensitiveDataLogging, and cut in the middle
+    [Theory]
+    [InlineData("Executing DbCommand [Parameters=[@p0='a], CommandType='b' (Size = 9), @p1='7'], CommandType='Text', CommandTimeout='30']\nselect 1", "Executing DbCommand [Parameters=[[redacted]], CommandType='Text', CommandTimeout='30']\nselect [redacted]")]
+    [InlineData("Executing DbCommand [Parameters=[@p0='ana@exam", "Executing DbCommand [Parameters=[[redacted]")]
+    [InlineData("Executing DbCommand [Parameters=[@p0='ana]] b", "Executing DbCommand [Parameters=[[redacted]")]
+    [InlineData("Compiling query expression: \n'DbSet<Person>()\n    .Where(p => p.Email == \"ana's\" && p.Age == 41)'", "Compiling query expression: \n'DbSet<Person>()\n    .Where(p => p.Email == \"[redacted]\" && p.Age == [redacted])'")]
+    [InlineData("The LINQ expression 'DbSet<Person>().Where(p => p.Email == \"ana\")' could not be translated. Rewrite it", "The LINQ expression 'DbSet<Person>().Where(p => p.Email == \"[redacted]\")' could not be translated. Rewrite it")]
+    [InlineData("The unchanged property 'Person.Email' was detected as changed from 'ana' to 'O'Bia' and will be marked as modified for entity with key '{Id: 1}'.", "The unchanged property 'Person.Email' was detected as changed from '[redacted]' and will be marked as modified for entity with key '{[redacted]}'.")]
+    [InlineData("Executing command: select 1 where a = $1\n  Parameters: [ana] b, 7]", "Executing command: select 1 where a = $1\n  Parameters: [[redacted]]")]
+    [InlineData("Command execution completed (duration=5ms): \"update t set a = $1\"\n  Parameters: [\"ana\",1", "Command execution completed (duration=5ms): \"update t set a = $1\"\n  Parameters: [[redacted]")]
+    [InlineData("Executing command: select a from b\n  Parameters: []", "Executing command: select a from b\n  Parameters: []")]
+    [InlineData("Executing batch: [\"(update t set a = $1 where b = 'x', [ana, 7])\",\"(select 1, [bia])\"]", "Executing batch: [\"(update t set a = $1 where b = '[redacted]', [[redacted]]")]
+    [InlineData("Batch execution completed (duration=3ms): [\"select a from b where c = 'ana'\"]", "Batch execution completed (duration=3ms): [\"select a from b where c = '[redacted]'\"]")]
+    [InlineData("Executing command: selec 'ana'", "Executing command: selec '[redacted]'")]
+    [InlineData("Executing command: reset the 'cache'", "Executing command: reset the 'cache'")]
+    [InlineData("The job ran\n  Parameters: [march]", "The job ran\n  Parameters: [march]")]
+    [InlineData("Context 'Shop' started tracking 'Code' entity with key '{Id: O'Bia}'.", "Context 'Shop' started tracking 'Code' entity with key '{[redacted]}'.")]
+    public void the_logs_of_entity_framework(string text, string expected)
+    {
+        Assert.Equal(expected, Clean(text));
+        Assert.Equal(expected, Clean(expected));
+    }
+
+    [Fact]
+    public void the_fields_of_entity_framework()
+    {
+        var c = Start();
+        KeyValuePair<string, object?>[] fields = [new("oldValue", "ana"), new("newValue", 41), new("keyValues", "{Id: 1}"), new("property", "Email"), new("queryExpression", "DbSet<P>().Where(p => p.Email == \"ana\")")];
+        c.FromLogger("info", "changed", fields, "Microsoft.EntityFrameworkCore.ChangeTracking", null);
+        c.FromLogger("info", "changed", fields, "Shop.Prices", null);
+        Assert.True(c.Flush(TimeSpan.FromSeconds(5)));
+        var logs = Ingest.Items("/v1/logs");
+        var hidden = Assert.Single(logs, log => (string)log["logger"]! != "Shop.Prices");
+        Assert.Equal(["[redacted]", "[redacted]", "[redacted]", "Email", "DbSet<P>().Where(p => p.Email == \"[redacted]\")"], fields.Select(f => hidden[f.Key]));
+        var own = Assert.Single(logs, log => (string)log["logger"]! == "Shop.Prices");
+        Assert.Equal("ana", own["oldValue"]);
+        c.FromLogger("info", "ran", [new("CommandText", "select $1"), new("Parameters", new object[] { "ana", 7 })], "Npgsql.Command", null);
+        Assert.True(c.Flush(TimeSpan.FromSeconds(5)));
+        Assert.Equal("[redacted]", Ingest.Items("/v1/logs")[^1]["Parameters"]);
+        c.FromLogger("info", "ran", [new("BatchCommands", new object[] { "(select $1, 7, [ana])", "(select $1, [b])", "select 'ana'", new object[] { "select 7", new object[] { "ana" } }, new object[] { "select 7", Array.Empty<object>() }, 5 })], "Npgsql.Command", null);
+        Assert.True(c.Flush(TimeSpan.FromSeconds(5)));
+        Assert.Equal("""["(select $1, [redacted], [[redacted]])","(select $1, [[redacted]])","select '[redacted]'",["select [redacted]","[redacted]"],["select [redacted]",[]],5]""", Json.Write(Ingest.Items("/v1/logs")[^1]["BatchCommands"]));
+    }
+
+    // ordinary logs, and what only looks like the log of a query
+    [Theory]
+    [InlineData("Executed action HomeController.Index (Shop) in 12.3ms")]
+    [InlineData("(0.001) ]select 'ana'")]
+    [InlineData("Query: [updates] 5 rows, 'gold'")]
+    [InlineData("Hibernate: ]update the 'docs'")]
+    [InlineData("Query: _select 'ana'")]
+    [InlineData("invalid input for query argument $1")]
+    [InlineData("invalid input for query argument $1 of 'charge'")]
+    [InlineData("error processing query: users")]
+    [InlineData("binding parameter 7")]
+    public void the_logs_that_stay(string text) => Assert.Equal(text, Clean(text));
 
     [Fact]
     public void a_jdbc_address_is_hidden_by_the_rule_of_the_parameters() => Assert.Equal(

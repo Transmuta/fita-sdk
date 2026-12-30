@@ -8,5 +8,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../FitaSh.Tests/FakeIngest.cs" Link="FakeIngest.cs" />
+    <Compile Include="../FitaSh.Tests/Growth.cs" Link="Growth.cs" />
   </ItemGroup>
 </Project>

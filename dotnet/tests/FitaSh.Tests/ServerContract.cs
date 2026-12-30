@@ -208,8 +208,8 @@ public class ServerContract
         foreach (var (level, name) in (Map)file["levels"]!)
         {
             var trail = new Trail();
-            for (var n = 0; n <= max; n++) trail.Log(level, n + " " + new string('x', textMax));
-            var steps = trail.Values().Cast<Map>().ToList();
+            for (var n = 0; n <= max; n++) trail.Log(level, n + " " + new string('x', textMax), null, new Policy(null));
+            var steps = trail.Values(new Policy(null)).Cast<Map>().ToList();
             Assert.Equal(max, steps.Count);
             Assert.StartsWith("1 ", (string)steps[0]["message"]!);
             Assert.All(steps, step => Assert.Equal((name, textMax), (step["level"], ((string)step["message"]!).Length)));

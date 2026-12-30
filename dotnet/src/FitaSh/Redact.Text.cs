@@ -22,26 +22,14 @@ internal static partial class Redact
     // name, in the policy. With the word inside the expression, a URL with "key" repeated and no equals sign
     // made the search backtrack on every letter: 33 KB, from a single request, stopped one of the app's
     // threads for seconds.
-    [GeneratedRegex(@"(?:^|[?&;\s\ufeff])([a-z0-9_-]*)=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|[?&;\n\r" + AnySpace + "])([a-z0-9_-]*)=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Param();
 
-    private static readonly System.Buffers.SearchValues<char> Breaks = System.Buffers.SearchValues.Create("&#\"'");
+    // what ends the value of a parameter. An unusual space is part of it: nobody knows which side of it the secret is on
+    private static readonly System.Buffers.SearchValues<char> Breaks = System.Buffers.SearchValues.Create("&# \t\n\r\"'");
 
-    // "Bearer <token>": 8 characters of token or more. What is only letters, and short, is a word ("Bearer
-    // authentication failed"), and stays.
-    [GeneratedRegex(@"(?<![A-Za-z0-9])(bearer[ \t]+)([a-z0-9._~+/=-]{8,})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Bearer();
-
-    [GeneratedRegex(@"^[A-Za-z]{1,19}\.?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex Word();
-
-    // A loose JWT. What comes before it cannot be from its alphabet: without this, "eyJ" repeated would
-    // restart the search every three letters.
-    [GeneratedRegex(@"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", RegexOptions.CultureInvariant)]
-    private static partial Regex Jwt();
-
-    // The text with the value of each parameter that has a secret name hidden.
-    private static string HideParams(string text, Policy policy)
+    // The text with the value of each parameter that has a secret name covered.
+    private static string HideParams(string text, Policy policy, Func<string, string> cover)
     {
         StringBuilder? output = null;
         var from = 0;
@@ -57,22 +45,20 @@ internal static partial class Redact
                 continue;
             }
             output ??= new StringBuilder(text.Length);
-            output.Append(text, from, at - from).Append(Redacted);
-            from = at + ParameterValue(text, at).Length;
+            var value = ParameterValue(text, at).ToString();
+            output.Append(text, from, at - from).Append(cover(value));
+            from = at + value.Length;
             // the separator of the next one is not part of the value
             m = Param().Match(text, from);
         }
         return output is null ? text : output.Append(text, from, text.Length - from).ToString();
     }
 
-    // \u0085 is a space to .NET, and to JavaScript, where the rule comes from, it is part of the value.
-    private static bool EndsValue(char c) => char.IsWhiteSpace(c) && c != '\u0085';
-
     private static ReadOnlySpan<char> ParameterValue(string text, int at)
     {
-        var end = at;
-        while (end < text.Length && !Breaks.Contains(text[end]) && !EndsValue(text[end])) end++;
-        return text.AsSpan(at, end - at);
+        var value = text.AsSpan(at);
+        var end = value.IndexOfAny(Breaks);
+        return end < 0 ? value : value[..end];
     }
 
     // Whether the value that starts at i was already redacted as a field of an object: it is between quotes,
@@ -82,24 +68,28 @@ internal static partial class Redact
         if (QuoteAt(text, i) >= 0) return true;
         if (string.CompareOrdinal(text, i, Redacted, 0, Redacted.Length) != 0) return false;
         i += Redacted.Length;
-        return i == text.Length || text[i] is ',' or '}' or ']' or ')' or '"' or '\'' or '&' or '#' || EndsValue(text[i]);
+        return i == text.Length || text[i] is ',' or '}' or ']' or ')' || Breaks.Contains(text[i]);
     }
 
     /// <summary>The text without credentials (the <c>Bearer</c>, the JWT, the field of an object written in
     /// the text and the parameter with a secret name), always, and without card, CPF and CNPJ numbers when
     /// the policy looks for them. The order matters: a document replaced in the middle of a JWT would break
     /// it up, and in <c>authorization:Bearer abc</c> the field and the parameter only go up to the
-    /// space. What a database driver writes (<see cref="DriverText"/>) leaves first, whatever the policy.</summary>
-    public static string Text(string value, Policy policy)
+    /// space. What a database driver writes (<see cref="DriverText"/>) leaves first, whatever the policy, by what is <c>known</c> of it too.</summary>
+    public static string Text(string value, Policy policy, DriverText.Known known = default)
     {
         var output = value.Length > MaxString ? Utf16.Cut(value, MaxString) + "…" : value;
-        output = DriverText.Clean(output);
-        if (output.Contains("bearer", StringComparison.OrdinalIgnoreCase))
-            output = Bearer().Replace(output, m => Word().IsMatch(m.Groups[2].ValueSpan) ? m.Value : m.Groups[1].Value + Redacted);
-        if (output.Contains("eyJ", StringComparison.Ordinal)) output = Jwt().Replace(output, Redacted);
-        if (output.AsSpan().ContainsAny(':', '=')) output = HideFields(output, policy);
+        return HideSecrets(AroundSecrets(output, policy, text => DriverText.Clean(text, known)), policy);
+    }
+
+    // The secrets of a text, by the name of the field or of the parameter, and the documents.
+    private static string HideSecrets(string text, Policy policy)
+    {
+        var output = text;
+        if (output.AsSpan().ContainsAny(':', '=')) output = HideFields(output, policy, null);
         if (policy.Patterns && output.AsSpan().IndexOfAnyInRange('0', '9') >= 0) output = DigitRun().Replace(output, Document);
-        return output.Contains('=') ? HideParams(output, policy) : output;
+        if (output.Contains('=')) output = HideParams(output, policy, static _ => Redacted);
+        return output.AsSpan().ContainsAny(':', '=') ? HideSpaced(output, policy, IsLongWord, static _ => Redacted) : output;
     }
 
     private static bool Luhn(string digits)

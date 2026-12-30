@@ -125,13 +125,16 @@ internal static partial class Errors
         return output;
     }
 
+    /// <summary>The policy of the SDK that is on, by which a message is read: before <c>Init</c>, the default.</summary>
+    public static Policy Policy { get; set; } = new(null);
+
     /// <summary>The error's message, without what a database driver writes in it; if it is an app error that throws another one when read, the name of the
     /// type.</summary>
     public static string Message(Exception error)
     {
         try
         {
-            return DriverText.Clean(error.Message ?? "");
+            return Redact.AroundSecrets(error.Message ?? "", Policy, text => DriverText.Clean(text));
         }
         catch (Exception)
         {
