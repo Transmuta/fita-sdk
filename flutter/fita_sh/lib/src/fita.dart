@@ -8,8 +8,11 @@ import 'package:flutter/widgets.dart';
 import 'channel_device.dart';
 import 'client.dart';
 import 'config.dart';
+import 'drawing.dart';
 import 'hooks.dart';
 import 'options.dart';
+import 'replays.dart';
+import 'request.dart';
 import 'stack.dart' show withoutCaller;
 
 // The --dart-define constants, which win over the code (like environment variables on the server).
@@ -52,6 +55,7 @@ abstract final class Fita {
   static const version = sdkVersion;
 
   static Client? _client;
+  static Drawing? _drawing;
   static bool _starting = false;
 
   /// The observer of the main `Navigator`: each named route that appears becomes a screen view
@@ -108,7 +112,7 @@ abstract final class Fita {
       _starting = true;
       final c = debugClient?.call() ?? Client(device: ChannelDevice(), environment: _defines);
       _client = c;
-      if (await c.init(key, options)) installHooks(c, options);
+      if (await c.init(key, options)) _drawing = installHooks(c, options);
     } catch (_) {
       // init never takes the app down (without Flutter, in a pure Dart test, only the hooks are left out)
     } finally {
@@ -190,6 +194,23 @@ abstract final class Fita {
   /// `null` for the others.
   static String? traceparent(Uri url) => _client?.traceparent(url);
 
+  /// A request the app is about to make: its `traceparent`, as in [Fita.traceparent], and how to say how it ended, so
+  /// that it can be found in Fita's Traces, also when it never reached the server. With the device's traces off in Fita,
+  /// it only gives the header.
+  ///
+  /// ```dart
+  /// final request = Fita.request('GET', url);
+  /// final header = request.traceparent;
+  /// try {
+  ///   final response = await http.get(url, headers: {'traceparent': ?header});
+  ///   request.answered(response.statusCode);
+  /// } catch (e) {
+  ///   request.failed(e);
+  ///   rethrow;
+  /// }
+  /// ```
+  static FitaRequest request(String method, Uri url) => _client?.request(method, url) ?? FitaRequest(null, null);
+
   /// Sends what is in the queue and waits for up to [timeout] (2 s). `true` if everything was sent.
   static Future<bool> flush([Duration timeout = const Duration(seconds: 2)]) async =>
       await _client?.flush(timeout) ?? false;
@@ -207,6 +228,7 @@ abstract final class Fita {
   @visibleForTesting
   static void debugReset() {
     _client = null;
+    _drawing = null;
     _early = false;
   }
 
@@ -225,6 +247,9 @@ abstract final class FitaBridge {
   /// An error that came from another logging system, not handled by the app.
   static String? captureError(Object error, StackTrace? stackTrace, Map<String, Object?>? fields) =>
       Fita.current?.captureError(error, stackTrace, fields);
+
+  /// Hands the session recording over to [listener]. `null` with the SDK off, or when nothing is sent.
+  static ReplayLink? onReplay(ReplayListener listener) => Fita._client?.onReplay(listener);
 }
 
 /// Counts the screens of a `Navigator`: each named page route becomes a screen view. [Fita.observer] is already
@@ -242,12 +267,37 @@ class FitaNavigatorObserver extends NavigatorObserver {
     }
   }
 
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _show(route);
+  // the time until its first drawing, when the navigation is what brought it
+  void _measure(Route<dynamic>? route, {bool isFirst = false}) {
+    try {
+      if (route is! PageRoute) return;
+      final name = route.settings.name;
+      if (name == null || name.isEmpty) return Fita._drawing?.unnamed();
+      Fita._drawing?.brought(route, isFirst: isFirst);
+    } catch (_) {
+      // navigation never breaks because of the SDK
+    }
+  }
 
   @override
-  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => _show(newRoute);
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _show(route);
+    _measure(route, isFirst: previousRoute == null);
+  }
 
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _show(previousRoute);
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _show(newRoute);
+    if (newRoute != null && newRoute.isCurrent) _measure(newRoute);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _show(previousRoute);
+    // under a dialog, and under the page the user is dragging away, the screen was already there
+    if (route is! PageRoute || !route.opaque) return;
+    // the page's own navigator: a shell of go_router hands over the pages of the ones inside it
+    if ((route.navigator ?? navigator)?.userGestureInProgress ?? false) return Fita._drawing?.cancel();
+    _measure(previousRoute);
+  }
 }

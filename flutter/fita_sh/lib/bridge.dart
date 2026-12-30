@@ -2,3 +2,4 @@
 library;
 
 export 'src/fita.dart' show FitaBridge;
+export 'src/replays.dart' show ReplayLink, ReplayListener;

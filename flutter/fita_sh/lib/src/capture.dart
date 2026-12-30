@@ -26,6 +26,9 @@ class Capture {
   final Lane _lane;
   final Scope _scope;
   final int Function() _now;
+
+  /// An error is on its way to Fita, already without what never leaves the app.
+  void Function(Map<String, Object?> event) onSent = (_) {};
   final _sent = Expando<({String id, int at})>();
 
   /// Sends the error and returns the event's id, or `null` for one the app ignores. [mechanism] says who caught it;
@@ -65,7 +68,10 @@ class Capture {
         if (person != null) 'user': {'id': person.id},
       },
       levels['error']!,
-      (clean) => envelope(clean, sdkInfo, iso(_now())),
+      (clean) {
+        onSent(clean);
+        return envelope(clean, sdkInfo, iso(_now()));
+      },
     );
     return id;
   }

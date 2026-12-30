@@ -44,6 +44,8 @@ class Lane {
     required this.onDropped,
     required int Function() now,
     this.parallel = 1,
+    this.gap = Duration.zero,
+    this.after = const [],
   }) : _dir = LaneDir(dir),
        _now = now;
 
@@ -64,6 +66,12 @@ class Lane {
 
   /// How many requests at once.
   final int parallel;
+
+  /// The pause between two requests, while there is more to send: what was kept offline does not leave all at once.
+  final Duration gap;
+
+  /// The queues that share [maxDisk] with this one, and come first.
+  final List<Lane> after;
 
   /// Joins the batch.
   final Joiner joiner;
@@ -90,6 +98,8 @@ class Lane {
   int _failures = 0; // requests that went together and failed together are one
   int _persisting = 0;
   bool _closed = false;
+  int _cleared = 0; // how many times: what was on its way to the device before the last one is thrown away
+  Future<void>? _clearing;
   double _backoff = 0; // the wait of the last failure, in seconds
   Timer? _dueTimer; // what is in memory becomes a batch
   Timer? _retryTimer; // the wait after a failure: while there is one, nothing goes out
@@ -167,6 +177,22 @@ class Lane {
     await Future.wait(pending);
   }
 
+  /// Throws everything away, what is on the device included, also from before [start].
+  void clear() {
+    _cleared++;
+    _items = [];
+    _memoryBytes = 0;
+    _batches.clear();
+    _diskBytes = 0;
+    _backoff = 0;
+    _dueTimer?.cancel();
+    _dueTimer = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _clearing = _dir.clear();
+    _changed();
+  }
+
   /// Accepts nothing more. What is in memory goes to the device, and the timers stop.
   Future<void> close() async {
     _closed = true;
@@ -202,7 +228,8 @@ class Lane {
   // sent now.
   int _shedDisk() {
     var dropped = 0;
-    while (_diskBytes > maxDisk && _batches.length > 1) {
+    final room = after.fold(maxDisk, (left, lane) => left - lane._diskBytes);
+    while (_diskBytes > room && _batches.length > 1) {
       Batch? victim;
       for (final b in _batches) {
         if (!_flying.contains(b) && (victim == null || b.priority < victim.priority)) victim = b;
@@ -236,22 +263,31 @@ class Lane {
   /// The batch becomes a file (or stays in memory, without a folder) and enters the send queue.
   Future<void> _persist(List<_Item> items) async {
     _persisting++;
+    final round = _cleared;
+    if (_clearing != null) await _clearing;
     final batch = await _dir.write(
       joiner([for (final item in items) item.data]),
       createdAt: _now(),
       priority: items.fold(0, (highest, item) => max(highest, item.priority)),
       count: items.length,
     );
+    _persisting--;
+    if (round != _cleared) {
+      await batch.delete();
+      return _changed();
+    }
     _batches.add(batch);
     _diskBytes += batch.size;
     _report(_shedDisk());
-    _persisting--;
     _changed();
     _pump();
   }
 
   Future<void> _load() async {
-    final found = await _dir.load(_now());
+    if (_clearing != null) await _clearing;
+    final round = _cleared;
+    final all = await _dir.load(_now());
+    final found = round == _cleared ? all : const <Batch>[];
     // the ones from last time are older than the ones this run has already written
     _batches.insertAll(0, found);
     _diskBytes += found.fold(0, (n, b) => n + b.size);
@@ -292,6 +328,7 @@ class Lane {
     }
     _flying.remove(batch);
     _changed();
+    if (gap > Duration.zero && _retryTimer == null && !_closed && _batches.isNotEmpty) _wait(gap.inMilliseconds / 1000);
     _pump();
   }
 

@@ -17,6 +17,12 @@ class _Device implements Device {
   Future<bool> closeNative(Duration timeout) async => true;
   @override
   void print(String line) {}
+  @override
+  Future<AppStart?> nextStart() async => null;
+  @override
+  void drawn(Duration? ago) {}
+  @override
+  Future<bool?> isOnline() async => null;
 }
 
 class _Net extends Transport {
@@ -31,6 +37,9 @@ class _Net extends Transport {
   @override
   Future<Response> call(String url, Map<String, String> headers, List<int> body, int limit) async =>
       Response(200, '{"flags":{}}'.codeUnits);
+
+  @override
+  Future<Response> get(String url, Map<String, String> headers, int limit) async => const Response(404, []);
 }
 
 class _User {

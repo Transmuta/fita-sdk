@@ -24,9 +24,12 @@ let package = Package(
             : .package(url: "https://github.com/Transmuta/fita-swift.git", from: "0.1.0"),
     ],
     targets: [
+        // Objective-C, only for the app's start: Swift has nothing that runs before main
+        .target(name: "fita_sh_starts"),
         .target(
             name: "fita_sh",
             dependencies: [
+                "fita_sh_starts",
                 .product(name: "FlutterFramework", package: "FlutterFramework"),
                 .product(name: "Fita", package: local ? "Fita" : "fita-swift"),
             ],

@@ -78,7 +78,17 @@ class Policy {
   bool isSecretName(String name, [Object? value]) => _hides(_known(_fields, name, _judgeField), value);
 
   /// The same for a parameter in a text (`?code=…`), whose list of names is longer.
-  bool isSecretParam(String name, Object? value) => _hides(_known(_params, name, _judgeParam), value);
+  bool isSecretParam(String name, Object? value) =>
+      _hides(_known(_params, name, _judgeParam), value) && !_isTimeToDecode(name, value);
+
+  /// How long Ecto took to read the rows, `decode=1.5ms`, whose name has `code` in it.
+  bool _isTimeToDecode(String name, Object? value) {
+    if (value is! String || !_time.hasMatch(value)) return false;
+    final n = normalize(name);
+    return n == 'decode' && _chosen(name, n) == null;
+  }
+
+  static final _time = RegExp(r'^\d+(?:\.\d+)?(?:ms|[uµμn]?s)$');
 
   static bool _hides(_Rule rule, Object? value) => switch (rule) {
     _Rule.open => false,

@@ -15,6 +15,9 @@ The versions follow the promise in [docs/versioning.md](../../docs/versioning.md
 
 ### Added
 
+- Device traces, off by default and turned on in Fita, in the project's settings: how long the app took to open (cold and warm starts, measured by the native part), how long each named route took to appear (the `Navigator`'s, and go_router's or any other `Router`'s whose navigations go through its `RouteInformationProvider`), and the requests given to `Fita.request`, also the ones that never reached the server. Nothing goes without consent, and `FitaOptions(traces: false)` keeps them off (`contract/device_spans.json`). `beforeSend` receives them with the kind `span`.
+- The session recording, in a package of its own, [`fita_sh_replay`](../fita_sh_replay): on Android and iOS, off by default and turned on in Fita.
+- `Fita.request(method, url)`, for the app's HTTP client: the `traceparent` of the request, and `answered`, `failed` and `cancelled` to say how it ended.
 - Properties of the user, for the flag rules by property: `Fita.identify(id, properties: {'plan': 'pro'})`. They only decide flags; those named in `keepProperties: ['plan']` also go to Fita, which shows them on the person's page.
 - `ignoreErrors`, for the errors that never go, by a text or a `RegExp`.
 - `batch`, for how often logs and events go, and `burst`, for the cap on a loop that logs.
@@ -35,6 +38,12 @@ The versions follow the promise in [docs/versioning.md](../../docs/versioning.md
 
 - The password in a connection address (`postgres://shop:password@db/shop`) and the values of the row a database quotes in its error (`Key (email)=(…)`, `Duplicate entry '…'`, the lines of Postgres; also SQLite, SQL Server, Oracle, MongoDB, Redis and Prisma) become `[redacted]` in every text, plain logs included, and the rest of the sentence stays. No option lets them through (`contract/driver_text.json`).
 - The values written by hand in a statement that a library repeats in its error or in a log (`[SQL: … where email = '…']`, `insert into … values ('…') - …`) become `[redacted]` too, quoted or as a number, wherever the statement is in the text; the statement stays.
+- The queries a library logs lose their values and keep the query: the ones of sqflite's logger and of drift's `logStatements`, and those of an ORM of a server that arrive in a text (`query_logs` and `items` in `contract/driver_text.json`). They are recognized by their shape, or by the log's `logger`; `params`, `bindings` and the like beside a query become `[redacted]`, and how long it took stays. drift prints a query of more than one line, or of more than 300 characters, in pieces: from the second piece on, nothing says that it is a query, and it goes as it is.
+- A statement is also known with the words a database takes before the table (`update or ignore …`, `delete quick from …`, `replace delayed into …`, `delete from only …`), with a join before its `set`, and as a `merge`.
+- In a text or an error of MySQL or MariaDB, what is between double quotes in a statement is a value, and becomes `[redacted]`.
+- A `Bearer …` or a JWT inside a statement goes whole: with a group of digits between dashes in it, only the digits were hidden, as a number of the statement, and the rest of the token went out. So does the value of a field or a parameter with a secret's name (`api_key: …`, `token = …`, `{token: …}`), and, outside a statement, a word of 16 characters or more with letters and digits after such a name and a space. The colour of a terminal around `Bearer` no longer hides the token from the redaction.
+- More of what databases repeat in an error: MongoDB's `failingDocumentId` and `consideredValue`, MySQL's `value is out of range in '…'`, a JSON Postgres could not read and Go's `statement: Error 1062 …`.
+- An unusual space (a no-break one, U+FEFF, U+0085) no longer hides a secret from the redaction: `Bearer\u00a0…`, `{token\u00a0:…}`, `password=true\ufeff…`.
 - Logs and events go in requests of up to 100 items and 60 KB, which is what Fita takes with the public key. Before, a larger one was refused, and what was in it was lost.
 - The SQL and its arguments in the text of a sqflite or `sqlite3` error, and a `PlatformException`'s `details`, no longer go out, in an error, a log or a field.
 - The errors inside a `ParallelWaitError`, and the one an `AsyncError` carries, go with their own stacks.

@@ -14,6 +14,9 @@ import 'text.dart';
 /// The log levels, with the priority of each one in the queue.
 const levels = {'debug': 0, 'info': 1, 'warn': 2, 'error': 3};
 
+// the systems whose traces Fita takes (`os_names`, in contract/device_spans.json)
+const _phones = {'Android', 'iOS', 'iPadOS'};
+
 /// What the SDK needs to know to work. It does not change after `init`.
 class Config {
   Config._({
@@ -73,6 +76,9 @@ class Config {
 
   /// In `development`, what would be sent goes to the console, and nothing is sent.
   bool get dryRun => env == 'development';
+
+  /// Whether the device's traces can go: on a phone, not off in the code, and not in `development`. Fita says how many.
+  bool get traces => options.traces && !dryRun && _phones.contains(device.os);
 
   /// The headers of the JSON requests.
   Map<String, String> get headers => {

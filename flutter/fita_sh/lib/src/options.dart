@@ -61,12 +61,12 @@ class FitaBurst {
   final Duration period;
 }
 
-/// An item to send, as `beforeSend` receives it: the kind (`log`, `error` or `event`) and the data in JSON.
+/// An item to send, as `beforeSend` receives it: the kind (`log`, `error`, `event` or `span`) and the data in JSON.
 class FitaItem {
   /// An item to send.
   FitaItem(this.kind, this.data);
 
-  /// `log`, `error` or `event`.
+  /// `log`, `error`, `event` or `span`.
   final String kind;
 
   /// The data, which `beforeSend` can change.
@@ -93,6 +93,7 @@ class FitaOptions {
     this.burst = const FitaBurst(),
     this.batch = const FitaBatch(),
     this.tracePropagationTargets = const [],
+    this.traces = true,
     this.captureErrors = true,
     this.capturePrint = true,
     this.nativeCrashes = true,
@@ -143,6 +144,11 @@ class FitaOptions {
   /// Where the `traceparent` goes: the host of the app's API (`api.shop.example`, which also applies to the
   /// subdomains), the start of the address (`https://api.shop.example/v1`) or a [RegExp]. Empty by default.
   final List<Pattern> tracePropagationTargets;
+
+  /// `false` never sends the device's traces: how the app started, the screens until their first drawing, and the
+  /// requests of `Fita.request`. With `true`, how many go is chosen in the project's settings, in Fita: none, until
+  /// someone turns them on. They count as traces in the plan.
+  final bool traces;
 
   /// The error nobody handled (`FlutterError.onError` and `PlatformDispatcher.onError`).
   final bool captureErrors;

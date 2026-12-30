@@ -16,8 +16,10 @@ import 'package:fita_sh/src/errors.dart' as errors;
 import 'package:fita_sh/src/ignore.dart';
 import 'package:fita_sh/src/keys.dart';
 import 'package:fita_sh/src/log_line.dart';
+import 'package:fita_sh/src/object_text.dart';
 import 'package:fita_sh/src/options.dart';
 import 'package:fita_sh/src/person.dart';
+import 'package:fita_sh/src/query_log.dart';
 import 'package:fita_sh/src/redact.dart';
 import 'package:fita_sh/src/text.dart';
 import 'package:fita_sh/src/transport.dart';
@@ -60,17 +62,15 @@ List<String> _halves(String json) {
   return out;
 }
 
-// the texts built to hang a search, each within the limit
-void _expectCost(List<Map<String, Object?>> texts, int limit, Policy policy) {
-  String join(Object? pieces) =>
-      [for (final p in (pieces! as List<Object?>).cast<List<Object?>>()) (p[0]! as String) * (p[1]! as int)].join();
+// the texts built to hang a search: the time grows with the text, and no faster
+void _expectCost(List<Map<String, Object?>> texts, Map<String, Object?> file, Policy policy) {
+  final limits = file['cost_growth']! as Map<String, Object?>;
   final slow = <String>[];
   for (final k in texts) {
-    final input = join(k['input']);
-    final best = bestTime(limit, () {
-      expect(redactText(input, policy) == join(k['expected']), isTrue, reason: 'text: ${k['name']}');
-    });
-    if (best >= limit) slow.add('${k['name']}: $best ms');
+    final input = k['input']! as List<Object?>;
+    expect(redactText(build(input), policy) == build(k['expected']! as List<Object?>), isTrue, reason: '${k['name']}');
+    final ratio = growthOf((text) => redactText(text, policy), input, limits);
+    if (ratio > (limits['max_ratio']! as num)) slow.add('${k['name']}: $ratio times');
   }
   expect(slow, isEmpty);
 }
@@ -215,7 +215,7 @@ void main() {
     if (c == null) return markTestSkipped('no contract/ folder');
     final texts = [..._list(c, 'cost'), ..._list(c, 'objects_cost')];
     expect(texts.length, greaterThanOrEqualTo(20));
-    _expectCost(texts, c['cost_max_ms']! as int, Policy());
+    _expectCost(texts, c, Policy());
   });
 
   test('driver_text.json: the password of an address and the row a database quotes', () {
@@ -226,17 +226,62 @@ void main() {
     final passwords = _list(c, 'passwords');
     final rows = _list(c, 'rows');
     expect(passwords.length, greaterThanOrEqualTo(17));
-    expect(rows.length, greaterThanOrEqualTo(87));
+    expect(rows.length, greaterThanOrEqualTo(117));
     final statements = _list(c, 'statements');
-    expect(statements.length, greaterThanOrEqualTo(50));
-    for (final k in [...passwords, ...rows, ...statements]) {
+    expect(statements.length, greaterThanOrEqualTo(96));
+    // what says that the list is of a database's texts is a command of MongoDB's, which only a server writes:
+    // the rule of command_log.json is not in this SDK (contract/README.md)
+    const ofCommands = "a statement after a log of MongoDB's, in a list";
+    expect(statements.where((k) => k['name'] == ofCommands), hasLength(1));
+    for (final k in [...passwords, ...rows, ...statements.where((k) => k['name'] != ofCommands)]) {
       final expected = k['expected']! as String;
       expect(redactText(k['input']! as String, policy), expected, reason: '${k['name']}');
       expect(redactText(expected, policy), expected, reason: '${k['name']}, again');
     }
     final texts = _list(c, 'cost');
-    expect(texts.length, greaterThanOrEqualTo(17));
-    _expectCost(texts, c['cost_max_ms']! as int, policy);
+    expect(texts.length, greaterThanOrEqualTo(40));
+    _expectCost(texts, c, policy);
+  });
+
+  test('driver_text.json: the log of a query, and what the rest of an item says', () {
+    final c = _load('driver_text.json');
+    if (c == null) return markTestSkipped('no contract/ folder');
+    final policy = Policy(patterns: false, allow: ['password']);
+    final logs = _list(c, 'query_logs');
+    expect(logs.length, greaterThanOrEqualTo(167));
+    for (final k in logs) {
+      final logger = k['logger'];
+      Object? hide(Object? message) => redactItem('log', {'logger': ?logger, 'message': message}, policy)['message'];
+      expect(hide(k['input']), k['expected'], reason: '${k['name']}');
+      expect(hide(k['expected']), k['expected'], reason: '${k['name']}, again');
+      if (logger == null) expect(redactText(k['input']! as String, policy), k['expected'], reason: '${k['name']}');
+    }
+    final items = _list(c, 'items');
+    expect(items.length, greaterThanOrEqualTo(22));
+    for (final k in items) {
+      final type = k['type']! as String;
+      for (final input in [k['input'], k['expected']]) {
+        expectJson(redactItem(type, input! as Map<String, Object?>, policy), k['expected'], '${k['name']}');
+      }
+    }
+    final loggers = [for (final name in c['query_loggers']! as List<Object?>) '$name'.toLowerCase()];
+    expect(queryLoggers, loggers);
+    expect(loggers.where((name) => !isQueryLogger(name) || !isQueryLogger('$name.x')), isEmpty);
+    expect(loggers.where((name) => isQueryLogger('${name}x')), isEmpty);
+  });
+
+  test('redact.json: the spaces', () {
+    final c = _load('redact.json');
+    if (c == null) return markTestSkipped('no contract/ folder');
+    final spaces = {
+      for (final code in (c['v2']! as Map<String, Object?>)['spaces']! as List<Object?>) int.parse('$code', radix: 16),
+    };
+    for (var code = 0; code < 0x10000; code++) {
+      final text = String.fromCharCode(code);
+      expect(isSpace(code), spaces.contains(code), reason: '$code');
+      final hidden = redactText('Bearer${text}abcdef123456', Policy()).endsWith('[redacted]');
+      expect(hidden, spaces.contains(code), reason: 'Bearer and $code');
+    }
   });
 
   test('person.json: who is nobody, what decides a flag and what is kept', () async {

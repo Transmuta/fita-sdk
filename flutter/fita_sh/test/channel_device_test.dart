@@ -91,6 +91,48 @@ void main() {
     );
   });
 
+  test('the starts, the first frame and the way out, as the native part says them', () async {
+    platform(
+      (call) => switch (call.method) {
+        'info' => {'os': 'iOS', 'systemName': 'iPadOS'},
+        'nextStart' => {'cold': true, 'at': 1798459200000, 'ms': 812},
+        'online' => false,
+        _ => null,
+      },
+    );
+    expect((await device.info()).os, 'iPadOS');
+    expect(await device.nextStart(), (cold: true, at: 1798459200000, took: const Duration(milliseconds: 812)));
+    expect(await device.isOnline(), isFalse);
+    device
+      ..drawn(const Duration(milliseconds: 7))
+      ..drawn(null);
+    expect(
+      [for (final c in calls.skip(3)) c.arguments],
+      [
+        {'agoMs': 7},
+        {'agoMs': null},
+      ],
+    );
+  });
+
+  test('a native part without them, broken, or with an answer that says nothing', () async {
+    for (final answer in <Object? Function(MethodCall)?>[
+      null,
+      (_) => throw PlatformException(code: 'x'),
+      (_) => null,
+    ]) {
+      platform(answer);
+      expect([await device.nextStart(), await device.isOnline()], [null, null]);
+      device.drawn(Duration.zero);
+    }
+    platform((_) => {'cold': 'yes', 'at': 1, 'ms': 1});
+    expect(await device.nextStart(), isNull);
+    platform((_) => {'cold': true, 'at': 1, 'ms': -1});
+    expect(await device.nextStart(), isNull);
+    platform((_) => <String, Object?>{});
+    expect((await device.info()).os, isNull);
+  });
+
   test('the warning goes to the console outside the app\'s zone, and does not come back as a log', () {
     final seen = <String>[];
     runZoned(

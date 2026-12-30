@@ -10,6 +10,8 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
+import io.flutter.embedding.engine.renderer.FlutterRenderer;
+import io.flutter.embedding.engine.renderer.FlutterUiDisplayListener;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import java.io.File;
@@ -23,25 +25,67 @@ import sh.fita.android.FitaOptions;
 /**
  * The Android part of fita_sh. Dart asks here for what only Android knows (the app's folder outside the backup, the
  * app's version, the device, when the process started) and turns on Fita's Android SDK only for crashes in the Java
- * part of the app and the ANR ({@link FitaBridge}). No call here returns an error to Dart: what fails becomes an
- * empty answer.
+ * part of the app and the ANR ({@link FitaBridge}). It also tells Dart how long the app took to open
+ * ({@link FitaStartProvider}). No call here returns an error to Dart: what fails becomes an empty answer.
  */
-public final class FitaShPlugin implements FlutterPlugin, MethodChannel.MethodCallHandler {
+public final class FitaShPlugin implements FlutterPlugin, MethodChannel.MethodCallHandler, FlutterUiDisplayListener {
     private static final String TAG = "fita";
     private MethodChannel channel;
     private Context context;
+    private FlutterRenderer renderer;
+    // Dart waits for the next start of the app
+    private MethodChannel.Result nextStart;
 
     @Override
     public void onAttachedToEngine(FlutterPluginBinding binding) {
         context = binding.getApplicationContext();
         channel = new MethodChannel(binding.getBinaryMessenger(), "sh.fita/flutter");
         channel.setMethodCallHandler(this);
+        try {
+            // Flutter's own: the binding only has it as TextureRegistry
+            Object textures = binding.getTextureRegistry();
+            if (!(textures instanceof FlutterRenderer)) return;
+            FlutterRenderer it = (FlutterRenderer) textures;
+            // one that is already on the screen calls the listener right away
+            if (it.isDisplayingFlutterUi()) FitaStartProvider.drawnBefore();
+            it.addIsDisplayingFlutterUiListener(this);
+            renderer = it;
+        } catch (Throwable e) {
+            // no start is measured, and the app carries on
+        }
+    }
+
+    @Override
+    public void onFlutterUiDisplayed() {
+        try {
+            FitaStartProvider.drawn(this::started);
+        } catch (Throwable e) {
+            // this start is not measured
+        }
+    }
+
+    @Override
+    public void onFlutterUiNoLongerDisplayed() {}
+
+    // without Dart waiting, the start is thrown away
+    private void started(boolean cold, long at, long ms) {
+        MethodChannel.Result waiting = nextStart;
+        nextStart = null;
+        if (waiting == null) return;
+        Map<String, Object> start = new HashMap<>();
+        start.put("cold", cold);
+        start.put("at", at);
+        start.put("ms", ms);
+        waiting.success(start);
     }
 
     @Override
     public void onDetachedFromEngine(FlutterPluginBinding binding) {
         if (channel != null) channel.setMethodCallHandler(null);
         channel = null;
+        nextStart = null;
+        if (renderer != null) renderer.removeIsDisplayingFlutterUiListener(this);
+        renderer = null;
     }
 
     @Override
@@ -61,6 +105,16 @@ public final class FitaShPlugin implements FlutterPlugin, MethodChannel.MethodCa
                     return;
                 case "close":
                     close(call, result);
+                    return;
+                case "nextStart":
+                    nextStart = result;
+                    return;
+                case "online":
+                    online(result);
+                    return;
+                case "drawn":
+                    // here the engine itself says when its first frame is on the screen
+                    result.success(null);
                     return;
                 default:
                     result.notImplemented();
@@ -146,7 +200,7 @@ public final class FitaShPlugin implements FlutterPlugin, MethodChannel.MethodCa
         Number timeout = call.argument("timeoutMs");
         final long ms = timeout != null ? Math.max(0, timeout.longValue()) : 2000;
         final Handler main = new Handler(Looper.getMainLooper());
-        Thread t = new Thread(() -> {
+        background("fita-close", () -> {
             boolean ok;
             try {
                 ok = Fita.close(ms);
@@ -155,7 +209,20 @@ public final class FitaShPlugin implements FlutterPlugin, MethodChannel.MethodCa
             }
             final boolean done = ok;
             main.post(() -> result.success(done));
-        }, "fita-close");
+        });
+    }
+
+    // the system's sockets are not for the main thread
+    private static void online(final MethodChannel.Result result) {
+        final Handler main = new Handler(Looper.getMainLooper());
+        background("fita-route", () -> {
+            Boolean online = Route.exists();
+            main.post(() -> result.success(online));
+        });
+    }
+
+    static void background(String name, Runnable run) {
+        Thread t = new Thread(run, name);
         t.setDaemon(true);
         t.start();
     }

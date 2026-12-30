@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:fita_sh/src/device.dart';
 import 'package:fita_sh/src/transport.dart';
@@ -18,6 +19,32 @@ class FakeDevice implements Device {
   bool nativeClosed = false;
   String? version = '2.14.1';
   int? processStart = DateTime.now().millisecondsSinceEpoch - 800;
+  String? os = 'Android';
+
+  /// What the native part measured; [startsAsked] is how many times Dart waited for it.
+  Completer<AppStart?>? waitingStart;
+  int startsAsked = 0;
+  final drawnAgo = <Duration?>[];
+  bool? online = true;
+
+  @override
+  Future<AppStart?> nextStart() {
+    startsAsked++;
+    return (waitingStart = Completer()).future;
+  }
+
+  /// The app started: Dart is told, if it is waiting.
+  void started({required int ms, bool cold = true, int at = 1798459200000}) {
+    final waiting = waitingStart;
+    waitingStart = null;
+    waiting?.complete((cold: cold, at: at, took: Duration(milliseconds: ms)));
+  }
+
+  @override
+  void drawn(Duration? ago) => drawnAgo.add(ago);
+
+  @override
+  Future<bool?> isOnline() async => online;
 
   @override
   Future<DeviceInfo> info() async => DeviceInfo(
@@ -26,6 +53,7 @@ class FakeDevice implements Device {
     appVersion: version,
     appBuild: '42',
     processStart: processStart,
+    os: os,
     contexts: const {
       'os': {'name': 'Android', 'version': '16'},
     },
@@ -79,11 +107,28 @@ class FakeTransport extends Transport {
   Future<SendResult> send(String url, Map<String, String> headers, List<int> body) async {
     await Future<void>.delayed(Duration.zero);
     if (offline) return SendResult.again;
-    sent.add(Sent(url, Map.of(headers), utf8.decode(body)));
+    sent.add(Sent(url, Map.of(headers), utf8.decode(isGzip(body) ? gzip.decode(body) : body)));
     for (final r in results.entries) {
       if (url.endsWith(r.key)) return r.value;
     }
     return SendResult.sent;
+  }
+
+  /// How long Fita takes to say it.
+  Duration settingsDelay = Duration.zero;
+
+  /// What Fita answers to how much of the device's traces to send (`GET /v1/app`), and the addresses it was asked in.
+  final settingsAsked = <String>[];
+  int settingsStatus = 200;
+  String? settingsBody = '{"traces":{"sample_rate":0}}';
+
+  @override
+  Future<Response> get(String url, Map<String, String> headers, int limit) async {
+    if (offline) throw const SocketException('no network');
+    settingsAsked.add(url);
+    if (settingsDelay > Duration.zero) await Future<void>.delayed(settingsDelay);
+    final body = settingsBody;
+    return Response(settingsStatus, body == null ? null : utf8.encode(body));
   }
 
   @override
@@ -105,7 +150,28 @@ class FakeTransport extends Transport {
       for (final i in s.json! as List<Object?>) i! as Map<String, Object?>,
   ];
 
+  /// The spans of every request with the device's traces.
+  List<Map<String, Object?>> get spans => [
+    for (final s in to('/v1/traces'))
+      for (final span in spansOf(s.json)) span,
+  ];
+
   List<Map<String, Object?>> get errors => [for (final s in to('/api/1/envelope/')) s.envelopeEvent];
+}
+
+/// The spans of a request in OTLP.
+List<Map<String, Object?>> spansOf(Object? body) => [
+  for (final resource in (body! as Map)['resourceSpans'] as List<Object?>)
+    for (final scope in (resource! as Map)['scopeSpans'] as List<Object?>)
+      ...((scope! as Map)['spans'] as List<Object?>).cast<Map<String, Object?>>(),
+];
+
+/// The value of an attribute of a span, or `null`.
+Object? attributeOf(Map<String, Object?> span, String name) {
+  for (final pair in (span['attributes']! as List<Object?>).cast<Map<String, Object?>>()) {
+    if (pair['key'] == name) return (pair['value']! as Map).values.single;
+  }
+  return null;
 }
 
 /// Waits for [condition] to become true, for up to [seconds].
@@ -138,14 +204,39 @@ bool deepEquals(Object? a, Object? b) {
   return a == b;
 }
 
-/// The best time of [body], in ms: it tries again until it is under [limit], up to 20 times. A busy machine stops a
-/// test for longer than what is measured; what is really slow is slow in all of them.
-int bestTime(int limit, void Function() body) {
-  var best = 1 << 30;
-  for (var i = 0; i < 20 && best >= limit; i++) {
+/// A text in repeated pieces, `[text, times]`, with a [part] of its repetitions.
+String build(List<Object?> pieces, [int part = 1]) => [
+  for (final piece in pieces.cast<List<Object?>>()) (piece[0]! as String) * max(1, (piece[1]! as int) ~/ part),
+].join();
+
+/// How many times longer [run] takes with the whole text than with a part of it (`cost_growth_about`, in
+/// `contract/driver_text.json`): a slow machine passes, and a quadratic rule does not. It measures again until it is
+/// within the [limits].
+double growthOf(void Function(String text) run, List<Object?> pieces, Map<String, Object?> limits) {
+  final whole = build(pieces);
+  final few = build(pieces, limits['part']! as int);
+  final tries = limits['tries']! as int;
+  var ratio = double.infinity;
+  for (var i = 0; i < tries && ratio > (limits['max_ratio']! as num); i++) {
+    final short = _timeOf(() => run(few), tries);
+    final long = _timeOf(() => run(whole), tries);
+    if (long > (limits['max_ms']! as int) * 1000) throw StateError('it hangs: $long us');
+    ratio = min(ratio, long / short);
+  }
+  return ratio;
+}
+
+/// The time of one run, in microseconds: the best of [tries], each with enough runs for the clock to see.
+double _timeOf(void Function() run, int tries) {
+  var best = double.infinity;
+  for (var i = 0; i < tries; i++) {
     final watch = Stopwatch()..start();
-    body();
-    if (watch.elapsedMilliseconds < best) best = watch.elapsedMilliseconds;
+    var runs = 0;
+    while (watch.elapsedMicroseconds < 1000) {
+      run();
+      runs++;
+    }
+    best = min(best, watch.elapsedMicroseconds / runs);
   }
   return best;
 }

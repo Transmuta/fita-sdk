@@ -26,16 +26,20 @@ import 'config.dart';
 import 'device.dart';
 import 'flags.dart';
 import 'guard.dart';
-import 'ids.dart';
 import 'lanes.dart';
 import 'logs.dart';
 import 'options.dart';
 import 'outbox.dart';
 import 'person.dart';
+import 'replays.dart';
+import 'request.dart';
 import 'safe.dart';
 import 'scope.dart';
+import 'settings.dart';
 import 'store.dart';
 import 'targets.dart';
+import 'traces.dart' show headerOf, newIds;
+import 'tracing.dart';
 import 'transport.dart';
 import 'visit.dart';
 
@@ -48,34 +52,43 @@ const userAgent = 'fita-sh-flutter/$sdkVersion';
 /// The `sdk` of the error's envelope.
 const sdkInfo = <String, Object?>{'name': 'fita-sh.flutter', 'version': sdkVersion};
 
-// The mark in the id of a span created on a device (contract/browser.json): it is how Fita knows that the
-// server's entry span is a root. Without it, the request disappears from the request list.
-const _deviceMark = 'f17af17a';
-
 // Above this, it was not a launch: the process already existed (the system created it before, or the app sat idle).
 const _longestStart = Duration(minutes: 1);
 
 /// The client.
 class Client {
-  /// A client, with the device, the network, the clock and the `--dart-define` constants.
+  /// A client, with the device, the network, the time of day ([now]), a [clock] that never goes back and the `--dart-define` constants.
   Client({
     required Device device,
     Transport? transport,
     int Function()? now,
+    Duration Function()? clock,
     Map<String, String> environment = const {},
-  }) : this._(device, transport ?? HttpTransport(), now ?? (() => DateTime.now().millisecondsSinceEpoch), environment);
+  }) : this._(
+         device,
+         transport ?? HttpTransport(),
+         now ?? (() => DateTime.now().millisecondsSinceEpoch),
+         clock ?? _running(),
+         environment,
+       );
 
-  Client._(this._device, this._transport, this._now, this._environment) : _guard = Guard(_device, _now);
+  Client._(this._device, this._transport, this._now, this._clock, this._environment) : _guard = Guard(_device, _now);
 
   final Device _device;
   final Transport _transport;
   final int Function() _now;
+  final Duration Function() _clock;
   final Map<String, String> _environment;
   final Guard _guard;
   final List<void Function()> _cleanups = [];
   bool _initialized = false;
   bool _starting = false;
   bool _closed = false;
+
+  static Duration Function() _running() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
 
   // the parts, or null with the SDK off: every call starts here
   _Parts? _parts;
@@ -118,12 +131,14 @@ class Client {
   Future<bool> _start(String? key, FitaOptions options) async {
     final config = await Config.read(key, options, _environment, _device, _guard);
     if (config == null || _closed) return false;
-    final parts = _parts = _Parts(config, _device, _transport, _guard, _now);
+    final parts = _parts = _Parts(config, _device, _transport, _guard, _now, _clock);
     final flags = _flags = parts.flags;
     await parts.visit.load();
     parts.lanes.start();
     await flags.load();
     flags.start();
+    parts.tracing.refresh();
+    unawaited(parts.tracing.watchStarts());
     // close can come in the middle of init, and the native part has already been turned off
     if (_closed) return false;
     if (options.nativeCrashes || options.appHangs) {
@@ -160,7 +175,11 @@ class Client {
       return true;
     }
     final watch = Stopwatch()..start();
+    parts.tracing.stop();
+    parts.settings.stop();
     parts.logs.sayDropped();
+    // before the queues: it still has its last chunk
+    await parts.replays.close().timeout(timeout, onTimeout: () {});
     final done = await Future.wait([parts.lanes.flush(timeout), _device.closeNative(timeout)]);
     _closed = true;
     await parts.lanes.close();
@@ -193,8 +212,26 @@ class Client {
     if (parts.visit.resume()) parts.analytics.forgetScreen();
     unawaited(parts.visit.save());
     parts.lanes.wake();
+    parts.tracing.refresh();
+    parts.replays.changed();
     parts.analytics.appOpen(cold: false);
   });
+
+  /// The app's first frame is on the screen, since [ago]; `null` when it already was when the SDK turned on.
+  void drawn(Duration? ago) => _run('drawn', (parts) => parts.tracing.drawn(ago));
+
+  /// Whether the time a screen takes is of use now.
+  bool get measures => _guard.call('measures', false, () => _parts?.tracing.measures ?? false);
+
+  /// The time of day, in ms since 1970.
+  int get now => _now();
+
+  /// A time that never goes back.
+  Duration get clock => _clock();
+
+  /// The screen [name] had its first drawing, [took] after the navigation, which was at [startMs].
+  void screenDrawn(String name, int startMs, Duration took) =>
+      _run('screenDrawn', (parts) => parts.tracing.screen(name, startMs, took));
 
   /// The app went to the background: what is in memory goes to the device and is sent right away, if possible.
   Future<void> background() => _guard.later('background', null, () async {
@@ -202,7 +239,12 @@ class Client {
     if (parts == null) return;
     parts.visit.touch();
     parts.logs.sayDropped();
-    await Future.wait([parts.visit.save(), parts.lanes.persist()]);
+    // the logs and the errors do not wait for the recording's last chunk
+    await Future.wait([
+      parts.visit.save(),
+      parts.lanes.persist(),
+      parts.replays.background().then((_) => parts.lanes.persist()),
+    ]);
     parts.lanes.wake();
   });
 
@@ -263,6 +305,7 @@ class Client {
     final path = Scope.path(name);
     parts.scope.show(path);
     parts.analytics.screen(path);
+    parts.replays.screen();
   });
 
   /// On/off, right away.
@@ -286,9 +329,17 @@ class Client {
     if (!granted) {
       unawaited(parts.visit.withdraw());
       unawaited(parts.flags.forget());
+      parts.tracing.withdraw();
+      parts.replays.withdraw();
     } else if (!parts.visit.consented) {
       parts.visit.consented = true;
-      unawaited(parts.visit.load().then((_) => _countScreen()));
+      unawaited(
+        parts.visit.load().then((_) {
+          _countScreen();
+          _run('consent', (parts) => parts.replays.consented());
+        }),
+      );
+      parts.tracing.refresh();
     }
   });
 
@@ -300,20 +351,38 @@ class Client {
     parts.analytics.screen(path);
   });
 
+  /// Whoever takes the pictures of the session recording. `null` when nobody would send them.
+  ReplayLink? onReplay(ReplayListener listener) {
+    final parts = _parts;
+    return parts == null ? null : _guard.call('replay', null, () => parts.replays.listen(listener));
+  }
+
   /// The `traceparent` for a request to the app's API, if the address is among the targets (and is not Fita).
   String? traceparent(Uri url) {
     final config = _parts?.config;
     if (config == null) return null;
-    return _guard.call('traceparent', null, () {
-      final allowed = !isTarget(url, [config.host]) && isTarget(url, config.options.tracePropagationTargets);
-      return allowed ? '00-${hex(16)}-$_deviceMark${hex(4)}-01' : null;
+    return _guard.call('traceparent', null, () => _isOurs(url, config) ? headerOf(newIds()) : null);
+  }
+
+  /// A request about to go out, for its header and to measure it.
+  FitaRequest request(String method, Uri url) {
+    final parts = _parts;
+    final nothing = FitaRequest(null, null);
+    if (parts == null) return nothing;
+    return _guard.call('request', nothing, () {
+      final config = parts.config;
+      if (isTarget(url, [config.host])) return nothing;
+      return parts.tracing.request(method, url, isTarget: _isOurs(url, config));
     });
   }
+
+  static bool _isOurs(Uri url, Config config) =>
+      !isTarget(url, [config.host]) && isTarget(url, config.options.tracePropagationTargets);
 }
 
 /// The parts of a client that is on. Each one receives only what it uses.
 class _Parts {
-  _Parts(this.config, Device device, Transport transport, Guard guard, int Function() now) {
+  _Parts(this.config, Device device, Transport transport, Guard guard, int Function() now, Duration Function() clock) {
     final dir = config.device.dir;
     final root = dir == null ? null : Directory(dir);
     store = Store(root);
@@ -325,6 +394,10 @@ class _Parts {
     capture = Capture(config, outbox, lanes.errors, scope, now);
     analytics = Analytics(config, outbox, lanes.events, scope, visit, now);
     flags = Flags(config, transport, guard, store, visit, scope, analytics, now);
+    settings = Settings(config, store, transport, guard, now);
+    tracing = Tracing(config, device, guard, settings, scope, visit, lanes, outbox, now: now, clock: clock);
+    replays = Replays(config, guard, store, lanes, scope, visit, settings, now);
+    capture.onSent = replays.failed;
   }
 
   final Config config;
@@ -336,4 +409,7 @@ class _Parts {
   late final Capture capture;
   late final Analytics analytics;
   late final Flags flags;
+  late final Settings settings;
+  late final Tracing tracing;
+  late final Replays replays;
 }
