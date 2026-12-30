@@ -423,6 +423,8 @@ importers:
 
   packages/react-native: {}
 
+  packages/react-native-replay: {}
+
   packages/shared: {}
 
   packages/tag: {}

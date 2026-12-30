@@ -21,6 +21,7 @@ export default defineConfig({
 				'packages/node/src/**': { lines: 97 },
 				'packages/node-tracing/src/**': { lines: 96 },
 				'packages/react-native/src/**': { lines: 98 },
+				'packages/react-native-replay/src/**': { lines: 99 },
 				'packages/shared/src/**': { lines: 99 },
 				'packages/tag/src/**': { lines: 100 }
 			}

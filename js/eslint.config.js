@@ -9,6 +9,7 @@ export default defineConfig(
 			'**/coverage/**',
 			'**/generated/**',
 			'packages/react-native/{android,ios,e2e}/**',
+			'packages/react-native-replay/android/**',
 			// what the framework apps of the end-to-end scenario build
 			'e2e/*/{build,.svelte-kit,.next,.nuxt,.output}/**'
 		]
