@@ -83,6 +83,9 @@ final class DrawingTests: XCTestCase {
         XCTAssertEqual(frames(&late, 700), [], "the launch was over")
         var ahead = turnedOn(launched: nil, prewarmed: true)
         XCTAssertEqual(frames(&ahead, 700), [], "prewarmed")
+        ahead.background()
+        ahead.foreground(at: 5000)
+        XCTAssertEqual(frames(&ahead, 5100), start(.warm, 5000, 100), "and, back from the background, it has a warm one")
     }
 
     func testAProcessBornForSomethingElseHasNoColdStart() {
