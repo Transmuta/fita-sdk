@@ -13,7 +13,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
   }
 }
 
-/// Touches where the setting `touch` says (`x y n`, in points), by the same door a real finger comes in.
+/// Touches where the setting `touch` says (`x y n shop`, in points), by the same door a real finger comes in.
 @MainActor
 private enum Finger {
   private static var last: String?
@@ -38,7 +38,11 @@ private enum Finger {
       window.sendEvent(FakeEvent(touch))
     }
     // for the test to know that it was made
-    UserDefaults.standard.set(said, forKey: "touched")
+    guard let shop = said.split(separator: " ").last, let url = URL(string: "\(shop)/look") else { return }
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"
+    request.httpBody = Data("FITA_TOUCHED {\"x\":\(place[0]),\"y\":\(place[1])}".utf8)
+    URLSession.shared.dataTask(with: request).resume()
   }
 
   /// iOS would not know what to do with an event it did not make: under the SDK's hook, nobody gets it.

@@ -38,6 +38,8 @@ function check(what, right) {
 
 /** Each screen: when it was there, where it was touched, and how it really was. */
 const screens = new Map();
+/** On iOS, the touches the app made on itself. */
+const made = [];
 let result;
 
 async function look({ name, at, taps }) {
@@ -53,14 +55,14 @@ async function look({ name, at, taps }) {
 /** One line of what the app says. `true` for the last one. */
 function hear(line) {
 	const [, what, json] =
-		/(FITA_LOOK|FITA_LEFT|FITA_LOST|FITA_E2E) (.*)$/.exec(line.trimEnd()) ?? [];
+		/(FITA_LOOK|FITA_LEFT|FITA_TOUCHED|FITA_E2E) (.*)$/.exec(line.trimEnd()) ?? [];
 	if (what === 'FITA_LOOK')
 		look(JSON.parse(json)).catch((e) => check(`the screen could be looked at: ${e}`, false));
 	if (what === 'FITA_LEFT') {
 		const { name, at } = JSON.parse(json);
 		if (screens.has(name)) screens.get(name).to = at;
 	}
-	if (what === 'FITA_LOST') console.log(`  the app did not touch itself: ${json}`);
+	if (what === 'FITA_TOUCHED') made.push({ at: Date.now(), ...JSON.parse(json) });
 	if (what === 'FITA_E2E') result = JSON.parse(json);
 	return what === 'FITA_E2E';
 }
@@ -289,11 +291,18 @@ try {
 }
 
 const touches = (name) => marks.filter((m) => m.path === name && 'click rage'.includes(m.kind));
-for (const name of ['shop-a', 'modal-a'])
+for (const name of ['shop-a', 'modal-a']) {
+	const { from, to } = screens.get(name) ?? {};
+	if (isIos)
+		check(
+			`${name}: the touch was made`,
+			made.filter(({ at }) => at >= from && at <= to).length === 1
+		);
 	check(
 		`${name}: the touch on the button is told ${JSON.stringify(touches(name))}`,
 		touches(name).length === 1
 	);
+}
 for (const name of ['answers', 'colours', 'bottom', 'keypad'])
 	check(
 		`${name}: the touch is not, and it was made`,
