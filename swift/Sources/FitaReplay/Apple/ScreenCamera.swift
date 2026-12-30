@@ -118,10 +118,11 @@ final class ScreenCamera {
     }
 
     private func take() {
-        let from = Meter.clock()
+        // of processor: a device busy with something else is not a recording that weighs
+        let from = Meter.now()
         let now = Session.now()
-        last = from
-        device(from)
+        last = Meter.clock()
+        device(last)
         let isSecond = first != nil
         let before = first
         first = nil
@@ -140,13 +141,13 @@ final class ScreenCamera {
             if isStill, !isSecond {
                 // what the screen has may be of a moment before: the pixels only go if nothing moved until the next look
                 first = (scene.blocks, turn)
-                pace.spent(main: Meter.clock() - from, at: Meter.clock())
+                pace.spent(main: Meter.now() - from, at: Meter.clock())
                 return after(ScreenCamera.settle)
             }
             if isStill, let before, before.turn == turn, before.blocks == scene.blocks { shown = copies(reader.pieces, scene) }
             scene.coverShown(except: Set(shown.keys))
         }
-        room.develop(Shot(scene: scene, shown: shown, turn: turn, at: now, onMain: Meter.clock() - from))
+        room.develop(Shot(scene: scene, shown: shown, turn: turn, at: now, onMain: Meter.now() - from))
     }
 
     private func device(_ now: Double) {
@@ -216,9 +217,9 @@ final class ScreenCamera {
         if seen?.passes != passes {
             // a keypad may have just appeared: without knowing, the place is not told
             guard pace.isLight else { return nil }
-            let from = Meter.clock()
+            let from = Meter.now()
             _ = read()
-            pace.spent(main: Meter.clock() - from, at: Meter.clock())
+            pace.spent(main: Meter.now() - from, at: Meter.clock())
         }
         guard let seen, seen.passes == passes, seen.windows.contains(window) else { return nil }
         let scene = seen.scene

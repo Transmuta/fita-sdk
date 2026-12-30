@@ -3,7 +3,6 @@
 // and the JSON and the gzip of a chunk, on an isolate of their own (README.md, "What it costs").
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
@@ -12,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'averages.dart';
+import 'cpu.dart';
 import 'fingers.dart';
 import 'pace.dart';
 import 'palette.dart';
@@ -46,7 +46,7 @@ class Camera {
 
   /// How often.
   final Pace pace;
-  late final Averages _averages = Averages(want, onSpent: (ms) { pace.spent(other: ms); stdout.writeln('FITA_PACE average other=$ms'); });
+  late final Averages _averages = Averages(want, onSpent: (ms) => pace.spent(other: ms));
   late final Reader _reader = Reader(_averages);
   late final Fingers _fingers = Fingers(now: _now, down: _down, tapped: _tapped);
   final _clock = Stopwatch()..start();
@@ -111,7 +111,6 @@ class Camera {
     if (wait < _settle) wait = _settle;
     final owed = pace.owed;
     if (wait < owed) wait = owed;
-stdout.writeln('FITA_PACE now=${_now()} wait=${wait.inMilliseconds} owed=${owed.inMilliseconds} turn=$_turn');
     _timer = Timer(wait, () {
       _timer = null;
       _isDue = true;
@@ -129,7 +128,6 @@ stdout.writeln('FITA_PACE now=${_now()} wait=${wait.inMilliseconds} owed=${owed.
   void _take() {
     _isDue = false;
     final now = _now();
-stdout.writeln('FITA_PACE take now=$now away=$_isAway on=${_recorder.isOn(now)} paused=${pace.isPaused} turn=$_turn');
     if (_isAway) return;
     if (!_recorder.isOn(now) || pace.isPaused) {
       _next = _clock.elapsed + pace.interval;
@@ -140,7 +138,7 @@ stdout.writeln('FITA_PACE take now=$now away=$_isAway on=${_recorder.isOn(now)} 
       return;
     }
     _isWanted = false;
-    final watch = Stopwatch()..start();
+    final from = cpu();
     try {
       final view = _view;
       if (view == null) return;
@@ -149,7 +147,7 @@ stdout.writeln('FITA_PACE take now=$now away=$_isAway on=${_recorder.isOn(now)} 
       final scale = width / view.size.width;
       final blocks = drawingOf(scene.blocks, scale);
       final pieces = _pixelsOf(view, scene.blocks, scale);
-      final onMain = _since(watch);
+      final onMain = cpu() - from;
       _next = _clock.elapsed + pace.interval;
       if (pieces.isEmpty && !_recorder.isBlank && listEquals(blocks, _last)) return pace.took(onMain, 0);
       _last = blocks;
@@ -157,12 +155,10 @@ stdout.writeln('FITA_PACE take now=$now away=$_isAway on=${_recorder.isOn(now)} 
       unawaited(_develop(width, height, blocks, pieces, view.size, now, onMain));
     } catch (_) {
       // this one is lost: the app does not notice, and there will be another
-      pace.spent(onMain: _since(watch));
+      pace.spent(onMain: cpu() - from);
       _lost();
     }
   }
-
-  static double _since(Stopwatch watch) => watch.elapsedMicroseconds / 1000;
 
   void _lost() {
     _last = null;
@@ -213,27 +209,23 @@ stdout.writeln('FITA_PACE take now=$now away=$_isAway on=${_recorder.isOn(now)} 
         if (piece != null) pieces.add(piece);
       }
       // with the engine's wait for its turn: rather too much than too little
-      if (shown.isNotEmpty) pace.spent(other: _since(copying));
-stdout.writeln('FITA_PACE copying other=${_since(copying)} pieces=${shown.length}');
+      if (shown.isNotEmpty) pace.spent(other: copying.elapsedMicroseconds / 1000);
       if (_isClosed || turn != _turn) return;
-      final asking = Stopwatch()..start();
+      final asking = cpu();
       final answer = _device.draw(width, height, blocks, pieces, always: _recorder.isBlank);
-      pace.spent(onMain: _since(asking));
-stdout.writeln('FITA_PACE asking main=${_since(asking)}');
+      pace.spent(onMain: cpu() - asking);
       final drawn = await answer;
       _failed = 0;
       isCounted = true;
       pace
         ..device(isCalm: drawn.isCalm, isHot: drawn.isHot)
         ..took(onMain, drawn.workMs);
-stdout.writeln('FITA_PACE drawn now=${_now()} main=$onMain work=${drawn.workMs} asking=${asking.elapsedMicroseconds} file=${drawn.picture != null} same=${turn == _turn}');
       final picture = drawn.picture;
       if (_isClosed || turn != _turn) return;
       if (picture != null) {
-        final keeping = Stopwatch()..start();
+        final keeping = cpu();
         _recorder.frame(picture, size.width.round(), size.height.round(), at);
-        pace.spent(onMain: _since(keeping));
-stdout.writeln('FITA_PACE keeping main=${_since(keeping)}');
+        pace.spent(onMain: cpu() - keeping);
       }
       if (pace.isOver) whenTooMuch();
     } catch (_) {
@@ -265,9 +257,9 @@ stdout.writeln('FITA_PACE keeping main=${_since(keeping)}');
     if (_seenAt != _frames || _seen == null) {
       final view = _view;
       if (view == null || !pace.isLight) return false;
-      final watch = Stopwatch()..start();
+      final from = cpu();
       _read(view);
-      pace.spent(onMain: _since(watch));
+      pace.spent(onMain: cpu() - from);
     }
     return _seen!.mayTell(at.dx, at.dy);
   }

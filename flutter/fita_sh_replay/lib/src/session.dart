@@ -2,7 +2,6 @@
 // SDK's queue, and the Camera looks only when there is something to record.
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:fita_sh/bridge.dart';
@@ -67,11 +66,8 @@ class Session implements ReplayListener {
     _packing = _packing.then((_) async {
       if (round != _round) return;
       try {
-        final watch = Stopwatch()..start();
-        final body = await pack(chunk);
-        // also what the isolate took to begin
-        _camera.pace.spent(other: watch.elapsedMicroseconds / 1000);
-stdout.writeln('FITA_PACE packing now=${_link.now} other=${watch.elapsedMicroseconds / 1000}');
+        final (:body, :ms) = await pack(chunk);
+        _camera.pace.spent(other: ms);
         if (round != _round) return;
         _link.send(body);
         _camera.pace.spent(other: _sending);
