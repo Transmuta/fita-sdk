@@ -6,8 +6,11 @@ import Foundation
 enum StatementText {
     /// Each kind of library, in the contract's order: the values in the text as the one before left it. In MySQL,
     /// what is between double quotes is one, and never a name.
-    static let kinds: [@Sendable (Bytes, Bool, Sentences?) -> [Range<Int>]] =
-        Written.all.map { kind in { kind.values($0, mysql: $1, $2) } } + [{ beforeError($0, mysql: $1, $2) }, inBrackets]
+    static let kinds: [Kind] =
+        Written.all.map { kind -> Kind in { @Sendable text, mysql, sentences in kind.values(text, mysql: mysql, sentences) } }
+        + [{ @Sendable text, mysql, sentences in beforeError(text, mysql: mysql, sentences) }, inBrackets]
+
+    typealias Kind = @Sendable (Bytes, Bool, Sentences?) -> [Range<Int>]
 
     /// What comes before a statement, and what may come after it. A line break may be written as `\n`.
     private struct Written: Sendable {

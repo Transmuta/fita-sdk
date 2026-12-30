@@ -85,11 +85,16 @@ final class NetworkHookTests: XCTestCase {
         URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
             .dataTask(with: URL(string: "\(server!.base)/delegate")!).resume()
         await fulfillment(of: [done], timeout: 20)
+        // only the address, and a handler
+        let answered = expectation(description: "the app's own handler is still called")
+        let address = URL(string: "\(server!.base)/address")!
+        URLSession(configuration: .ephemeral).dataTask(with: address) { _, _, _ in answered.fulfill() }.resume()
+        await fulfillment(of: [answered], timeout: 20)
 
         let spans = await self.spans()
-        XCTAssertEqual(spans.compactMap { $0["name"]?.string }, ["GET /ok", "GET /fail", "GET /given", "GET /delegate"])
-        XCTAssertEqual(spans.map(result), ["200", "503", "200", "200"])
-        for (path, span) in [("/ok", spans.first), ("/delegate", spans.last)] {
+        XCTAssertEqual(spans.compactMap { $0["name"]?.string }, ["GET /ok", "GET /fail", "GET /given", "GET /delegate", "GET /address"])
+        XCTAssertEqual(spans.map(result), ["200", "503", "200", "200", "200"])
+        for (path, span) in [("/ok", spans.first), ("/delegate", spans.dropLast().last), ("/address", spans.last)] {
             XCTAssertEqual(headers(path), ["00-\(span?["traceId"]?.string ?? "")-\(span?["spanId"]?.string ?? "")-01"], path)
         }
         XCTAssertEqual(headers("/given"), ["00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"], "the app's own stays")

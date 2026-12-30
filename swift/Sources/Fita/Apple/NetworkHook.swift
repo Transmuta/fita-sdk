@@ -5,9 +5,10 @@ import ObjectiveC
 /// The `URLSession` requests of the app, in two parts:
 ///
 ///   - the `traceparent` in the ones to its API (`tracePropagationTargets`), and only in them (sent to another address, it
-///     would hand the trace id to someone who is not the app's). A header only goes in before the task exists: two methods
-///     of `NSURLSession` are swapped (`dataTaskWithRequest:` and `dataTaskWithRequest:completionHandler:`), which is where
-///     `dataTask(with:)` and `URLSession.shared` go through. A request that already has a `traceparent` goes out as it came;
+///     would hand the trace id to someone who is not the app's). A header only goes in before the task exists: the four
+///     methods of `NSURLSession` that make a data task are swapped, with a request or only an address, with a handler or
+///     without. The ones with an address do not always go through the others. A request that already has a `traceparent`
+///     goes out as it came;
 ///   - with the device traces on, each request measured, wherever it goes. Every kind of task begins in `resume`, the ones
 ///     the `async` methods, the uploads and the downloads make included: it is swapped in the classes the tasks really have,
 ///     which are asked to the tasks themselves and not named here. The end comes from the task's state (`TaskWatch`).
@@ -21,6 +22,8 @@ enum NetworkHook {
 
     private typealias Plain = @convention(c) (AnyObject, Selector, NSURLRequest) -> AnyObject
     private typealias WithHandler = @convention(c) (AnyObject, Selector, NSURLRequest, AnyObject?) -> AnyObject
+    private typealias FromURL = @convention(c) (AnyObject, Selector, NSURL) -> AnyObject
+    private typealias FromURLWithHandler = @convention(c) (AnyObject, Selector, NSURL, AnyObject?) -> AnyObject
     private typealias Resume = @convention(c) (AnyObject, Selector) -> Void
 
     /// Puts the hooks, or takes them out, by what the client has to see now.
@@ -58,6 +61,33 @@ enum NetworkHook {
             }
             return block
         }
+        swap("dataTaskWithURL:") { selector, before in
+            let original = unsafeBitCast(before, to: FromURL.self)
+            let block: @convention(block) (AnyObject, NSURL) -> AnyObject = { session, url in
+                let (request, call) = seen(url, session)
+                guard let request, let (make, name) = method("dataTaskWithRequest:", of: session) else {
+                    return measured(original(session, selector, url), call)
+                }
+                return measured(unsafeBitCast(make, to: Plain.self)(session, name, request), call)
+            }
+            return block
+        }
+        swap("dataTaskWithURL:completionHandler:") { selector, before in
+            let original = unsafeBitCast(before, to: FromURLWithHandler.self)
+            let block: @convention(block) (AnyObject, NSURL, AnyObject?) -> AnyObject = { session, url, handler in
+                let (request, call) = seen(url, session)
+                guard let request, let (make, name) = method("dataTaskWithRequest:completionHandler:", of: session) else {
+                    return measured(original(session, selector, url, handler), call)
+                }
+                return measured(unsafeBitCast(make, to: WithHandler.self)(session, name, request, handler), call)
+            }
+            return block
+        }
+    }
+
+    private static func method(_ name: String, of session: AnyObject) -> (IMP, Selector)? {
+        let selector = NSSelectorFromString(name)
+        return class_getMethodImplementation(object_getClass(session), selector).map { ($0, selector) }
     }
 
     /// The classes with a `resume` of their own, from the ones of a data, an upload and a download task up. The tasks never
@@ -132,6 +162,16 @@ enum NetworkHook {
         guard let header, let copy = request.mutableCopy() as? NSMutableURLRequest else { return (request, call) }
         copy.setValue(header, forHTTPHeaderField: "traceparent")
         return (copy, call)
+    }
+
+    /// For who gave only the address: the request with the `traceparent`, with what the session says of its requests, or
+    /// `nil` when there is nothing to put in it.
+    private static func seen(_ url: NSURL, _ session: AnyObject) -> (NSURLRequest?, Tracing.Call?) {
+        let how = (session as? URLSession)?.configuration
+        let plain = NSURLRequest(
+            url: url as URL, cachePolicy: how?.requestCachePolicy ?? .useProtocolCachePolicy, timeoutInterval: how?.timeoutIntervalForRequest ?? 60)
+        let (request, call) = seen(plain)
+        return (request === plain ? nil : request, call)
     }
 
     private static func measured(_ task: AnyObject, _ call: Tracing.Call?) -> AnyObject {

@@ -123,13 +123,16 @@ jobs:
             grep -E "error:|warning: .*Sources/Fita|Test Case .* failed|Executed [0-9]+ tests|\*\* TEST"
 
       - name: the tests on macOS
+        if: ${{ !cancelled() }}
         run: swift test
 
       # on macOS's own bash 3.2 and zip, the ones Xcode's build phase uses
       - name: sending the dSYMs (symbols.sh)
+        if: ${{ !cancelled() }}
         run: scripts/test-symbols.py
 
       - name: FitaLogging
+        if: ${{ !cancelled() }}
         working-directory: swift/fita-swift-log
         run: |
           swift package resolve
@@ -137,20 +140,42 @@ jobs:
           swift test
 
       # the app on the simulator, with the real UIKit and NSException, against a stand-in for Fita (e2e/fake_fita.py)
+      # each step apart: one that fails does not hide the next ones
       - name: the end-to-end test on the simulator
         if: ${{ !cancelled() }}
         working-directory: .
         run: |
+          { echo FITA_PUBLIC_KEY=fita_br_pub_test1234567890; echo FITA_HOST=http://127.0.0.1:8480; echo "FITA_RELEASE=run$GITHUB_RUN_ID"; } >> "$GITHUB_ENV"
           export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:8480 FITA_RELEASE="run$GITHUB_RUN_ID"
-          e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" &
+          nohup e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" >"$RUNNER_TEMP/fake-fita.log" 2>&1 &
           for step in scenario crash reopen; do echo "== $step"; e2e/ios-simulator.sh "$step"; done
           e2e/fake_fita.py check "$RUNNER_TEMP/fita" "$FITA_RELEASE" NSInternalInconsistencyException
-          # the device traces with the real UIKit and URLSession: which ones come out, their times and their ids
-          echo "== traces"; e2e/ios-simulator.sh traces; swift/scripts/check-traces.py "$RUNNER_TEMP/fita"
-          echo "== starts"; e2e/ios-simulator.sh starts
-          # the session recording: what arrived against the real screens, and nothing of what is written on them
+
+      # the device traces with the real UIKit and URLSession: which ones come out, their times and their ids
+      - name: the device traces on the simulator
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: |
+          code=0
+          e2e/ios-simulator.sh traces || code=1
+          swift/scripts/check-traces.py "$RUNNER_TEMP/fita" || code=1
+          exit $code
+
+      - name: the app's starts on the simulator
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: e2e/ios-simulator.sh starts
+
+      # the session recording: what arrived against the real screens, and nothing of what is written on them
+      - name: the session recording on the simulator
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: |
           touch "$RUNNER_TEMP/fita/replay"
-          echo "== replay"; e2e/ios-simulator.sh replay; swift/scripts/check-replay.py "$RUNNER_TEMP/fita" swift/e2e/simulator/replay
+          code=0
+          e2e/ios-simulator.sh replay || code=1
+          swift/scripts/check-replay.py "$RUNNER_TEMP/fita" swift/e2e/simulator/replay || code=1
+          exit $code
 
   package:
     runs-on: ubuntu-latest

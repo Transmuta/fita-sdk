@@ -798,7 +798,8 @@ extension QueryLog {
             "select", "insert", "update", "delete", "replace", "merge", "with", "cast(", "call ", "do ", "create ", "alter ", "execut",
             "hibernate", "query", "failingdocumentid", "consideredvalue", "does not appear to be", "unable to encode",
         ] {
-            for first in [word.utf8.first ?? 0, (word.utf8.first ?? 0) & 0xDF] { clues[Int(first)].append(Word(word)) }
+            let first: UInt8 = word.utf8.first ?? 0
+            for either in [first, first & 0xDF] { clues[Int(either)].append(Word(word)) }
         }
         return clues
     }()

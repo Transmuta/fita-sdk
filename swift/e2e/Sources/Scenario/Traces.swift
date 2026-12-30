@@ -90,9 +90,10 @@ extension Scenario {
         problems.expect("close", await Fita.close(timeout: 10), true)
 
         let got = spans.all.map { "\($0.name) | \($0.page) | \($0.result)" }.sorted()
+        // the stand-in for Fita answers 202
         let expected = [
             "app.start cold |  | ", "screen /checkout | /checkout | ", "screen /profile | /profile | ", "GET /cart/8123 | /checkout | dns",
-            "GET /pay | /checkout | network", "GET /orders/8123 | /checkout | 200", "GET /photos/7 | /checkout | 200",
+            "GET /pay | /checkout | network", "GET /orders/8123 | /checkout | 202", "GET /photos/7 | /checkout | 202",
         ]
         problems.expect("the device traces", got, expected.sorted())
         return finish()
