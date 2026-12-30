@@ -34,7 +34,7 @@ public enum Scenario {
     static var run: String { environment["FITA_RELEASE"] ?? "" }
 
     /// The SDK's folder: the one from the environment (on Linux), or the app's default (on the simulator).
-    static var directory: URL {
+    public static var directory: URL {
         if let folder = environment["FITA_E2E_DIR"], !folder.isEmpty { return URL(fileURLWithPath: folder) }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         return caches.appendingPathComponent("sh.fita", isDirectory: true)
@@ -71,6 +71,12 @@ public enum Scenario {
             }
             problems.expect("the crash was kept on the device", saved, true)
             start()
+        case "replay":
+            try? FileManager.default.removeItem(at: directory)
+            start()
+        case "traces", "starts":
+            try? FileManager.default.removeItem(at: directory)
+            startWithTraces(command)
         default:
             break
         }

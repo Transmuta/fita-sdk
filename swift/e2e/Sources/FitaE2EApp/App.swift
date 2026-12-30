@@ -5,13 +5,17 @@
 #if canImport(UIKit)
 import Fita
 import Scenario
+import SwiftUI
 import UIKit
 
 final class CheckoutViewController: UIViewController {
     var appeared: (() -> Void)?
+    /// Seconds of work before the first drawing, for the device traces.
+    var slowness = 0.0
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if slowness > 0 { Thread.sleep(forTimeInterval: slowness) }
         title = "checkout"
         view.backgroundColor = .systemBackground
     }
@@ -25,12 +29,36 @@ final class CheckoutViewController: UIViewController {
     }
 }
 
+struct Profile: View {
+    var body: some View { Text(verbatim: "profile").fitaScreen("profile") }
+}
+
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
     @MainActor static var navigation: UINavigationController?
     @MainActor private static var active = false
     @MainActor private static var waiting: [CheckedContinuation<Void, Never>] = []
+
+    /// In which order, and when, this iOS says that the app opened: it explains a start that did not come out.
+    override init() {
+        super.init()
+        guard ProcessInfo.processInfo.environment["FITA_E2E_COMMAND"] == "traces" else { return }
+        AppDelegate.say("born")
+        let names = [
+            "UIApplicationDidFinishLaunching", "UISceneWillEnterForeground",
+            "UIApplicationWillEnterForeground", "UIApplicationDidBecomeActive",
+        ]
+        for name in names {
+            NotificationCenter.default.addObserver(forName: Notification.Name("\(name)Notification"), object: nil, queue: nil) { _ in
+                AppDelegate.say(name)
+            }
+        }
+    }
+
+    nonisolated private static func say(_ what: String) {
+        print("FITA_E2E_LAUNCH \(Int(ProcessInfo.processInfo.systemUptime * 1000)) \(what)")
+    }
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -42,6 +70,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         self.window = window
         AppDelegate.navigation = navigation
 
+        AppDelegate.say("the app's own code")
         let command = ProcessInfo.processInfo.environment["FITA_E2E_COMMAND"] ?? CommandLine.arguments.dropFirst().first ?? "scenario"
         let platform = Scenario.Platform(
             showScreen: { await AppDelegate.showCheckout() },
@@ -53,10 +82,18 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             }
         )
         Scenario.begin(command)
+        if command == "replay" { Replay.begin(window) }
+        // the script opens it, puts another app in front and comes back: it stays open
+        if command == "starts" { return true }
         Task.detached {
             // the steps end by turning the SDK off, and iOS can say the app opened only after the screen appears
             await AppDelegate.opened()
-            let code = await Scenario.main(command, platform)
+            let code: Int32
+            switch command {
+            case "traces": code = await AppDelegate.traces()
+            case "replay": code = await Replay.run(Scenario.directory.appendingPathComponent("queue/replay"))
+            default: code = await Scenario.main(command, platform)
+            }
             print("FITA_E2E_RESULT \(code)")
             fflush(stdout)
             // simctl loses the last line of an app that exits right after writing it
@@ -82,10 +119,25 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         await withCheckedContinuation { waiting.append($0) }
     }
 
+    static func traces() async -> Int32 {
+        // the first drawing belongs to the app's start
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        return await Scenario.traces(
+            .init(
+                checkout: { await showCheckout(slowness: Scenario.Screens.slowness) },
+                profile: { await showProfile() }))
+    }
+
     @MainActor
-    static func showCheckout() async {
+    static func showProfile() async {
+        navigation?.pushViewController(UIHostingController(rootView: Profile()), animated: true)
+    }
+
+    @MainActor
+    static func showCheckout(slowness: Double = 0) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let checkout = CheckoutViewController()
+            checkout.slowness = slowness
             checkout.appeared = { continuation.resume() }
             navigation?.pushViewController(checkout, animated: false)
         }

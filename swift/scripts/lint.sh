@@ -8,10 +8,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The Apple/ folder is left out of the style check: it only compiles on a Mac, and whoever changes it needs one.
+# The Apple/ folders are left out of the style check: they only compile on a Mac, and whoever changes them needs one.
 files=()
 while IFS= read -r file; do files+=("$file"); done < <(
-	find Package.swift Sources Tests fita-swift-log e2e -name .build -prune -o -name '*.swift' ! -path 'Sources/Fita/Apple/*' -print | sort
+	find Package.swift Sources Tests fita-swift-log e2e -name .build -prune -o -name '*.swift' ! -path 'Sources/*/Apple/*' -print | sort
 )
 if [ "${1:-}" = fix ]; then
 	swift format --configuration scripts/swift-format.json --in-place "${files[@]}"
