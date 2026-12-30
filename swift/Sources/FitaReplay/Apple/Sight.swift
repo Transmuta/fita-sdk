@@ -228,7 +228,10 @@ extension Move {
         // what a view draws has no depth: only a perspective cannot be followed. React Native's `scale` is of the depth too,
         // which `CATransform3DIsAffine` refuses
         let isFlat = whole.m14 == 0 && whole.m24 == 0 && whole.m44 == 1
-        let turn = isFlat ? CGAffineTransform(a: whole.m11, b: whole.m12, c: whole.m21, d: whole.m22, tx: whole.m41, ty: whole.m42) : .identity
+        let turn =
+            isFlat
+            ? CGAffineTransform(a: whole.m11, b: whole.m12, c: whole.m21, d: whole.m22, tx: whole.m41, ty: whole.m42)
+            : .identity
         let bounds = layer.bounds
         // the point of the layer that stays in `position` however it is turned
         let x = bounds.minX + layer.anchorPoint.x * bounds.width

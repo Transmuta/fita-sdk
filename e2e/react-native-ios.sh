@@ -8,6 +8,8 @@
 #                                      # has to be out of reach (the address goes inside the app): with
 #                                      # e2e/fake_fita.py, a file named offline in its folder
 #   e2e/react-native-ios.sh reopen     # the app opens again and sends the kept error
+#   e2e/react-native-ios.sh launches   # opens the app twenty times, some of them after a crash, and each one has to answer:
+#                                      # for the one that doesn't, what every thread of it was doing
 #   e2e/react-native-ios.sh starts     # which launches become an app.start, and which don't (the device traces have
 #                                      # to be on, sending all of them: e2e/fake_fita.py answers that)
 #   e2e/react-native-ios.sh replay     # the session recording: every screen with two secrets and two answers, and the
@@ -26,8 +28,8 @@ app="$root/js/packages/react-native/e2e"
 bundle=sh.fita.scenario.rn
 
 case "${1:-}" in
-	scenario | crash | reopen | starts | replay) ;;
-	*) echo "usage: e2e/react-native-ios.sh scenario|crash|reopen|starts|replay" >&2; exit 64 ;;
+	scenario | crash | reopen | launches | starts | replay) ;;
+	*) echo "usage: e2e/react-native-ios.sh scenario|crash|reopen|launches|starts|replay" >&2; exit 64 ;;
 esac
 command -v xcrun >/dev/null || { echo "needs Xcode (xcrun)" >&2; exit 69; }
 : "${FITA_PUBLIC_KEY:?FITA_PUBLIC_KEY is missing}" "${FITA_HOST:?FITA_HOST is missing}" "${FITA_RELEASE:?FITA_RELEASE is missing}"
@@ -131,6 +133,41 @@ if [ "$1" = starts ]; then
 	exit "$fail"
 fi
 
+# the app is there and said nothing: what each of its threads is doing, and the end of its log
+stuck() {
+	local pid
+	pid=$(pgrep -f "FitaScenario.app/FitaScenario" | head -1 || true)
+	echo "  the app's process: ${pid:-none}"
+	[ -z "$pid" ] || sample "$pid" 2 -mayDie 2>/dev/null | sed -n '/^Call graph/,/^Total number/p' | cut -c1-200 | head -400
+	perl -e 'alarm 40; exec @ARGV' xcrun simctl spawn "$udid" log show --last 3m --style compact \
+		--predicate 'process == "FitaScenario"' 2>/dev/null | cut -c1-260 | tail -60 || true
+}
+
+if [ "$1" = launches ]; then
+	fail=0
+	for n in $(seq 1 20); do
+		if [ $((n % 5)) = 0 ]; then
+			touch "${FITA_SENT:?FITA_SENT is missing (the folder of e2e/fake_fita.py)}/offline"
+			xcrun simctl launch --terminate-running-process "$udid" "$bundle" -step crash >/dev/null
+			sleep 5
+			rm -f "$FITA_SENT/offline"
+		fi
+		: >"$out"
+		from=$SECONDS
+		xcrun simctl launch --terminate-running-process "$udid" "$bundle" -step reopen >/dev/null
+		opened=$SECONDS
+		until grep -qF '"step":"reopen"' "$out" || [ $((SECONDS - opened)) -ge 40 ]; do sleep 0.5; done
+		if grep -F '"step":"reopen"' "$out" | grep -qF '"ok":true'; then
+			echo "  ✓ launch $n: opened in $((opened - from)) s, answered $((SECONDS - opened)) s later"
+		else
+			echo "  ✕ launch $n: opened in $((opened - from)) s, and no good answer in $((SECONDS - opened)) s: $(tail -1 "$out")"
+			fail=1
+			stuck
+		fi
+	done
+	exit "$fail"
+fi
+
 # the step: the app reads `-step` through NSUserDefaults (on crash, it closes before writing anything)
 xcrun simctl launch --terminate-running-process "$udid" "$bundle" -step "$1" >/dev/null
 line=""
@@ -152,6 +189,7 @@ if [ "$1" = crash ]; then
 	echo "  ✕ the error was not kept in $data/Library/Application Support/sh.fita.react-native" >&2
 	exit 1
 fi
+[ -n "$line" ] || stuck >&2
 xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
 [ -n "$line" ] || { echo "  ✕ the app did not finish step $1 in 90 s" >&2; exit 1; }
 node -e 'const r = JSON.parse(process.argv[1]); for (const l of r.lines) console.log(`  ${l}`); process.exit(r.ok ? 0 : 1)' "$line"
