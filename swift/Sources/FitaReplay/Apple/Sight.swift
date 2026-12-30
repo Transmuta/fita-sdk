@@ -113,8 +113,11 @@ struct Sight: Eyes {
     @MainActor
     private static func text(_ label: UILabel) -> Look.Text? {
         guard let words = label.text, !words.isEmpty, let font = label.font else { return nil }
-        let size = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: label.numberOfLines).size
-        return text(words, size, font, label.textAlignment, label.textColor, in: label)
+        let guess = Lines.guess(words, size: font.pointSize, in: label.bounds.width)
+        let lines = label.numberOfLines > 0 ? min(guess.lines, label.numberOfLines) : guess.lines
+        return text(
+            words, CGSize(width: guess.width, height: font.lineHeight * CGFloat(lines)), font.lineHeight, label.textAlignment,
+            label.textColor, in: label)
     }
 
     /// One a framework draws by itself.
@@ -122,20 +125,23 @@ struct Sight: Eyes {
     private static func text(_ words: NSAttributedString, in view: UIView) -> Look.Text? {
         guard words.length > 0 else { return nil }
         let first = words.attributes(at: 0, effectiveRange: nil)
-        let size = words.boundingRect(with: view.bounds.size, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
+        let font = first[.font] as? UIFont ?? .systemFont(ofSize: 12)
+        let style = first[.paragraphStyle] as? NSParagraphStyle
+        let line = max(font.lineHeight, style?.minimumLineHeight ?? 0)
+        let guess = Lines.guess(words.string, size: font.pointSize, in: view.bounds.width)
         return text(
-            words.string, size, first[.font] as? UIFont ?? .systemFont(ofSize: 12),
-            (first[.paragraphStyle] as? NSParagraphStyle)?.alignment ?? .natural, first[.foregroundColor] as? UIColor ?? .black, in: view)
+            words.string, CGSize(width: guess.width, height: line * CGFloat(guess.lines)), line, style?.alignment ?? .natural,
+            first[.foregroundColor] as? UIColor ?? .black, in: view)
     }
 
     @MainActor
     private static func text(
-        _ words: String, _ size: CGSize, _ font: UIFont, _ alignment: NSTextAlignment, _ ink: UIColor?, in view: UIView
+        _ words: String, _ size: CGSize, _ line: CGFloat, _ alignment: NSTextAlignment, _ ink: UIColor?, in view: UIView
     ) -> Look.Text? {
         let bounds = view.bounds
         let height = min(size.height, bounds.height)
         let width = min(size.width, bounds.width)
-        guard height > 0, width > 0, font.lineHeight > 0 else { return nil }
+        guard height > 0, width > 0, line > 0 else { return nil }
         let side: Lines.Side
         switch alignment {
         case .center: side = .middle
@@ -150,7 +156,7 @@ struct Sight: Eyes {
         case .right: x = bounds.maxX - width
         }
         // how long each line is would take laying the text out again: all of them are as long as the longest one
-        let count = max(1, min(40, Int((height / font.lineHeight).rounded())))
+        let count = max(1, min(40, Int((height / line).rounded())))
         let each = height / CGFloat(count)
         // a label puts its text in the middle; the frameworks, at the top
         let top = view is UILabel ? bounds.midY - height / 2 : bounds.minY

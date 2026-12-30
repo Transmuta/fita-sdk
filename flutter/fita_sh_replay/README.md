@@ -49,7 +49,7 @@ The fields, the options and the drawings inside a `FitaShow` stay covered, and w
 
 ## What it costs
 
-At most one picture a second, and none while the screen stands still. It measures itself, takes fewer pictures on a slow device, on battery saver (Low Power Mode) or a warm one, none on a hot one, and stops for that visit if it is still too much. A visit is recorded for up to one hour.
+At most one picture a second, and none while the screen stands still. It measures the processor time it uses, takes fewer pictures on a slow device, on battery saver (Low Power Mode) or a warm one, none on a hot one, and stops for that visit if it is still too much. A visit is recorded for up to one hour.
 
 On iOS it has a budget of 40 ms of work in each second, 4 of them on the thread that draws the app: reading the tree, drawing, encoding and packing count, on every thread, and also what no picture came of. What Dart can't measure, which is keeping and sending a chunk, counts as 10 ms, a guess meant to be too much. The next picture waits until what was spent is paid.
 

@@ -6,6 +6,8 @@ import 'dart:io' show gzip;
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'cpu.dart';
+
 /// Something of the recording, as JSON.
 typedef Event = Map<String, Object?>;
 
@@ -98,4 +100,9 @@ Map<String, Object?> _element(
 List<int> packNow(Map<String, Object?> chunk) => gzip.encode(JsonUtf8Encoder().convert(chunk));
 
 /// The same, away from the thread that draws the app: a full chunk takes about half of a frame at 120 Hz.
-Future<List<int>> pack(Map<String, Object?> chunk) => Isolate.run(() => packNow(chunk), debugName: 'fita-replay');
+/// With the time of processor it took, in ms.
+Future<({List<int> body, double ms})> pack(Map<String, Object?> chunk) => Isolate.run(() {
+  final from = cpu();
+  final body = packNow(chunk);
+  return (body: body, ms: cpu() - from);
+}, debugName: 'fita-replay');

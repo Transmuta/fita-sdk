@@ -66,10 +66,8 @@ class Session implements ReplayListener {
     _packing = _packing.then((_) async {
       if (round != _round) return;
       try {
-        final watch = Stopwatch()..start();
-        final body = await pack(chunk);
-        // also what the isolate took to begin
-        _camera.pace.spent(other: watch.elapsedMicroseconds / 1000);
+        final (:body, :ms) = await pack(chunk);
+        _camera.pace.spent(other: ms);
         if (round != _round) return;
         _link.send(body);
         _camera.pace.spent(other: _sending);

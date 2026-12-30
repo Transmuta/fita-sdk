@@ -41,6 +41,21 @@ final class PiecesTests: XCTestCase {
         XCTAssertFalse(Area(0, 0, 0, 0).isMostly(in: screen))
     }
 
+    func testTheWidthOfATextIsGuessedByItsCharacters() {
+        let one = Lines.guess("Balance 47119034", size: 20, in: 400)
+        XCTAssertEqual(one.width, 170, accuracy: 15)
+        XCTAssertEqual(one.lines, 1)
+        // what is written is not told
+        XCTAssertEqual(one.width, Lines.guess("Balance 11111111", size: 20, in: 400).width)
+        let long = Lines.guess(String(repeating: "word ", count: 40), size: 10, in: 300)
+        XCTAssertEqual(long.width, 300)
+        XCTAssertEqual(long.lines, 4)
+        XCTAssertEqual(Lines.guess("one\n\nthree", size: 10, in: 300).lines, 3)
+        XCTAssertEqual(Lines.guess("日本語", size: 10, in: 300).width, 30)
+        XCTAssertEqual(Lines.guess("a", size: 10, in: 0).lines, 0)
+        XCTAssertEqual(Lines.guess(String(repeating: "\n", count: 1_000_000), size: 10, in: 300).lines, 4001)
+    }
+
     func testATextIsGreyOrOfOneOfSixColours() {
         let seen = Set(stride(from: Colour(0), to: 0xFF_FFFF, by: 4099).map { Palette.ink(over: white, $0) })
         XCTAssertLessThanOrEqual(seen.count, 7)

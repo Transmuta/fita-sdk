@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.Debug;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -123,9 +124,10 @@ final class Camera implements Windows.Listener, Fingers.Listener {
             int of = turn.get();
             List<View> roots = windows.roots();
             if (roots.isEmpty()) return;
-            long from = System.nanoTime();
+            // of processor: a device busy with something else is not a recording that weighs
+            long from = Debug.threadCpuTimeNanos();
             Scene scene = read(roots, now);
-            double took = (System.nanoTime() - from) / 1e6;
+            double took = (Debug.threadCpuTimeNanos() - from) / 1e6;
             isBusy = true;
             worker.post(() -> look(scene, roots, of, took));
         } catch (Throwable e) {

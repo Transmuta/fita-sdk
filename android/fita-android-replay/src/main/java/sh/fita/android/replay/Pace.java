@@ -61,11 +61,12 @@ final class Pace {
 
     /**
      * Is one more look at the screen, for a touch, still cheap? By the middle one of the last pictures: a hiccup doesn't
-     * lose the touches after it.
+     * lose the touches after it. Fewer than three have no middle one: with the code still cold, it would be the first
+     * screen that loses its touches.
      */
     synchronized boolean isLight() {
         int count = Math.min(ENOUGH, pictures - 1);
-        if (count <= 0) return true;
+        if (count < 3) return true;
         double[] sorted = Arrays.copyOf(lately, count);
         Arrays.sort(sorted);
         return sorted[count / 2] * MAIN_SHARE <= USUAL_MS * 2;

@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'averages.dart';
+import 'cpu.dart';
 import 'fingers.dart';
 import 'pace.dart';
 import 'palette.dart';
@@ -137,7 +138,7 @@ class Camera {
       return;
     }
     _isWanted = false;
-    final watch = Stopwatch()..start();
+    final from = cpu();
     try {
       final view = _view;
       if (view == null) return;
@@ -146,7 +147,7 @@ class Camera {
       final scale = width / view.size.width;
       final blocks = drawingOf(scene.blocks, scale);
       final pieces = _pixelsOf(view, scene.blocks, scale);
-      final onMain = _since(watch);
+      final onMain = cpu() - from;
       _next = _clock.elapsed + pace.interval;
       if (pieces.isEmpty && !_recorder.isBlank && listEquals(blocks, _last)) return pace.took(onMain, 0);
       _last = blocks;
@@ -154,12 +155,10 @@ class Camera {
       unawaited(_develop(width, height, blocks, pieces, view.size, now, onMain));
     } catch (_) {
       // this one is lost: the app does not notice, and there will be another
-      pace.spent(onMain: _since(watch));
+      pace.spent(onMain: cpu() - from);
       _lost();
     }
   }
-
-  static double _since(Stopwatch watch) => watch.elapsedMicroseconds / 1000;
 
   void _lost() {
     _last = null;
@@ -210,11 +209,11 @@ class Camera {
         if (piece != null) pieces.add(piece);
       }
       // with the engine's wait for its turn: rather too much than too little
-      if (shown.isNotEmpty) pace.spent(other: _since(copying));
+      if (shown.isNotEmpty) pace.spent(other: copying.elapsedMicroseconds / 1000);
       if (_isClosed || turn != _turn) return;
-      final asking = Stopwatch()..start();
+      final asking = cpu();
       final answer = _device.draw(width, height, blocks, pieces, always: _recorder.isBlank);
-      pace.spent(onMain: _since(asking));
+      pace.spent(onMain: cpu() - asking);
       final drawn = await answer;
       _failed = 0;
       isCounted = true;
@@ -224,9 +223,9 @@ class Camera {
       final picture = drawn.picture;
       if (_isClosed || turn != _turn) return;
       if (picture != null) {
-        final keeping = Stopwatch()..start();
+        final keeping = cpu();
         _recorder.frame(picture, size.width.round(), size.height.round(), at);
-        pace.spent(onMain: _since(keeping));
+        pace.spent(onMain: cpu() - keeping);
       }
       if (pace.isOver) whenTooMuch();
     } catch (_) {
@@ -258,9 +257,9 @@ class Camera {
     if (_seenAt != _frames || _seen == null) {
       final view = _view;
       if (view == null || !pace.isLight) return false;
-      final watch = Stopwatch()..start();
+      final from = cpu();
       _read(view);
-      pace.spent(onMain: _since(watch));
+      pace.spent(onMain: cpu() - from);
     }
     return _seen!.mayTell(at.dx, at.dy);
   }

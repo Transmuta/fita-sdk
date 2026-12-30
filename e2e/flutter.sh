@@ -185,7 +185,7 @@ replay)
 		echo "$(basename "$built")"
 		a uninstall "$pkg" >/dev/null 2>&1 || true
 		a install -r -t "$built" >/dev/null
-		step replay 420 || fail=1
+		step replay 600 || fail=1
 		if [ -n "${FITA_KEEP:-}" ]; then
 			mkdir -p "$FITA_KEEP"
 			a pull "$kept/." "$FITA_KEEP" >/dev/null || fail=1

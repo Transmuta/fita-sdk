@@ -69,6 +69,14 @@ final class PaceTests: XCTestCase {
         XCTAssertTrue(pace.isLight)
     }
 
+    func testTheTouchesOfTheFirstScreenAreNotLost() {
+        let pace = Pace()
+        run(pace, 3, main: 30, work: 20)  // with the code still cold; the first one does not count
+        XCTAssertTrue(pace.isLight)
+        run(pace, 1, main: 30, work: 20, from: 30_000)
+        XCTAssertFalse(pace.isLight)
+    }
+
     func testTheFirstPictureAndAHiccupSayLittle() {
         let cold = Pace()
         cold.took(main: 300, work: 900, other: 0, at: 0)

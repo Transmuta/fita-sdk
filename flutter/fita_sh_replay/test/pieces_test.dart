@@ -237,6 +237,17 @@ void main() {
     }
   });
 
+  test('the touches of the first screen are not lost', () {
+    for (final p in [Pace(), Budget(() => 0)]) {
+      for (var i = 0; i < 3; i++) {
+        p.took(30, 20); // with the code still cold; the first one does not count
+      }
+      expect(p.isLight, isTrue);
+      p.took(30, 20);
+      expect(p.isLight, isFalse);
+    }
+  });
+
   group('a budget', () {
     late double now;
     late Budget it;

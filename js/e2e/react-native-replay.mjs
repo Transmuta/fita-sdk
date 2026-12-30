@@ -62,7 +62,7 @@ function hear(line) {
 		const { name, at } = JSON.parse(json);
 		if (screens.has(name)) screens.get(name).to = at;
 	}
-	if (what === 'FITA_TOUCHED') made.push({ at: Date.now(), ...JSON.parse(json) });
+	if (what === 'FITA_TOUCHED') made.push(JSON.parse(json));
 	if (what === 'FITA_E2E') result = JSON.parse(json);
 	return what === 'FITA_E2E';
 }
@@ -142,7 +142,7 @@ function tools() {
 		return n;
 	}
 	/** Along the rows, how many times the light changes and is back within a few points: the strokes of letters. */
-	function strokes({ w, h, d }, from = 0, to = 1) {
+	function strokes({ w, h, d }, from = 0, to = 1, found = () => {}) {
 		let n = 0;
 		for (let y = Math.floor(h * from); y < Math.floor(h * to); y += 2) {
 			const at = (x) => light(d, (y * w + x) * 4);
@@ -152,11 +152,24 @@ function tools() {
 				for (let s = 2; s <= 7; s++)
 					if (Math.abs(at(x + s) - before) < 15) {
 						n++;
+						found(x, y);
 						x += s;
 						break;
 					}
 			}
 		}
+		return n;
+	}
+	/** The strokes that another picture does not have in the same place. */
+	function strokesBeyond(a, b) {
+		const there = new Set();
+		if (a.w === b.w && a.h === b.h)
+			strokes(b, 0, 1, (x, y) => {
+				for (let dy = -2; dy <= 2; dy += 2)
+					for (let dx = -2; dx <= 2; dx++) there.add((y + dy) * b.w + x + dx);
+			});
+		let n = 0;
+		strokes(a, 0, 1, (x, y) => (n += there.has(y * a.w + x) ? 0 : 1));
 		return n;
 	}
 	/** Points of a band of the picture that are not like its first one. */
@@ -171,6 +184,7 @@ function tools() {
 	globalThis.compare = async (one, two, width) =>
 		different(await pixels(one, width), await pixels(two, width));
 	globalThis.thin = async (url, from, to, width) => strokes(await pixels(url, width), from, to);
+	globalThis.beyond = async (a, b) => strokesBeyond(await pixels(a), await pixels(b));
 }
 
 function arrived() {
@@ -215,6 +229,7 @@ try {
 	await page.evaluate(tools);
 	const compare = (...a) => page.evaluate((a) => globalThis.compare(...a), a);
 	const thin = (...a) => page.evaluate((a) => globalThis.thin(...a), a);
+	const beyond = (...a) => page.evaluate((a) => globalThis.beyond(...a), a);
 	const last = (name) => pictures.get(name)?.at(-1);
 	const keep = (name) => {
 		const src = last(name);
@@ -269,10 +284,15 @@ try {
 		keep(name);
 		const all = pictures.get(name) ?? [];
 		let worst = 0;
-		for (const src of all) worst = Math.max(worst, await thin(src));
+		// between two frames a slow device stands still, and then what the app chose to show is seen: that, in its place,
+		// and nothing else
+		const chosen = name === 'moving-shown' && last('shown-a');
+		for (const src of all)
+			worst = Math.max(worst, await (chosen ? beyond(src, chosen) : thin(src)));
 		check(
 			`${name}: ${all.length} pictures, none with strokes (the worst has ${worst})`,
-			all.length >= 2 && worst <= 60
+			// over the chosen text, half of the strokes of another one are where it has some too
+			all.length >= 2 && worst <= (chosen ? 20 : 60)
 		);
 	}
 	// the names of the tabs, and the mark of the open one: what says it is a tab is not covered as an answer

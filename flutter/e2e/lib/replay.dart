@@ -33,8 +33,11 @@ import 'package:flutter/services.dart';
 
 // the same digits in another order, in each half: in the iPhone's font they are not all of the same width
 const _secrets = ['47119034', '17414309'];
-// the simulator only runs Debug, which is slow: there, past the longest the SDK waits between two pictures
-final _look = Duration(milliseconds: Platform.isIOS ? 6500 : 3500);
+// Past the longest the SDK waits between two pictures (6 s), which it does while they cost much: in debug, and on an emulator
+// while something moves. The simulator only runs debug, where reading a screen takes up to 40 ms: there, past two of them,
+// for the picture that is on its way when the screen changes is thrown away.
+final _look = Duration(milliseconds: Platform.isIOS ? 13000 : 6500);
+const _move = Duration(seconds: 8);
 const _channel = MethodChannel('scenario');
 final _isIOS = defaultTargetPlatform == TargetPlatform.iOS;
 
@@ -433,8 +436,8 @@ class ReplaySteps {
     _navigator.currentState!.pop();
     await Future<void>.delayed(const Duration(milliseconds: 400));
     _focus.requestFocus();
-    // the simulator takes seconds to load its first keyboard
-    await _lookAt('keyboard-$side', _isIOS ? _look * 2 : _look);
+    await _untilTheKeyboardIsUp();
+    await _lookAt('keyboard-$side');
     _focus.unfocus();
     await Future<void>.delayed(const Duration(milliseconds: 600));
 
@@ -469,14 +472,14 @@ class ReplaySteps {
   Future<void> _moving(String secret) async {
     await _open(_shop(secret));
     _screen('scrolling');
-    unawaited(_scroll.animateTo(1500, duration: const Duration(seconds: 5), curve: Curves.linear));
-    await Future<void>.delayed(const Duration(milliseconds: 4900));
+    unawaited(_scroll.animateTo(1500, duration: _move, curve: Curves.linear));
+    await Future<void>.delayed(_move - const Duration(milliseconds: 100));
     _over('scrolling');
     for (final (name, screen) in [('animating', _kinds(secret)), ('shown-moving', _shown(secret))]) {
       await _open(screen);
       _screen(name);
       final watch = Stopwatch()..start();
-      while (watch.elapsedMilliseconds < 5000) {
+      while (watch.elapsed < _move) {
         _moved.value = watch.elapsedMilliseconds.toDouble();
         await WidgetsBinding.instance.endOfFrame;
       }
@@ -486,7 +489,7 @@ class ReplaySteps {
     // from one screen to the next, with Flutter's own transition between them; the one under them has nothing to show
     await _open(_shop(secret));
     _screen('changing');
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < _move.inSeconds + 1; i++) {
       final next = i.isEven ? _shop(secret) : _kinds(secret);
       unawaited(_navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => next)));
       await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -497,8 +500,7 @@ class ReplaySteps {
     _screen('turning');
     for (final way in [DeviceOrientation.landscapeLeft, DeviceOrientation.portraitUp]) {
       await SystemChrome.setPreferredOrientations([way]);
-      // on iOS, past the longest the SDK waits between two pictures
-      await Future<void>.delayed(_isIOS ? _look : const Duration(seconds: 3));
+      await Future<void>.delayed(_look);
     }
     _over('turning');
   }
@@ -515,10 +517,22 @@ class ReplaySteps {
 
   void _over(String name) => _when[name] = (_when[name]!.$1, DateTime.now().millisecondsSinceEpoch);
 
+  /// Of the same height for a second: the simulator takes several to load its first one, which rises in more than one step.
+  Future<void> _untilTheKeyboardIsUp() async {
+    double height() => WidgetsBinding.instance.platformDispatcher.views.first.viewInsets.bottom;
+    var last = 0.0, still = 0;
+    for (var i = 0; i < 300 && still < 10; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      still = height() > 0 && height() == last ? still + 1 : 0;
+      last = height();
+    }
+    _expect('the keyboard is up', still >= 10);
+  }
+
   /// Stays on the screen, and keeps how it really is.
-  Future<void> _lookAt(String name, [Duration? look]) async {
+  Future<void> _lookAt(String name) async {
     _screen(name);
-    await Future<void>.delayed(look ?? _look);
+    await Future<void>.delayed(_look);
     _over(name);
     final box = _whole.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await box.toImage(pixelRatio: 480 / box.size.width);
@@ -670,6 +684,7 @@ class ReplaySteps {
   Future<void> _check() async {
     final pictures = <String, List<_Pixels>>{};
     final touches = <String, List<Map<String, Object?>>>{};
+    final moments = <String, List<String>>{}; // ms after its screen came
     var largest = 0;
     for (final chunk in _fita.chunks) {
       final path = (chunk['path']! as String).substring(1);
@@ -679,7 +694,9 @@ class ReplaySteps {
         final at = event['timestamp']! as int;
         final span = _when[path];
         if (src != null) {
-          if (span != null && (at < span.$1 || at > span.$2)) continue;
+          final isIn = span == null || (at >= span.$1 && at <= span.$2);
+          if (span != null) (moments[path] ??= []).add('${at - span.$1}${isIn ? '' : ' (not in it)'}');
+          if (!isIn) continue;
           final raw = base64Decode(src);
           largest = max(largest, raw.length);
           final image = (await (await ui.instantiateImageCodec(raw)).getNextFrame()).image;
@@ -689,6 +706,9 @@ class ReplaySteps {
           (touches[path] ??= []).add(data['payload']! as Map<String, Object?>);
         }
       }
+    }
+    for (final MapEntry(key: path, value: at) in moments.entries) {
+      _say('pictures of $path, in ms after it came: ${at.join(', ')}');
     }
     _expect('the largest picture has $largest bytes', largest > 0 && largest < 60000);
     for (final name in [
@@ -726,7 +746,17 @@ class ReplaySteps {
     }
     for (final name in ['scrolling', 'animating', 'changing', 'turning', 'shown-moving']) {
       final all = pictures[name] ?? const [];
-      final worst = all.fold(0, (n, p) => max(n, name == 'shown-moving' ? p.thin(0.35, 1) : p.thin(0, 1)));
+      final from = name == 'shown-moving' ? 0.35 : 0.0;
+      var worst = -1;
+      for (final p in all) {
+        final columns = p.columns(from, 1);
+        // the straight edge of a page that slides is all in one column; what is written is in many
+        final strokes = columns.values.where((of) => of < 30).fold(0, (n, of) => n + of);
+        if (strokes <= worst) continue;
+        worst = strokes;
+        await _keep('$name-worst', await p.image());
+        _say('strokes of a picture of $name, by column: $columns');
+      }
       _expect(
         '$name: ${all.length} pictures, none with strokes (the worst has $worst)',
         all.length >= 2 && worst <= 60,
@@ -775,6 +805,12 @@ class _Pixels {
     return out;
   }
 
+  Future<ui.Image> image() {
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(rgba, width, height, ui.PixelFormat.rgba8888, done.complete);
+    return done.future;
+  }
+
   /// How many places are of another colour, each as thick as the stroke of a letter: a photo may be of the next shade, and
   /// its edge with what is around it changes with it.
   int different(_Pixels other) {
@@ -798,8 +834,11 @@ class _Pixels {
   }
 
   /// How many times, along the rows, the light changes and is back within a few points: the strokes of letters.
-  int thin(double from, double to) {
-    var n = 0;
+  int thin(double from, double to) => columns(from, to).values.fold(0, (n, of) => n + of);
+
+  /// The same, by the column they start in.
+  Map<int, int> columns(double from, double to) {
+    final found = <int, int>{};
     for (var y = (height * from).toInt(); y < (height * to).toInt(); y += 2) {
       int light(int x) {
         final at = (y * width + x) * 4;
@@ -811,13 +850,13 @@ class _Pixels {
         if ((light(x + 1) - before).abs() < 40) continue;
         for (var w = 2; w <= 7; w++) {
           if ((light(x + w) - before).abs() < 15) {
-            n++;
+            found[x] = (found[x] ?? 0) + 1;
             x += w;
             break;
           }
         }
       }
     }
-    return n;
+    return found;
   }
 }

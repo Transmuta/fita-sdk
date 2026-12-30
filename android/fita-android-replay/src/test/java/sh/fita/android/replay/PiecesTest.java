@@ -210,6 +210,15 @@ class PiecesTest {
     }
 
     @Test
+    void theTouchesOfTheFirstScreenAreNotLost() {
+        Pace p = new Pace();
+        for (int i = 0; i < 3; i++) p.took(30, 20); // with the code still cold; the first one does not count
+        assertTrue(p.isLight());
+        p.took(30, 20);
+        assertFalse(p.isLight());
+    }
+
+    @Test
     void itSlowsDownWithTheDeviceAndStopsWhenItIsTooMuch() {
         Pace p = new Pace();
         assertEquals(Pace.USUAL_MS, p.interval());

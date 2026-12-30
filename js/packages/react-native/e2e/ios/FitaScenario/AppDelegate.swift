@@ -33,15 +33,16 @@ private enum Finger {
     let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
     guard place.count == 3, let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return }
     let touch = FakeTouch(CGPoint(x: place[0], y: place[1]), window)
+    let at = Int(Date().timeIntervalSince1970 * 1000)
     for phase in [UITouch.Phase.began, .ended] {
       touch.step = phase
       window.sendEvent(FakeEvent(touch))
     }
-    // for the test to know that it was made
+    // for the test to know that it was made, and when: this may arrive late
     guard let shop = said.split(separator: " ").last, let url = URL(string: "\(shop)/look") else { return }
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.httpBody = Data("FITA_TOUCHED {\"x\":\(place[0]),\"y\":\(place[1])}".utf8)
+    request.httpBody = Data("FITA_TOUCHED {\"at\":\(at),\"x\":\(place[0]),\"y\":\(place[1])}".utf8)
     URLSession.shared.dataTask(with: request).resume()
   }
 
