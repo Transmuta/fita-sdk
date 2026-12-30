@@ -3,7 +3,7 @@
 pins) and no Flutter published less than 7 days ago. Reads the pubspec.lock files after `flutter pub get` and asks
 pub.dev for the date of each version.
 
-    scripts/quarantine.py fita_sh/pubspec.lock fita_sh_logging/pubspec.lock e2e/pubspec.lock
+    scripts/quarantine.py fita_sh/pubspec.lock fita_sh_logging/pubspec.lock fita_sh_replay/pubspec.lock e2e/pubspec.lock
 """
 import datetime
 import json

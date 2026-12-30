@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 # the floor is the last measurement, rounded down: it goes up when the coverage goes up, and never down
-FLOORS = {"fita_sh": 98, "fita_sh_logging": 100}
+FLOORS = {"fita_sh": 99, "fita_sh_logging": 100, "fita_sh_replay": 98}
 
 root = pathlib.Path(__file__).resolve().parent.parent
 failed = False

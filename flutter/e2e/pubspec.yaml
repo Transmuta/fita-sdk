@@ -15,3 +15,12 @@ dependencies:
     sdk: flutter
   fita_sh:
     path: ../fita_sh
+  fita_sh_replay:
+    path: ../fita_sh_replay
+
+dependency_overrides:
+  fita_sh:
+    path: ../fita_sh
+
+flutter:
+  uses-material-design: true
