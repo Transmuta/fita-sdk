@@ -45,6 +45,7 @@ fi
 xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
 wait "$launched" 2>/dev/null || true
 tr -d '\r' <"$out" | sed -n 's/^FITA_E2E //p'
+tr -d '\r' <"$out" | grep FITA_PACE | sed 's/^/pace: /' | head -900 || true
 if ! grep -q '^FITA_E2E_END ok' <(tr -d '\r' <"$out"); then
 	echo "the recording did not end with ok; what the app wrote:" >&2
 	tr -d '\r' <"$out" | tail -60 >&2

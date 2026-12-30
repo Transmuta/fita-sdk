@@ -110,6 +110,8 @@ class Camera {
     if (wait < _settle) wait = _settle;
     final owed = pace.owed;
     if (wait < owed) wait = owed;
+    // ignore: avoid_print
+    print('FITA_PACE now=${_now()} wait=${wait.inMilliseconds} owed=${owed.inMilliseconds} turn=$_turn');
     _timer = Timer(wait, () {
       _timer = null;
       _isDue = true;
@@ -127,6 +129,8 @@ class Camera {
   void _take() {
     _isDue = false;
     final now = _now();
+    // ignore: avoid_print
+    print('FITA_PACE take now=$now away=$_isAway on=${_recorder.isOn(now)} paused=${pace.isPaused} turn=$_turn');
     if (_isAway) return;
     if (!_recorder.isOn(now) || pace.isPaused) {
       _next = _clock.elapsed + pace.interval;
@@ -221,6 +225,8 @@ class Camera {
       pace
         ..device(isCalm: drawn.isCalm, isHot: drawn.isHot)
         ..took(onMain, drawn.workMs);
+      // ignore: avoid_print
+      print('FITA_PACE drawn at=$at main=$onMain work=${drawn.workMs} copy=${copying.elapsedMilliseconds} whole=${_now() - at} file=${drawn.picture != null} same=${turn == _turn}');
       final picture = drawn.picture;
       if (_isClosed || turn != _turn) return;
       if (picture != null) {

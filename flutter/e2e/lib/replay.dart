@@ -683,6 +683,7 @@ class ReplaySteps {
   Future<void> _check() async {
     final pictures = <String, List<_Pixels>>{};
     final touches = <String, List<Map<String, Object?>>>{};
+    final moments = <String, List<String>>{}; // ms after its screen came
     var largest = 0;
     for (final chunk in _fita.chunks) {
       final path = (chunk['path']! as String).substring(1);
@@ -692,7 +693,9 @@ class ReplaySteps {
         final at = event['timestamp']! as int;
         final span = _when[path];
         if (src != null) {
-          if (span != null && (at < span.$1 || at > span.$2)) continue;
+          final isIn = span == null || (at >= span.$1 && at <= span.$2);
+          if (span != null) (moments[path] ??= []).add('${at - span.$1}${isIn ? '' : ' (not in it)'}');
+          if (!isIn) continue;
           final raw = base64Decode(src);
           largest = max(largest, raw.length);
           final image = (await (await ui.instantiateImageCodec(raw)).getNextFrame()).image;
@@ -702,6 +705,9 @@ class ReplaySteps {
           (touches[path] ??= []).add(data['payload']! as Map<String, Object?>);
         }
       }
+    }
+    for (final MapEntry(key: path, value: at) in moments.entries) {
+      _say('pictures of $path, in ms after it came: ${at.join(', ')}');
     }
     _expect('the largest picture has $largest bytes', largest > 0 && largest < 60000);
     for (final name in [
@@ -739,7 +745,12 @@ class ReplaySteps {
     }
     for (final name in ['scrolling', 'animating', 'changing', 'turning', 'shown-moving']) {
       final all = pictures[name] ?? const [];
-      final worst = all.fold(0, (n, p) => max(n, name == 'shown-moving' ? p.thin(0.35, 1) : p.thin(0, 1)));
+      final from = name == 'shown-moving' ? 0.35 : 0.0;
+      final worst = all.fold(0, (n, p) => max(n, p.thin(from, 1)));
+      for (final p in all.where((p) => p.thin(from, 1) == worst).take(1)) {
+        await _keep('$name-worst', await p.image());
+        _say('strokes of the worst of $name, by column: ${p.columns(from, 1)}');
+      }
       _expect(
         '$name: ${all.length} pictures, none with strokes (the worst has $worst)',
         all.length >= 2 && worst <= 60,
@@ -788,6 +799,12 @@ class _Pixels {
     return out;
   }
 
+  Future<ui.Image> image() {
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(rgba, width, height, ui.PixelFormat.rgba8888, done.complete);
+    return done.future;
+  }
+
   /// How many places are of another colour, each as thick as the stroke of a letter: a photo may be of the next shade, and
   /// its edge with what is around it changes with it.
   int different(_Pixels other) {
@@ -811,8 +828,11 @@ class _Pixels {
   }
 
   /// How many times, along the rows, the light changes and is back within a few points: the strokes of letters.
-  int thin(double from, double to) {
-    var n = 0;
+  int thin(double from, double to) => columns(from, to).values.fold(0, (n, of) => n + of);
+
+  /// The same, by the column they start in.
+  Map<int, int> columns(double from, double to) {
+    final found = <int, int>{};
     for (var y = (height * from).toInt(); y < (height * to).toInt(); y += 2) {
       int light(int x) {
         final at = (y * width + x) * 4;
@@ -824,13 +844,13 @@ class _Pixels {
         if ((light(x + 1) - before).abs() < 40) continue;
         for (var w = 2; w <= 7; w++) {
           if ((light(x + w) - before).abs() < 15) {
-            n++;
+            found[x] = (found[x] ?? 0) + 1;
             x += w;
             break;
           }
         }
       }
     }
-    return n;
+    return found;
   }
 }
