@@ -31,6 +31,8 @@ export type Config = {
 	beforeSend: Options['beforeSend'];
 	/** Where the `traceparent` goes. */
 	targets: (string | RegExp)[];
+	/** Device traces may be on: `false` in the code, or `development`, turns them off whatever Fita says. */
+	traces: boolean;
 	/** The weight (`LEVELS`) of the minimum log level. */
 	minLevel: number;
 	/** In `development`: writes to the console, and nothing is sent. */
@@ -102,6 +104,7 @@ export function readConfig(
 		policy,
 		beforeSend: typeof o.beforeSend === 'function' ? o.beforeSend : undefined,
 		targets: Array.isArray(o.tracePropagationTargets) ? o.tracePropagationTargets : [],
+		traces: o.traces !== false && env !== 'development',
 		minLevel: LEVELS[level],
 		dryRun: env === 'development',
 		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),

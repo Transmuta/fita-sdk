@@ -7,7 +7,7 @@ import type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
 export type Fields = Record<string, unknown>;
 export type Level = 'debug' | 'info' | 'warn' | 'error';
 export type { Device, PropertyValue, Traits } from '../../shared/src/person.ts';
-export type SendItem = { type: 'log' | 'error' | 'event'; data: Record<string, unknown> };
+export type SendItem = { type: 'log' | 'error' | 'event' | 'span'; data: Record<string, unknown> };
 export type Consent = 'granted' | 'pending';
 
 /** A React Navigation route: only the name matters. */
@@ -24,6 +24,18 @@ export type NavigationRef =
 			addListener?: (event: 'state', callback: () => void) => () => void;
 	  }
 	| { current: NavigationRef | null | undefined };
+
+/** The session recording, from `@fita-sh/react-native-replay`: what `init` takes in `replay`. */
+export type Replay = {
+	/** Is its native half in this app? */
+	readonly isHere: boolean;
+	start(): void;
+	/** Whose visit it is. `null`: without consent. */
+	visit(of: { visitorId: string; sessionId: string; startedAt: number } | null): void;
+	/** An error on its way to Fita, already redacted, and the place in the code. */
+	failed(message: string, where: string): void;
+	off(): void;
+};
 
 export type Options = {
 	/** The project's **public** key (`fita_br_pub_…`). The secret one is rejected. */
@@ -59,6 +71,16 @@ export type Options = {
 	nativeCrashes?: boolean | undefined;
 	/** Where the `traceparent` goes: the host of the app's API (subdomains included), the start of the URL or a regular expression. Empty by default. */
 	tracePropagationTargets?: (string | RegExp)[] | undefined;
+	/**
+	 * `false` turns off device traces (the start, the screens and the requests) in this app. Without it, they are turned on, and
+	 * their fraction chosen, in Fita (off by default). The `traceparent` goes to the targets either way.
+	 */
+	traces?: boolean | undefined;
+	/**
+	 * The session recording: `replay: replay()`, from `@fita-sh/react-native-replay` (Android and iOS). It is turned
+	 * on, and its fraction chosen, in Fita (off by default); without this, it is not in the app.
+	 */
+	replay?: Replay | false | undefined;
 	/** What to hide besides what is hidden by default, or what to let through. */
 	redact?: RedactRule[] | RedactOptions | undefined;
 	/**

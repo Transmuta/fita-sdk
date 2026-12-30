@@ -4,6 +4,8 @@
  */
 
 import { startsUrl } from '../../shared/src/targets.ts';
+import { cut } from '../../shared/src/text.ts';
+import { cleanPath } from '../../shared/src/trail.ts';
 
 // scheme://host[:port][/path][?query][#fragment], without user or password
 const URL_PARTS =
@@ -68,4 +70,51 @@ export function targetMatches(url: string, targets: readonly (string | RegExp)[]
 		}
 	}
 	return false;
+}
+
+// http(s)://[user[:password]@]host[:port][/path], up to the query or the fragment
+const HTTP_URL =
+	/^(https?):\/\/(?:[^/?#\\]*@)?(\[[0-9a-f:.]+\]|[^\s/?#@:\\[\]]+)(?::(\d{0,5}))?(\/[^?#]*)?(?:[?#]|$)/i;
+const DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443' };
+const MAX_ADDRESS = 1000;
+
+/**
+ * The address of a call as a span carries it (`urls` in contract/device_spans.json): without the query, the fragment
+ * and the user and password, and with the path clean. `undefined` for what is not HTTP or cannot be read.
+ */
+export function cleanAddress(raw: string): { url: string; path: string } | undefined {
+	const m = HTTP_URL.exec(raw.trim());
+	if (!m) return undefined;
+	const scheme = m[1]!.toLowerCase();
+	const host = m[2]!.toLowerCase();
+	const port = m[3] && m[3] !== DEFAULT_PORTS[scheme] ? `:${m[3]}` : '';
+	const path = cleanPath(host, (m[4] ?? '/').replace(/\\/g, '/').replace(/\s/g, '%20'));
+	return {
+		url: cut(`${scheme}://${host}${port}${path}`, MAX_ADDRESS),
+		path: cut(path, MAX_ADDRESS)
+	};
+}
+
+const MAX_SCREEN = 300;
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** A long piece with letters and digits mixed: a token, a key or an id. */
+const isMixed = (text: string) => text.length >= 16 && /[0-9]/.test(text) && /[A-Za-z]/.test(text);
+
+/** Did this piece of a screen's name come filled in? A template's parameter (`:id`) starts with a colon. */
+const isFilled = (piece: string) =>
+	/^[0-9][0-9 .\-_+()]*$/.test(piece) ||
+	/@|%40|%3a|.:/i.test(piece) ||
+	UUID.test(piece) ||
+	piece.split(/[-_.]/).some(isMixed);
+
+/**
+ * The template of a screen's name (`screens` in contract/device_spans.json): `/order/:id`, also when the app gave
+ * `/order/8123`. Empty without a name.
+ */
+export function screenTemplate(name: string | undefined): string {
+	const path = (name ?? '').split(/[?#]/, 1)[0]!.trim();
+	if (!path) return '';
+	const pieces = `/${path.replace(/^\/+/, '')}`.split('/');
+	return cut(pieces.map((piece) => (isFilled(piece) ? ':id' : piece)).join('/'), MAX_SCREEN);
 }

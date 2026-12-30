@@ -2,6 +2,10 @@
 # through the Swift Package Manager (spm_dependency, from React Native 0.75 on). Until the Swift package is
 # published, FITA_SWIFT_PATH=<fita-sdk>/swift on pod install uses the local folder (React Native 0.84 and
 # later accept the path in place of the URL).
+#
+# This is the only pod with the Swift package in it. For the session recording, the podspec of
+# @fita-sh/react-native-replay asks for one more product here, instead of taking the package for itself: with frameworks,
+# each pod would get a copy of Fita of its own, and the recording would be of the one nobody started.
 require "json"
 
 package = JSON.parse(File.read(File.join(__dir__, "package.json")))

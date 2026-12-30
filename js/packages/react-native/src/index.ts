@@ -18,6 +18,7 @@ export type {
 	Level,
 	NavigationRef,
 	Options,
+	Replay,
 	Route,
 	SendItem,
 	Traits

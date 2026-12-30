@@ -7,8 +7,8 @@
 #   js/packages/react-native/e2e/minimum.sh 0.76.9
 #
 # It needs the same as e2e/react-native.sh: the Android SDK (Gradle downloads the NDK the version asks for),
-# the JDK, Node and pnpm. The package has to be built (dist/) and sh.fita:fita-android has to be in the local
-# repository (FITA_ANDROID_REPO, default android/build/m2 at the root).
+# the JDK, Node and pnpm. The two packages have to be built (dist/) and sh.fita:fita-android and
+# sh.fita:fita-android-replay have to be in the local repository (FITA_ANDROID_REPO, default android/build/m2 at the root).
 set -euo pipefail
 version="${1:?usage: minimum.sh <react-native version>}"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -37,12 +37,13 @@ node -e '
 	const [file, folder] = process.argv.slice(1);
 	const manifest = require(file);
 	manifest.dependencies["@fita-sh/react-native"] = `link:${folder}`;
+	manifest.dependencies["@fita-sh/react-native-replay"] = `link:${folder}-replay`;
 	manifest.dependencies["@react-navigation/native"] = "7.5.2";
 	require("fs").writeFileSync(file, JSON.stringify(manifest, null, 2));
 ' "$app/package.json" "$pkg"
 cp "$here/pnpm-workspace.yaml" "$app/"
 rm -f "$app"/App.tsx "$app"/index.js
-cp "$here"/App.js "$here"/steps.js "$here"/navigation.js "$app/"
+cp "$here"/App.js "$here"/steps.js "$here"/navigation.js "$here"/replay.js "$here"/photos.js "$app/"
 sed "s/'FitaScenario'/'$name'/" "$here/index.js" >"$app/index.js"
 mkdir -p "$app/generated"
 echo '{"key":"fita_br_pub_test1234567890","host":"http://127.0.0.1:8080","release":"minimum"}' >"$app/generated/config.json"

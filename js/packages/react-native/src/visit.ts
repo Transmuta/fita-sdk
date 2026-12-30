@@ -21,8 +21,9 @@ export class Visit {
 	/** The current screen, with a slash in front. */
 	screen: string | undefined;
 	consented: boolean;
+	/** When the visit began, in ms. */
+	startedAt: number = Date.now();
 
-	private startedAt = Date.now();
 	private lastSeen = Date.now();
 	private readonly device: Device;
 

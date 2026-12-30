@@ -6,10 +6,12 @@
 //     host given in init;
 //   - the device: the app's bundle id and version, the system, when the process was born and bytes from
 //     SecRandomCopyBytes;
+//   - the app's start: what FitaStarts measured, for the device traces;
 //   - native crashes: Fita's iOS SDK (Fita, in Swift), through the FitaNativeBridge bridge.
 //
 // Nothing here throws in the app: a failure becomes nil, @NO or status 0.
 #import "FitaReactNative.h"
+#import "FitaStarts.h"
 
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
@@ -162,10 +164,21 @@ RCT_EXPORT_MODULE(FitaReactNative)
   return hex;
 }
 
+#pragma mark - the app's start
+
+// The next start that ends, as JSON: FitaStarts sees it from before main.
+- (void)nextStart:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [FitaStarts next:^(NSString *start) {
+    resolve(start);
+  }];
+}
+
 #pragma mark - the iOS SDK, for native crashes
 
 // Stores the host, the only address send goes to, and starts the iOS SDK only for crashes. With
-// nativeCrashes: false, the key comes empty: the iOS SDK rejects it, with a warning, and only the host applies.
+// nativeCrashes: false, the key comes empty: the iOS SDK rejects it, with a warning, and only the host applies. With the
+// session recording in the app too, the key comes, and crashes is false.
 - (NSNumber *)startNative:(NSString *)options
 {
   NSData *data = [options dataUsingEncoding:NSUTF8StringEncoding];
@@ -179,7 +192,8 @@ RCT_EXPORT_MODULE(FitaReactNative)
                                      host:host
                                       env:o[@"env"] ?: @"production"
                                   service:o[@"service"] ?: @""
-                                  release:release]);
+                                  release:release
+                                  crashes:![o[@"crashes"] isEqual:@NO]]);
 }
 
 - (void)identify:(NSString *)personId

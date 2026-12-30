@@ -25,8 +25,10 @@ android {
         release {
             // Android's debug key (~/.android/debug.keystore): the app is not published
             signingConfig signingConfigs.debug
-            debuggable true
-            minifyEnabled false
+            debuggable project.findProperty("minified") != "true"
+            // -Pminified=true: as an app in the store, which R8 went through (the session recording is tested in both)
+            minifyEnabled project.findProperty("minified") == "true"
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
 }

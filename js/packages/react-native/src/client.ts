@@ -17,13 +17,16 @@
  *     it until `fita.consent(true)`. Errors and logs are always sent;
  *   - **the `traceparent` goes only to the targets** in `tracePropagationTargets`: without a target, no
  *     request gets the header;
+ *   - **device traces** (the app's start, the screens and the requests) are only sent when someone turns them on in
+ *     Fita, and with consent (contract/device_spans.json);
+ *   - **the session recording** is another package (`replay`), taken by the native side: from here it only gets whose
+ *     visit it is and the errors (contract/device_replay.json);
  *   - **nothing goes out without redaction**, which runs after `beforeSend`.
  *
  * This file only puts the parts together; they are created in `init`. The state stays locked inside them, and
  * a `console.log(fita)` from the app does not show the key.
  */
 
-import { watchCalls, type CallGlobals } from '../../shared/src/calls.ts';
 import { burstMessage, createBurst, type Burst } from '../../shared/src/burst.ts';
 import { consoleText, watchConsole } from '../../shared/src/console.ts';
 import { createGuard } from '../../shared/src/guard.ts';
@@ -31,7 +34,7 @@ import { plainError } from '../../shared/src/error-details.ts';
 import { undoAll } from '../../shared/src/listen.ts';
 import { LEVELS } from '../../shared/src/options.ts';
 import { decisive, keptTraits, personId, readTraits } from '../../shared/src/person.ts';
-import { isError, readFields } from '../../shared/src/safe.ts';
+import { isError, messageOf, readFields } from '../../shared/src/safe.ts';
 import { cut, wellFormedJson } from '../../shared/src/text.ts';
 import type { Transport } from '../../shared/src/transport.ts';
 import { createApp, type App } from './app.ts';
@@ -43,14 +46,13 @@ import { parseObject, type DeviceInfo, type NativeFita, type NativeOptions } fro
 import { watchNavigation } from './navigation.ts';
 import { createOutbox, type Outbox } from './outbox.ts';
 import { nativeTransport } from './response.ts';
-import type { AppStateLike, Fields, Fita, Level, Options } from './types.ts';
+import { createTracing, type Tracing, type TracingGlobals } from './tracing.ts';
+import type { AppStateLike, Fields, Fita, Level, Options, Replay } from './types.ts';
 import { watchErrors, watchRejections, type ErrorGlobals } from './uncaught.ts';
-import { targetMatches } from './urls.ts';
 import { Visit } from './visit.ts';
 
-// The mark of a span id created on a device (contract/browser.json): it is how Fita knows that the server's
-// entry span is a root. Without it, the request disappears from the Requests list.
-const DEVICE_MARK = 'f17af17a';
+/** The system's name on a span (`os_names` in contract/device_spans.json). */
+const SYSTEMS: Record<string, string | undefined> = { android: 'Android', ios: 'iOS' };
 
 /** The parts of a running client. */
 type Running = {
@@ -63,6 +65,9 @@ type Running = {
 	flags: Flags;
 	app: App;
 	capture: Capture;
+	tracing: Tracing;
+	/** With its native half in the app, and something to send. */
+	replay: Replay | undefined;
 };
 
 /** The text without half characters, for the native side: `toWellFormed`, which not every Hermes has. */
@@ -73,11 +78,11 @@ export function createClient(deps: {
 	native: NativeFita | null;
 	appState?: AppStateLike | undefined;
 	console?: Console;
-	global?: CallGlobals & ErrorGlobals;
+	global?: TracingGlobals & ErrorGlobals;
 	transport?: Transport;
 }): Fita {
 	const out = deps.console ?? console;
-	const g: CallGlobals & ErrorGlobals = deps.global ?? globalThis;
+	const g: TracingGlobals & ErrorGlobals = deps.global ?? globalThis;
 	const guard = createGuard(out);
 	/** The `console.warn` from before the capture. */
 	const plainWarn = out.warn;
@@ -175,9 +180,38 @@ export function createClient(deps: {
 		on.device.call(undefined, (n) => n.setContext(wellFormedJson(JSON.stringify({ tags }))));
 	}
 
+	/** Tells the session recording something. It is another package: a defect in it stays there. */
+	function record(tell: (replay: Replay) => void): void {
+		const replay = live()?.replay;
+		if (!replay) return;
+		try {
+			tell(replay);
+		} catch (error) {
+			guard.warn('replay', `the session recording failed, the app carries on: ${messageOf(error)}`);
+		}
+	}
+
+	/** Whose visit the recording belongs to. Without consent, nobody's. */
+	const shareVisit = () =>
+		record((replay) => {
+			const { consented, visitorId, sessionId, startedAt } = sdk!.visit;
+			replay.visit(consented ? { visitorId, sessionId, startedAt } : null);
+		});
+
 	/** The parts, which do not listen to anything yet. */
-	function connect(c: Config, native: NativeFita, device: Device, info: DeviceInfo, visit: Visit) {
-		const queue = createOutbox(c, deps.transport ?? nativeTransport(native), device, guard);
+	function connect(
+		c: Config,
+		native: NativeFita,
+		device: Device,
+		info: DeviceInfo,
+		visit: Visit,
+		replay: Replay | undefined
+	): Running {
+		const tracing: Tracing = createTracing(c, visit, device, g, guard, () => outbox);
+		const queue = createOutbox(c, deps.transport ?? nativeTransport(native), device, guard, {
+			os: SYSTEMS[info.os ?? ''],
+			onTracesOff: tracing.off
+		});
 		const burst = createBurst(c.burst);
 		const settleBurst = () => {
 			const dropped = burst.drain();
@@ -195,33 +229,33 @@ export function createClient(deps: {
 			onSeen: shareContext,
 			onExposure: (flag, variant) => sendEvent({ type: 'exposure', flag, variant }, 1)
 		});
-		const app = createApp(visit, info, outbox, guard, sendEvent, shareContext);
-		const capture = createCapture(c, visit, flags, device, info, outbox);
-		return { config: c, burst, device, visit, outbox, flags, app, capture };
+		const app = createApp(visit, info, outbox, guard, sendEvent, shareContext, shareVisit);
+		const capture = createCapture(c, visit, flags, device, info, outbox, (message, where) =>
+			record((r) => r.failed(message, where))
+		);
+		return { config: c, burst, device, visit, outbox, flags, app, capture, tracing, replay };
 	}
 
 	/**
-	 * Starts the native SDK, for crashes in native code. It also tells the module where requests may go: with
-	 * `nativeCrashes: false`, the call goes without the key, and only the host applies.
+	 * Starts the native SDK, for crashes in native code and for the session recording. It also tells the module where
+	 * requests may go: with none of the two, the call goes without the key, and only the host applies.
 	 */
-	function startNative({ config, device }: Running, crashes: boolean): void {
+	function startNative({ config, device, replay }: Running, crashes: boolean): void {
 		const { key, host, env, service, release } = config;
-		const options: NativeOptions = { key: crashes ? key : '', host, env, service, release };
+		const options: NativeOptions = {
+			key: crashes || replay ? key : '',
+			...(crashes ? {} : { crashes }),
+			host,
+			env,
+			service,
+			release
+		};
 		device.call(false, (n) => n.startNative(wellFormedJson(JSON.stringify(options))));
-	}
-
-	/** The `traceparent` on requests to the targets, and only on those. A header the app already set stays. */
-	function watchNetwork({ config, device }: Running): () => void {
-		return watchCalls(g, ({ url }, leads) =>
-			targetMatches(url, config.targets) && !leads()
-				? { traceparent: `00-${device.hex(32)}-${DEVICE_MARK}${device.hex(8)}-01` }
-				: undefined
-		);
 	}
 
 	/** Starts listening to the app. */
 	function listen(on: Running, o: Options): void {
-		const { config: c, outbox, app } = on;
+		const { config: c, outbox, app, tracing } = on;
 		const wants = (level: Level) =>
 			o.console !== false && (o.console === 'all' || LEVELS[level] >= LEVELS.warn);
 		cleanups.push(
@@ -241,11 +275,13 @@ export function createClient(deps: {
 			cleanups.push(watchErrors(g, uncaught));
 			watchRejections(g, uncaught, (message) => plainWarn.call(out, message));
 		}
-		if (c.targets.length > 0) cleanups.push(watchNetwork(on));
+		cleanups.push(tracing.watch(deps.appState));
 		cleanups.push(app.watch(deps.appState));
 		on.flags.load();
 		if (o.navigation && typeof o.navigation === 'object')
-			cleanups.push(watchNavigation(o.navigation, guard, (name) => live() && app.show(name)));
+			cleanups.push(
+				watchNavigation(o.navigation, guard, (name) => live() && app.show(name), tracing.drawing)
+			);
 		// without React Navigation, the launch goes out right after init
 		else setTimeout(() => guard.run('appOpen', undefined, app.open), 0);
 	}
@@ -270,10 +306,14 @@ export function createClient(deps: {
 		);
 		const config = readConfig(o, key, host, info, guard);
 		const visit = new Visit(device, o.consent !== 'pending');
-		sdk = connect(config, native, device, info, visit);
+		const replay = o.replay && o.replay.isHere && !config.dryRun ? o.replay : undefined;
+		sdk = connect(config, native, device, info, visit, replay);
 		sdk.outbox.restore();
 		visit.load();
 		if (!config.dryRun) startNative(sdk, o.nativeCrashes !== false);
+		// the visit first: nothing is recorded before the user may be
+		shareVisit();
+		record((r) => r.start());
 		listen(sdk, o);
 	}
 
@@ -357,11 +397,15 @@ export function createClient(deps: {
 				if (!on) return;
 				if (!granted) {
 					on.visit.forget();
+					shareVisit();
 					on.flags.forget();
+					on.tracing.consent(false);
 				} else if (!on.visit.consented) {
 					on.visit.consented = true;
 					on.visit.load();
+					shareVisit();
 					on.app.showAgain();
+					on.tracing.consent(true);
 				}
 			});
 		},
@@ -374,6 +418,8 @@ export function createClient(deps: {
 		async close(timeoutMs = 2000) {
 			if (closed) return true;
 			const on = sdk;
+			// the recording stops now, and not after what is waiting has left
+			record((replay) => replay.off());
 			const done = (await on?.outbox.flush(timeoutMs, true).catch(() => false)) ?? true;
 			closed = true;
 			on?.outbox.close();

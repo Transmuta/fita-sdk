@@ -9,6 +9,7 @@
  *     host given in `init`;
  *   - **the device:** the app's name and version, the system, when the process was born (the startup time)
  *     and random bytes from the system's generator (Hermes has no `crypto.getRandomValues`);
+ *   - **the app's start:** how long it took to open, for the device traces;
  *   - **native crashes:** the Android SDK (`sh.fita:fita-android`) and the iOS one (`Fita`) inside the
  *     module, on only for crashes and app hangs, without Analytics of their own.
  */
@@ -40,6 +41,12 @@ export interface NativeFita {
 	send(url: string, headers: string, body: string, maxResponseBytes: number): Promise<string>;
 	/** Turns the native SDK off. */
 	close(): void;
+	/**
+	 * The next start of the app that ends (`NativeStart`, as JSON): the native side sees it from before JavaScript, and
+	 * throws away the one that ends with nobody waiting here. It is not in an app built before this method existed, which
+	 * may get a newer JavaScript over the air.
+	 */
+	nextStart?: () => Promise<string>;
 }
 
 export type DeviceInfo = {
@@ -57,9 +64,14 @@ export type DeviceInfo = {
 	contexts?: Record<string, unknown>;
 };
 
+/** `at`: when it began, in ms since 1970. */
+export type NativeStart = { start?: unknown; at?: unknown; ms?: unknown };
+
 export type NativeOptions = {
 	/** The public key, or empty so that native crashes stay off (`nativeCrashes: false`). */
 	key: string;
+	/** `false`: the native SDK is on only for the session recording. */
+	crashes?: false;
 	host: string;
 	env: string;
 	service: string;

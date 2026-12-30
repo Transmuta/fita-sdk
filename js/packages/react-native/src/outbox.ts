@@ -10,12 +10,17 @@ import { SavedLane, type SavedLaneOptions } from '../../shared/src/saved-lane.ts
 import type { Transport } from '../../shared/src/transport.ts';
 import type { Config } from './config.ts';
 import type { Device } from './device.ts';
+import { otlpBody } from './traces.ts';
 import type { SendItem } from './types.ts';
 import { USER_AGENT } from './version.ts';
 
 const DAY_MS = 24 * 60 * 60_000;
-/** The limit of the three queues added up. */
+/** The limit of the logs, errors and events added up. */
 const BUFFER = 5 * 1024 * 1024;
+/** The limit of the spans, on top of it: they never take the place of an error. */
+const SPANS_BUFFER = 512 * 1024;
+/** Spans are in no hurry: they gather 5 s into a single request. */
+const SPANS_MS = 5000;
 /** The queue is written to the device at most once in this time; before the app stops, it is written right away. */
 const SAVE_MS = 1000;
 
@@ -27,6 +32,10 @@ export type Outbox = {
 	put(item: SendItem, priority: number, toText?: (data: Record<string, unknown>) => string): void;
 	/** What was not sent last time (offline, or the app crashed) goes first. */
 	restore(): void;
+	/** Traces are on: the spans that were not sent last time go too. Before this, their file is not touched. */
+	restoreSpans(): void;
+	/** Throws the spans away, the stored ones included: traces are off, or consent was withdrawn. */
+	dropSpans(): void;
 	/** Stores the queues on the device now, if they changed. */
 	save: () => void;
 	/** Sends everything, waits up to `timeoutMs` and stores what is left. `hold`: the app waits for the answer. */
@@ -34,6 +43,12 @@ export type Outbox = {
 	/** Accepts nothing more, and stores what was not sent. */
 	close(): void;
 };
+
+class SpanLane extends SavedLane {
+	clear(): void {
+		this.filter(() => false);
+	}
+}
 
 /** The warning for what Fita rejected. */
 function hintOf(status: number, code: string): string {
@@ -45,37 +60,48 @@ function hintOf(status: number, code: string): string {
 	return `rejected (${status} ${code})`;
 }
 
-export function createOutbox(c: Config, send: Transport, device: Device, guard: Guard): Outbox {
+export function createOutbox(
+	c: Config,
+	send: Transport,
+	device: Device,
+	guard: Guard,
+	/** `os`: the system's name, for the spans. `onTracesOff`: the project doesn't take them. */
+	traces: { os: string | undefined; onTracesOff: () => void }
+): Outbox {
 	let closed = false;
+	/** The stored spans are already in the queue, and the file is the queue's. */
+	let spansOpen = false;
 	let dirty = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	const lane = (
+	const refused = (what: string, status: number, code: string) =>
+		guard.warn(
+			`refused:${what}:${status}`,
+			`${what}: ${hintOf(status, code)}. What was rejected is not sent again.`
+		);
+	const options = (
 		what: string,
-		share: number,
+		maxBuffer: number,
 		o: Pick<SavedLaneOptions, 'send'> & Partial<SavedLaneOptions>
-	) =>
-		new SavedLane({
-			...c.batch,
-			maxBuffer: BUFFER * share,
-			maxAgeMs: DAY_MS,
-			onChange() {
-				dirty = true;
-				if (!closed) timer ??= setTimeout(() => guard.run('persist', undefined, save), SAVE_MS);
-			},
-			onRefused: (status, code) =>
-				guard.warn(
-					`refused:${what}:${status}`,
-					`${what}: ${hintOf(status, code)}. What was rejected is not sent again.`
-				),
-			onDropped: (n) =>
-				guard.warn(
-					`dropped:${what}`,
-					`the ${what} queue is full (offline for a long time?): ${n} items dropped, lowest level first.`
-				),
-			...o
-		});
-	const list = (path: string) => (items: string[]) =>
+	): SavedLaneOptions => ({
+		...c.batch,
+		maxBuffer,
+		maxAgeMs: DAY_MS,
+		onChange() {
+			dirty = true;
+			if (!closed) timer ??= setTimeout(() => guard.run('persist', undefined, save), SAVE_MS);
+		},
+		onRefused: (status, code) => refused(what, status, code),
+		onDropped: (n) =>
+			guard.warn(
+				`dropped:${what}`,
+				`the ${what} queue is full (offline for a long time?): ${n} items dropped, lowest level first.`
+			),
+		...o
+	});
+	const lane = (what: string, share: number, o: Parameters<typeof options>[2]) =>
+		new SavedLane(options(what, BUFFER * share, o));
+	const post = (path: string, body: string) =>
 		send({
 			url: `${c.host}${path}`,
 			headers: {
@@ -83,9 +109,30 @@ export function createOutbox(c: Config, send: Transport, device: Device, guard: 
 				'content-type': 'application/json',
 				'user-agent': USER_AGENT
 			},
-			body: `[${items.join(',')}]`
+			body
 		});
-
+	const list = (path: string) => (items: string[]) => post(path, `[${items.join(',')}]`);
+	const spans = new SpanLane(
+		options('traces', SPANS_BUFFER, {
+			intervalMs: Math.max(c.batch.intervalMs, SPANS_MS),
+			send: (items) =>
+				post(
+					'/v1/traces',
+					otlpBody(items, {
+						'fita.device': 'app',
+						'service.name': c.service,
+						'service.version': c.release,
+						'deployment.environment.name': c.env,
+						'os.name': traces.os
+					})
+				),
+			onRefused(status, code) {
+				// turned off in the project: nothing to warn about
+				if (status !== 403 || code !== 'public_key') refused('traces', status, code);
+				if (status === 403) traces.onTracesOff();
+			}
+		})
+	);
 	const lanes: Record<SendItem['type'], SavedLane> = {
 		error: lane('errors', 1 / 5, {
 			maxItems: 1,
@@ -103,21 +150,24 @@ export function createOutbox(c: Config, send: Transport, device: Device, guard: 
 				})
 		}),
 		log: lane('logs', 3 / 5, { send: list('/v1/logs') }),
-		event: lane('events', 1 / 5, { send: list('/v1/events') })
+		event: lane('events', 1 / 5, { send: list('/v1/events') }),
+		span: spans
 	};
 	/** Each queue, with the name of its file on the device. */
 	const all = [
 		['queue-errors', lanes.error],
 		['queue-logs', lanes.log],
-		['queue-events', lanes.event]
+		['queue-events', lanes.event],
+		['queue-spans', spans]
 	] as const;
+	const stored = () => all.filter(([, each]) => each !== spans || spansOpen);
 
 	function save(): void {
 		clearTimeout(timer);
 		timer = undefined;
 		if (!dirty) return;
 		dirty = false;
-		for (const [name, each] of all) {
+		for (const [name, each] of stored()) {
 			const items = each.snapshot();
 			const saved = items.length > 0 ? device.write(name, items) : device.remove(name);
 			// the disk is full: left for the next time it is stored
@@ -135,7 +185,17 @@ export function createOutbox(c: Config, send: Transport, device: Device, guard: 
 			else lanes[item.type].push(toText(data), priority);
 		},
 		restore() {
-			if (!c.dryRun) for (const [name, each] of all) each.restore(device.read(name));
+			if (!c.dryRun) for (const [name, each] of stored()) each.restore(device.read(name));
+		},
+		restoreSpans() {
+			if (spansOpen) return;
+			spansOpen = true;
+			spans.restore(device.read('queue-spans'));
+		},
+		dropSpans() {
+			spansOpen = true;
+			spans.clear();
+			device.remove('queue-spans');
 		},
 		async flush(timeoutMs, hold = false) {
 			const sent = await Promise.all(all.map(([, each]) => each.flush(timeoutMs, hold)));

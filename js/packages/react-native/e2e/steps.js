@@ -1,13 +1,29 @@
 // The steps of the end-to-end test (e2e/README.md, "On mobile"), inside the app. Each step checks the SDK's
 // answer and writes `FITA_E2E {"step", "ok", "lines"}` to the device log (console.log, which the SDK does not
 // send: by default, only the console's warnings and errors become logs in Fita).
+import { Platform } from 'react-native';
 import { fita } from '@fita-sh/react-native';
 
 import { navigationRef } from './navigation';
+import { replay } from './replay';
 import config from './generated/config.json';
 
 /** What index.js saw right after init. */
 export const before = { newCheckout: null };
+
+/**
+ * Says `FITA_SPAN {"name"}` for each start and screen of the device traces, in the device log and to the fake shop
+ * (the simulator's log is out of the script's reach). What the SDK sends doesn't change.
+ */
+export function seen(item) {
+	if (item.type === 'span' && item.data.attributes['fita.action'] !== 'request') {
+		const text = JSON.stringify({ name: item.data.name });
+		console.log(`FITA_SPAN ${text}`);
+		if (config.shop && Platform.OS === 'ios')
+			fetch(`${config.shop}/span`, { method: 'POST', body: text }).catch(() => {});
+	}
+	return item;
+}
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -32,6 +48,9 @@ async function scenario(check) {
 	check("flag('internal-limit', false): false", fita.flag('internal-limit', false) === false);
 	// 5. the checkout screen, through React Navigation
 	await until(() => navigationRef.isReady(), 5000);
+	// nobody taps in the first instant: the SDK looks for the navigation every 100 ms, and the time of a screen that
+	// opens before it is found is not measured
+	await wait(500);
 	navigationRef.navigate('checkout');
 	check(
 		'the checkout screen opened',
@@ -65,6 +84,8 @@ async function scenario(check) {
 		"the shop got the traceparent with the device's mark",
 		/^00-[0-9a-f]{32}-f17af17a[0-9a-f]{8}-01$/.test(traceparent)
 	);
+	// the session recording takes at most one picture a second: the checkout is there long enough for some
+	await wait(3000);
 	// 9. close
 	check('close(10000): true', (await fita.close(10000)) === true);
 }
@@ -83,11 +104,57 @@ async function reopen(check) {
 	check('close(10000): true (the stored error was sent)', (await fita.close(10000)) === true);
 }
 
-const STEPS = { scenario, crash, reopen };
+// the device traces: screens through the real React Navigation, and requests through React Native's own fetch and
+// XMLHttpRequest. What went out, with the times, is checked by e2e/fake_fita.py
+async function traces(check) {
+	await until(() => navigationRef.isReady(), 5000);
+	await wait(2000);
+	const go = async (name, params) => {
+		navigationRef.navigate(name, params);
+		await wait(700);
+	};
+	await go('checkout');
+	// other parameters, the same screen: nothing
+	navigationRef.setParams({ coupon: 'must-not-leak' });
+	await wait(700);
+	await go('slow');
+	navigationRef.goBack();
+	await wait(700);
+	await fetch(`${config.shop}/orders/8123?token=must-not-leak`).catch(() => {});
+	await new Promise((done) => {
+		const xhr = new XMLHttpRequest();
+		xhr.onloadend = done;
+		xhr.open('POST', `${config.shop}/pay`);
+		// without it, React Native for Android refuses a text body
+		xhr.setRequestHeader('content-type', 'text/plain');
+		xhr.send('must-not-leak');
+	});
+	await fetch(`${config.shop}/wait/300`).catch(() => {});
+	await fetch(`${config.shop}/fail/503`).catch(() => {});
+	// nobody listens there
+	await fetch('http://127.0.0.1:9/nobody').catch(() => {});
+	const abort = new AbortController();
+	setTimeout(() => abort.abort(), 200);
+	await fetch(`${config.shop}/wait/5000`, { signal: abort.signal }).catch(() => {});
+	await new Promise((done) => {
+		const xhr = new XMLHttpRequest();
+		xhr.onloadend = done;
+		xhr.timeout = 300;
+		xhr.open('GET', `${config.shop}/wait/5001`);
+		xhr.send();
+	});
+	check('close(10000): true', (await fita.close(10000)) === true);
+}
+
+const STEPS = { scenario, crash, reopen, traces, replay };
+
+let started = false;
 
 export async function run(step) {
-	// opened without a step (from the icon, or by the system): this is not the test
-	if (!step) return;
+	// opened without a step (from the icon, or by the system): this is not the test. And an activity the system
+	// recreated mounts the app again in the same JavaScript, where the step is already running
+	if (!step || started) return;
+	started = true;
 	const lines = [];
 	let ok = true;
 	const check = (what, right) => {

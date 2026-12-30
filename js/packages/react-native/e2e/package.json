@@ -6,6 +6,7 @@
 	"packageManager": "pnpm@12.9.1",
 	"dependencies": {
 		"@fita-sh/react-native": "link:..",
+		"@fita-sh/react-native-replay": "link:../../react-native-replay",
 		"@react-navigation/native": "7.5.2",
 		"react": "19.3.0",
 		"react-native": "0.88.2"

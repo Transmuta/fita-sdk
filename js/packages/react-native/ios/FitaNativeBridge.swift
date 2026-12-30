@@ -13,8 +13,13 @@ public final class FitaNativeBridge: NSObject {
     private nonisolated(unsafe) static var flags: [String: String] = [:]
     private nonisolated(unsafe) static var screen: String?
 
-    @objc public static func start(key: String, host: String, env: String, service: String, release: String?) -> Bool {
+    /// `crashes`: `false` when the SDK is on only for the session recording.
+    @objc public static func start(
+        key: String, host: String, env: String, service: String, release: String?, crashes: Bool
+    ) -> Bool {
         var o = FitaOptions()
+        o.captureCrashes = crashes
+        o.captureHangs = crashes
         o.host = host
         o.env = env
         o.service = service.isEmpty ? nil : service
