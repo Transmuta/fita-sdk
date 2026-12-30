@@ -376,10 +376,25 @@ class ReplaySteps {
   final void Function(String line) _say;
   final _real = <String, _Pixels>{};
   final _when = <String, (int, int)>{};
+  final _turns = <String, int>{};
+  String _path = 'the start';
+  bool _isOver = false;
   Offset _pay = Offset.zero;
   String _folder = '';
 
+  // How long the recording waits for its turn, which is the last one of the device: without it there are no pictures.
+  Future<void> _watchTurns() async {
+    const channel = MethodChannel('sh.fita/flutter_replay');
+    while (!_isOver) {
+      final path = _path, watch = Stopwatch()..start();
+      await channel.invokeMethod<bool>('wifi');
+      _turns[path] = max(_turns[path] ?? 0, watch.elapsedMilliseconds);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+  }
+
   Future<void> run() async {
+    if (_isIOS) unawaited(_watchTurns());
     _folder = (await _channel.invokeMethod<String>('folder'))!;
     await Future<void>.delayed(const Duration(seconds: 2));
     await _still(0, 'a');
@@ -390,6 +405,7 @@ class ReplaySteps {
       n = _fita.chunks.length;
       await Future<void>.delayed(const Duration(seconds: 8));
     }
+    _isOver = true;
     await _weigh();
     _expect('close(20000): true', await Fita.close(const Duration(seconds: 20)));
     await Future<void>.delayed(const Duration(seconds: 1));
@@ -511,6 +527,7 @@ class ReplaySteps {
 
   void _screen(String name) {
     Fita.screen(name);
+    _path = name;
     _when.putIfAbsent(name, () => (DateTime.now().millisecondsSinceEpoch, 1 << 52));
   }
 
@@ -709,6 +726,7 @@ class ReplaySteps {
     for (final MapEntry(key: path, value: at) in moments.entries) {
       _say('pictures of $path, in ms after it came: ${at.join(', ')}');
     }
+    if (_turns.isNotEmpty) _say('the longest wait for a turn, in ms: $_turns');
     _expect('the largest picture has $largest bytes', largest > 0 && largest < 60000);
     for (final name in [
       'shop',
