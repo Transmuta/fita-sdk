@@ -71,6 +71,9 @@ public enum FitaReplayBridge {
         /// The text it draws, for a view that is not a `UILabel`: only its lines and its colour are taken from it. `nil`: none.
         open func words(in view: UIView) -> NSAttributedString? { nil }
 
+        /// Does it hear touches, by a way of the framework's that UIKit does not know? The keys of a keypad are found by it.
+        open func isTouchable(_ view: UIView) -> Bool { false }
+
         /// The colour of its background, when UIKit's own does not say it.
         open func background(of view: UIView) -> UIColor? { nil }
     }

@@ -32,8 +32,8 @@ struct Launch {
 ///     drawing;
 ///   - coming back from the notification or control center is no start: the app never left the foreground.
 ///
-/// Turned on after the app came to the foreground, the SDK cannot know whether something was already drawn: there is no
-/// cold start.
+/// Turned on after the launch ended and the app came to the foreground, the SDK cannot know whether something was already
+/// drawn: there is no cold start. iOS may say the foreground before the end of the launch, and there nothing was.
 struct AppStart {
     enum Kind: String {
         case cold, warm
@@ -60,7 +60,9 @@ struct AppStart {
 
     init(_ launch: Launch) {
         self.launch = launch
-        if launch.foreground != nil { content() }
+        guard launch.foreground != nil else { return }
+        if launch.launched == nil, !launch.prewarmed, let born = launch.born { going = (.cold, born) }
+        content()
     }
 
     var isWaiting: Bool { frames != nil }

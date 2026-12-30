@@ -46,6 +46,12 @@ public enum FitaReplay {
     /// Screens never to record, besides the ones chosen in Fita, by their names there (`/checkout`, `/account/*`). Call it
     /// before `install`.
     public static func ignoreScreens(_ names: String...) {
+        ignoreScreens(names)
+    }
+
+    /// The same, for the Fita packages that get the names in a list.
+    @_spi(Fita)
+    public static func ignoreScreens(_ names: [String]) {
         state.withLock { $0.ignored += names }
     }
 

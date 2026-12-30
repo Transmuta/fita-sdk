@@ -69,6 +69,22 @@ final class DrawingTests: XCTestCase {
         XCTAssertEqual(frames(&drawing, 700), start(.cold, 0, 700))
     }
 
+    /// iOS may say the foreground first: with the launch still going on, nothing was drawn.
+    func testTheForegroundCameBeforeTheEndOfTheLaunch() {
+        func turnedOn(launched: Double?, prewarmed: Bool = false) -> Drawing {
+            Drawing(Launch(prewarmed: prewarmed, born: 100, launched: launched, foreground: 250))
+        }
+        var drawing = turnedOn(launched: nil)
+        XCTAssertTrue(drawing.isWaiting)
+        drawing.launched(at: 300)
+        drawing.foreground(at: 330)
+        XCTAssertEqual(frames(&drawing, 700), start(.cold, 100, 600))
+        var late = turnedOn(launched: 240)
+        XCTAssertEqual(frames(&late, 700), [], "the launch was over")
+        var ahead = turnedOn(launched: nil, prewarmed: true)
+        XCTAssertEqual(frames(&ahead, 700), [], "prewarmed")
+    }
+
     func testAProcessBornForSomethingElseHasNoColdStart() {
         let cases: [(String, Launch, Double, Double)] = [
             ("prewarmed", born(prewarmed: true), 330, 700), ("nobody knows when it was born", born(at: nil), 330, 700),

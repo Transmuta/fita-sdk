@@ -62,7 +62,7 @@ struct Sight: Eyes {
         } else if !look.mayLift {
             look.content = content(view, facts)
         }
-        touch(view, facts, &look)
+        touch(view, facts, bridge, &look)
         if look.role == .usual, facts.isForeign || facts.isBare, view.accessibilityTraits.contains(.tabBar) { look.role = .tabs }
         if look.role == .tabs { look.mark = selected(view) }
         return look
@@ -73,7 +73,9 @@ struct Sight: Eyes {
         let name = view.accessibilityIdentifier
         if name == FitaReplay.covers { return false }
         if let said = bridge.choice(for: view) { return said }
-        return name == FitaReplay.shows ? true : FitaReplay.chosen.object(forKey: view)?.boolValue
+        // a framework may take what is in a plain one out of it: there, the identifier does not say what the app chose
+        if name == FitaReplay.shows, !bridge.isPlain(type(of: view)) { return true }
+        return FitaReplay.chosen.object(forKey: view)?.boolValue
     }
 
     /// A video or the camera, put straight in the view's layer.
@@ -177,8 +179,8 @@ struct Sight: Eyes {
     // MARK: - What it is for a finger
 
     @MainActor
-    private static func touch(_ view: UIView, _ facts: ClassFacts, _ look: inout Look) {
-        var isTouchable = view is UIControl
+    private static func touch(_ view: UIView, _ facts: ClassFacts, _ bridge: FitaReplayBridge.Views, _ look: inout Look) {
+        var isTouchable = view is UIControl || bridge.isTouchable(view)
         var isChosen = (view as? UIControl)?.isSelected ?? false
         if let cell = view as? UITableViewCell {
             isTouchable = true

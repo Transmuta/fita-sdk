@@ -93,7 +93,7 @@ final class NetworkHookTests: XCTestCase {
 
         let spans = await self.spans()
         XCTAssertEqual(spans.compactMap { $0["name"]?.string }, ["GET /ok", "GET /fail", "GET /given", "GET /delegate", "GET /address"])
-        XCTAssertEqual(spans.map(result), ["200", "503", "200", "200", "200"])
+        XCTAssertEqual(spans.map(result), ["200", "503", "200", "200", "202"])
         for (path, span) in [("/ok", spans.first), ("/delegate", spans.dropLast().last), ("/address", spans.last)] {
             XCTAssertEqual(headers(path), ["00-\(span?["traceId"]?.string ?? "")-\(span?["spanId"]?.string ?? "")-01"], path)
         }

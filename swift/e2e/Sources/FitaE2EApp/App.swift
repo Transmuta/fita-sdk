@@ -40,6 +40,22 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     @MainActor private static var active = false
     @MainActor private static var waiting: [CheckedContinuation<Void, Never>] = []
 
+    /// In which order, and when, this iOS says that the app opened: it explains a start that did not come out.
+    override init() {
+        super.init()
+        guard ProcessInfo.processInfo.environment["FITA_E2E_COMMAND"] == "traces" else { return }
+        AppDelegate.say("born")
+        for name in ["UIApplicationDidFinishLaunching", "UISceneWillEnterForeground", "UIApplicationWillEnterForeground", "UIApplicationDidBecomeActive"] {
+            NotificationCenter.default.addObserver(forName: Notification.Name("\(name)Notification"), object: nil, queue: nil) { _ in
+                AppDelegate.say(name)
+            }
+        }
+    }
+
+    nonisolated private static func say(_ what: String) {
+        print("FITA_E2E_LAUNCH \(Int(ProcessInfo.processInfo.systemUptime * 1000)) \(what)")
+    }
+
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
@@ -50,6 +66,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         self.window = window
         AppDelegate.navigation = navigation
 
+        AppDelegate.say("the app's own code")
         let command = ProcessInfo.processInfo.environment["FITA_E2E_COMMAND"] ?? CommandLine.arguments.dropFirst().first ?? "scenario"
         let platform = Scenario.Platform(
             showScreen: { await AppDelegate.showCheckout() },

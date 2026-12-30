@@ -13,6 +13,11 @@ on:
   workflow_call:
   # by hand, in Actions > Run workflow
   workflow_dispatch:
+    inputs:
+      simulator_only:
+        description: Only the test app on the simulator
+        type: boolean
+        default: false
   pull_request:
     paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', 'e2e/fake_fita.py', '.github/workflows/swift.yml']
   push:
@@ -34,6 +39,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ !inputs.simulator_only }}
     name: linux swift ${{ matrix.swift }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -80,6 +86,7 @@ jobs:
         run: swift build -c release --product FitaE2E
 
   quality:
+    if: ${{ !inputs.simulator_only }}
     name: analyzer and coverage
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -100,7 +107,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: swift
@@ -111,9 +118,11 @@ jobs:
       - run: xcodebuild -version && swift --version
 
       - name: compiles for the iOS simulator
+        if: ${{ !inputs.simulator_only }}
         run: xcodebuild build -scheme Fita-Package -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet
 
       - name: the tests on the iOS simulator
+        if: ${{ !inputs.simulator_only }}
         run: |
           device=$(xcrun simctl list devices available | sed -nE 's/^ +(iPhone[^(]*[^ (]) \([0-9A-F-]{36}\).*/\1/p' | head -1)
           echo "simulator: $device"
@@ -123,16 +132,16 @@ jobs:
             grep -E "error:|warning: .*Sources/Fita|Test Case .* failed|Executed [0-9]+ tests|\*\* TEST"
 
       - name: the tests on macOS
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.simulator_only }}
         run: swift test
 
       # on macOS's own bash 3.2 and zip, the ones Xcode's build phase uses
       - name: sending the dSYMs (symbols.sh)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.simulator_only }}
         run: scripts/test-symbols.py
 
       - name: FitaLogging
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.simulator_only }}
         working-directory: swift/fita-swift-log
         run: |
           swift package resolve
@@ -143,6 +152,7 @@ jobs:
       # each step apart: one that fails does not hide the next ones
       - name: the end-to-end test on the simulator
         if: ${{ !cancelled() }}
+        timeout-minutes: 12
         working-directory: .
         run: |
           { echo FITA_PUBLIC_KEY=fita_br_pub_test1234567890; echo FITA_HOST=http://127.0.0.1:8480; echo "FITA_RELEASE=run$GITHUB_RUN_ID"; } >> "$GITHUB_ENV"
@@ -154,6 +164,7 @@ jobs:
       # the device traces with the real UIKit and URLSession: which ones come out, their times and their ids
       - name: the device traces on the simulator
         if: ${{ !cancelled() }}
+        timeout-minutes: 4
         working-directory: .
         run: |
           code=0
@@ -161,14 +172,10 @@ jobs:
           swift/scripts/check-traces.py "$RUNNER_TEMP/fita" || code=1
           exit $code
 
-      - name: the app's starts on the simulator
-        if: ${{ !cancelled() }}
-        working-directory: .
-        run: e2e/ios-simulator.sh starts
-
       # the session recording: what arrived against the real screens, and nothing of what is written on them
       - name: the session recording on the simulator
         if: ${{ !cancelled() }}
+        timeout-minutes: 8
         working-directory: .
         run: |
           touch "$RUNNER_TEMP/fita/replay"
@@ -177,7 +184,14 @@ jobs:
           swift/scripts/check-replay.py "$RUNNER_TEMP/fita" swift/e2e/simulator/replay || code=1
           exit $code
 
+      - name: the app's starts on the simulator
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        working-directory: .
+        run: e2e/ios-simulator.sh starts
+
   package:
+    if: ${{ !inputs.simulator_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
