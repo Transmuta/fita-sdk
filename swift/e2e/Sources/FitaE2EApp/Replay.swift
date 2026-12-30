@@ -98,12 +98,12 @@ enum Replay {
         facts["changing"]?[1] = now()
     }
 
-    /// `what` in each frame, for five seconds.
+    /// `what` in each frame, past the longest the SDK waits between two pictures (`Pace.slowest`), and one more.
     private static func during(_ name: String, _ what: (Double) -> Void) async {
         await sleep(0.3)
         screen(name)
         let from = now()
-        while now() - from < 5000 {
+        while now() - from < 8000 {
             what((now() - from) / 1000)
             await sleep(0.016)
         }

@@ -99,7 +99,7 @@ def texts(value):
 
 requests = [json.loads(line) for line in (sent / "sent.jsonl").read_text("utf-8").splitlines()]
 chunks = [json.loads(r["body"]) for r in requests if r["path"].startswith("/v1/replay")]
-pictures, touches, largest = {}, {}, 0
+pictures, touches, moments, largest = {}, {}, {}, 0
 for chunk in chunks:
     name = chunk["path"].lstrip("/")
     since, until = facts.get(name, (0, float("inf")))
@@ -111,11 +111,14 @@ for chunk in chunks:
             largest = max(largest, len(raw))
             if since <= event["timestamp"] <= until:
                 pictures.setdefault(name, []).append(raw)
+                moments.setdefault(name, []).append(f"{(event['timestamp'] - since) / 1000:.1f}")
         elif event["type"] == 5 and event["data"]["payload"]["kind"] in ("click", "rage"):
             touches.setdefault(name, []).append(event["data"]["payload"])
 
 
 print("  pictures: " + ", ".join(f"{name} {len(found)}" for name, found in pictures.items()))
+for name in ("kinds-a", "scrolling", "animating", "shown-moving", "changing"):
+    print(f"  {name}: pictures {', '.join(moments.get(name, []))} s after it began")
 
 
 def opened(name, raw, n=""):

@@ -85,7 +85,11 @@ extension Scenario {
         await request("http://localhost:\(port)/orders/8123?token=must-not-leak")
         await photo("http://localhost:\(port)/photos/7?token=must-not-leak")
         await screens.profile()
-        // nobody turns the SDK off in the middle of a drawing
+        // nobody turns the SDK off in the middle of a drawing, which takes seconds on a loaded machine
+        for _ in 0..<100 where !spans.all.contains(where: { $0.name == "screen /profile" }) {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        // and nothing else may come after it
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         problems.expect("close", await Fita.close(timeout: 10), true)
 
