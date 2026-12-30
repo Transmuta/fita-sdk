@@ -241,4 +241,12 @@ final class HostileTests: XCTestCase {
         XCTAssertNil(frames?.first?["package"])
         XCTAssertNotNil(JSON.parse(event.text))
     }
+
+    /// Only the first items go out: the rest must not cost the app anything.
+    func testAnEnormousListDoesNotHoldTheApp() {
+        let list = Array(repeating: ["a": 1], count: 200_000)
+        let started = DispatchTime.now().uptimeNanoseconds
+        XCTAssertEqual(JSON.from(["list": list])["list"]?.array?.count, Redact.maxItems * 2)
+        XCTAssertLessThan(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6, 200)
+    }
 }

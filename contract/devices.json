@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "about": "The device in a User-Agent, in the words Analytics shows and a flag rule by device compares with. A server SDK reads it from the request it is answering; Fita reads it for the browser. Only the first 512 characters count. An empty or absent User-Agent says nothing (null).",
+  "cases": [
+    {
+      "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+      "expected": "mobile"
+    },
+    {
+      "user_agent": "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+      "expected": "mobile"
+    },
+    {
+      "user_agent": "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "expected": "tablet"
+    },
+    {
+      "user_agent": "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
+      "expected": "tablet"
+    },
+    {
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "expected": "desktop"
+    },
+    {
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15",
+      "expected": "desktop"
+    },
+    {
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+      "expected": "desktop"
+    },
+    {
+      "user_agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      "expected": "bot"
+    },
+    {
+      "user_agent": "facebookexternalhit/1.1",
+      "expected": "bot"
+    },
+    {
+      "user_agent": "curl/8.9.1",
+      "expected": "bot"
+    },
+    {
+      "user_agent": "node",
+      "expected": "other"
+    },
+    {
+      "user_agent": "",
+      "expected": null
+    }
+  ]
+}

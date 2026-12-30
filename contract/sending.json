@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "about": "Sending errors. Fita answers an error only once it is stored, about a second later, and each error is a request of its own: one at a time, a burst would still be in the queue when the process ends, and be lost. So a server SDK sends errors together, up to `errors_at_once` requests in flight (a device's SDK, up to `errors_at_once_device`). The case: `errors` errors at once, against a Fita that takes `answer_ms` to answer each, all arrive within `within_ms` of the app closing the SDK. After a failure, a single request goes, to find out whether Fita is back, and the wait between attempts grows once per failure, not once per request that failed with it.",
+  "errors_at_once": 20,
+  "errors_at_once_device": 4,
+  "case": {
+    "errors": 30,
+    "answer_ms": 500,
+    "within_ms": 2000
+  }
+}

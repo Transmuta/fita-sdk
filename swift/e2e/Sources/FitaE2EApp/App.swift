@@ -5,13 +5,17 @@
 #if canImport(UIKit)
 import Fita
 import Scenario
+import SwiftUI
 import UIKit
 
 final class CheckoutViewController: UIViewController {
     var appeared: (() -> Void)?
+    /// Seconds of work before the first drawing, for the device traces.
+    var slowness = 0.0
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if slowness > 0 { Thread.sleep(forTimeInterval: slowness) }
         title = "checkout"
         view.backgroundColor = .systemBackground
     }
@@ -23,6 +27,10 @@ final class CheckoutViewController: UIViewController {
         // Fita counts the screen in the swapped viewDidAppear, which runs before this body ends
         done?()
     }
+}
+
+struct Profile: View {
+    var body: some View { Text(verbatim: "profile").fitaScreen("profile") }
 }
 
 @main
@@ -53,10 +61,18 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             }
         )
         Scenario.begin(command)
+        if command == "replay" { Replay.begin(window) }
+        // the script opens it, puts another app in front and comes back: it stays open
+        if command == "starts" { return true }
         Task.detached {
             // the steps end by turning the SDK off, and iOS can say the app opened only after the screen appears
             await AppDelegate.opened()
-            let code = await Scenario.main(command, platform)
+            let code: Int32
+            switch command {
+            case "traces": code = await AppDelegate.traces()
+            case "replay": code = await Replay.run(Scenario.directory.appendingPathComponent("queue/replay"))
+            default: code = await Scenario.main(command, platform)
+            }
             print("FITA_E2E_RESULT \(code)")
             fflush(stdout)
             // simctl loses the last line of an app that exits right after writing it
@@ -82,10 +98,25 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         await withCheckedContinuation { waiting.append($0) }
     }
 
+    static func traces() async -> Int32 {
+        // the first drawing belongs to the app's start
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        return await Scenario.traces(
+            .init(
+                checkout: { await showCheckout(slowness: Scenario.Screens.slowness) },
+                profile: { await showProfile() }))
+    }
+
     @MainActor
-    static func showCheckout() async {
+    static func showProfile() async {
+        navigation?.pushViewController(UIHostingController(rootView: Profile()), animated: true)
+    }
+
+    @MainActor
+    static func showCheckout(slowness: Double = 0) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let checkout = CheckoutViewController()
+            checkout.slowness = slowness
             checkout.appeared = { continuation.resume() }
             navigation?.pushViewController(checkout, animated: false)
         }

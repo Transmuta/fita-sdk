@@ -23,7 +23,10 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "FitaE2E", dependencies: ["Scenario", .product(name: "Fita", package: "swift")]),
-        .executableTarget(name: "FitaE2EApp", dependencies: ["Scenario", .product(name: "Fita", package: "swift")]),
+        .executableTarget(
+            name: "FitaE2EApp",
+            dependencies: ["Scenario", .product(name: "Fita", package: "swift"), .product(name: "FitaReplay", package: "swift")]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

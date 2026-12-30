@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "about": "The files the server hands out as they are: the site's scripts, styles, fonts and images, and the folders where a framework serves its build. A GET to one of them becomes neither a trace nor a point of http.server.request.duration: a page with 30 scripts made 30 traces named only 'GET', with no route, which spent the plan's quota and buried the requests. It is @sentry/node's ignoreStaticAssets (on by default): a path, without the query string and the fragment, that ends in one of the extensions, or that is one of the metadata files; and, beyond Sentry's, a path under one of the build folders, where the files are scripts, styles, source maps and JSON manifests a framework serves by itself, or one of the build's files (SvelteKit's version.json, which the page asks for to know a new deploy is out). Only GET: a POST to a path that ends in .js is the app's. The comparison is exact, letter case included. ignore_static_assets: false (FITA_IGNORE_STATIC_ASSETS=false, which wins over the code) keeps them.",
+  "extensions": ["ico", "png", "jpg", "jpeg", "gif", "svg", "css", "js", "woff", "woff2", "ttf", "eot", "webp", "avif"],
+  "metadata_paths": ["/robots.txt", "/sitemap.xml", "/manifest.json", "/browserconfig.xml"],
+  "build_folders": ["/_app/immutable/", "/_next/static/", "/_nuxt/"],
+  "build_files": ["/_app/version.json"],
+  "cases": [
+    { "method": "GET", "path": "/favicon.ico", "expected": true, "note": "the icon" },
+    { "method": "GET", "path": "/assets/app.css", "expected": true, "note": "a style" },
+    { "method": "GET", "path": "/assets/app.js?v=3", "expected": true, "note": "the query string doesn't count" },
+    { "method": "GET", "path": "/fonts/inter.woff2#x", "expected": true, "note": "nor the fragment" },
+    { "method": "GET", "path": "/robots.txt", "expected": true, "note": "a metadata file" },
+    { "method": "GET", "path": "/docs/robots.txt", "expected": false, "note": "the metadata files only at the root" },
+    { "method": "GET", "path": "/_app/immutable/nodes/5.XZ5fXOGp.js", "expected": true, "note": "SvelteKit's build" },
+    { "method": "GET", "path": "/_app/immutable/assets/0.Bf3s.css.map", "expected": true, "note": "a source map in SvelteKit's build" },
+    { "method": "GET", "path": "/_app/version.json", "expected": true, "note": "the version SvelteKit's page asks for, to know a new deploy is out" },
+    { "method": "GET", "path": "/_app/version.json/x", "expected": false, "note": "the file, not a folder" },
+    { "method": "GET", "path": "/_next/static/chunks/app/page-8c1d2f4a.js", "expected": true, "note": "Next's build" },
+    { "method": "GET", "path": "/_next/static/Wf3k/_buildManifest.json", "expected": true, "note": "a manifest in Next's build" },
+    { "method": "GET", "path": "/_nuxt/builds/meta/0d1c.json", "expected": true, "note": "Nuxt's build" },
+    { "method": "HEAD", "path": "/assets/app.js", "expected": false, "note": "only GET" },
+    { "method": "POST", "path": "/api/upload.png", "expected": false, "note": "a POST is the app's" },
+    { "method": "get", "path": "/favicon.ico", "expected": true, "note": "the method in any letter case" },
+    { "method": "GET", "path": "/", "expected": false, "note": "the home page is a request" },
+    { "method": "GET", "path": "/products/13", "expected": false, "note": "a page" },
+    { "method": "GET", "path": "/api/report.json", "expected": false, "note": "JSON outside the build folders is the app's" },
+    { "method": "GET", "path": "/_next/image?url=%2Fa.png&w=640", "expected": false, "note": "Next's image optimizer works for each request" },
+    { "method": "GET", "path": "/LOGO.PNG", "expected": false, "note": "letter case counts, as in Sentry" },
+    { "method": "GET", "path": "/assets/app.js", "ignore_static_assets": false, "expected": false, "note": "the option off keeps them" }
+  ],
+  "env": [
+    { "value": "false", "expected": false, "note": "off" },
+    { "value": "0", "expected": false, "note": "off, as a number" },
+    { "value": "true", "expected": true, "note": "on" },
+    { "value": "", "expected": null, "note": "empty: the code decides" },
+    { "value": "maybe", "expected": null, "note": "anything else: the code decides" }
+  ]
+}

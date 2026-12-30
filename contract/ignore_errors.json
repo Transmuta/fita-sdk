@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "about": "`ignoreErrors`, as in Sentry: errors that never go to Fita, by their type or message. Each pattern is a text or a regular expression (in the cases, `{\"regex\": \"…\"}`; a language without them can take only texts). A text matches when it appears, with the same case, in the error's message or in `Type: message`; an expression matches when it finds itself in either. Only the error the app saw is compared, not the causes in its chain. It applies to every error the SDK sends: `captureError`, the framework's and the unhandled ones. A pattern that is neither a text nor an expression is left out with a warning, and an empty text matches nothing (it would ignore every error).",
+  "cases": [
+    {
+      "name": "a text in the message",
+      "patterns": ["ECONNRESET"],
+      "error": { "type": "Error", "message": "socket hang up (ECONNRESET)" },
+      "ignored": true
+    },
+    {
+      "name": "the type, through `Type: message`",
+      "patterns": ["AbortError: "],
+      "error": { "type": "AbortError", "message": "the user left" },
+      "ignored": true
+    },
+    {
+      "name": "the case matters",
+      "patterns": ["econnreset"],
+      "error": { "type": "Error", "message": "socket hang up (ECONNRESET)" },
+      "ignored": false
+    },
+    {
+      "name": "an expression",
+      "patterns": [{ "regex": "^Timeout after \\d+ ms$" }],
+      "error": { "type": "Error", "message": "Timeout after 3000 ms" },
+      "ignored": true
+    },
+    {
+      "name": "an expression on the type",
+      "patterns": [{ "regex": "^ValidationError:" }],
+      "error": { "type": "ValidationError", "message": "email is required" },
+      "ignored": true
+    },
+    {
+      "name": "no pattern matches",
+      "patterns": ["ECONNRESET", { "regex": "^Abort" }],
+      "error": { "type": "TypeError", "message": "x is not a function" },
+      "ignored": false
+    },
+    {
+      "name": "an empty text matches nothing",
+      "patterns": [""],
+      "error": { "type": "Error", "message": "anything" },
+      "ignored": false
+    }
+  ]
+}

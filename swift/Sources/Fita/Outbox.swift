@@ -11,7 +11,7 @@ struct Outbox {
     @discardableResult
     func put(_ kind: FitaItem.Kind, _ data: JSON, priority: Int, body: (JSON) -> String = \.text) -> Bool {
         guard let ready = prepare(kind, data) else { return false }
-        if !isDry(kind, ready) { lanes.lane(kind).push(body(ready), priority: priority) }
+        if !isDry(kind, ready) { lanes.lane(kind)?.push(body(ready), priority: priority) }
         return true
     }
 
@@ -19,7 +19,7 @@ struct Outbox {
     /// not go to the queue (`beforeSend` held it, or it is `development`) has nothing to write, and counts as done.
     func store(_ kind: FitaItem.Kind, _ data: JSON, priority: Int, body: (JSON) -> String) -> Bool {
         guard let ready = prepare(kind, data), !isDry(kind, ready) else { return true }
-        return lanes.lane(kind).store(body(ready), priority: priority)
+        return lanes.lane(kind)?.store(body(ready), priority: priority) ?? true
     }
 
     /// In `development`, the data stops at the console.
@@ -45,6 +45,7 @@ extension FitaItem.Kind {
         case .log: return "log"
         case .error: return "error"
         case .event: return "event"
+        case .span: return "span"
         }
     }
 }

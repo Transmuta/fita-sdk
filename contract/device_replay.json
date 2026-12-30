@@ -1,0 +1,1563 @@
+{
+  "version": 1,
+  "about": "Session recording of a phone app (iOS, Android, Flutter, React Native): what the SDK sends to Fita and what Fita keeps. A recording is a stream of rrweb events with pictures of the screen, already covered on the device: per screen, the size, one snapshot (a page with a single image) and then one event per new frame, which swaps that image. Touches, screens and errors are the `fita` facts. `{{name}}` stands for the picture of that name in `images`. The app key is public, so Fita does not clean what arrives, it rebuilds it: only what is in `events` exists. What Fita cannot check is whether the covering was done: that is the SDK's job, and `masking` is the rule.",
+  "settings": {
+    "path": "/v1/app?key=<public key>",
+    "cache_seconds": 300,
+    "default": {
+      "enabled": false,
+      "sample_rate": 0,
+      "on_error": 0,
+      "wifi_only": false,
+      "screens": [],
+      "ignore_screens": []
+    },
+    "rules": [
+      "Read `replay`, beside `traces`. No answer, no `replay` in it, or `enabled` false: nothing is recorded, not even in memory.",
+      "Without consent nothing is recorded, not even in memory.",
+      "The code can only turn recording off, or leave more screens out. It never turns it on nor raises a rate.",
+      "`sample_rate` is drawn once per visit. A visit that was not drawn, with `on_error` 1, keeps the last 60 seconds in memory and starts sending at the first error, those 60 seconds first.",
+      "`wifi_only`: chunks wait on the device until there is Wi-Fi, inside the 5 MB the SDK already uses; the oldest go first when it is full.",
+      "A change in Fita holds for the next visit, in up to 5 minutes."
+    ],
+    "cases": [
+      {
+        "name": "nobody turned it on in Fita",
+        "replay": {
+          "enabled": false,
+          "sample_rate": 0,
+          "on_error": 0
+        },
+        "code": {},
+        "consent": true,
+        "expected": null
+      },
+      {
+        "name": "turned on in Fita",
+        "replay": {
+          "enabled": true,
+          "sample_rate": 0.1,
+          "on_error": 1
+        },
+        "code": {},
+        "consent": true,
+        "expected": {
+          "sample_rate": 0.1,
+          "on_error": 1
+        }
+      },
+      {
+        "name": "only the visits with an error",
+        "replay": {
+          "enabled": true,
+          "sample_rate": 0,
+          "on_error": 1
+        },
+        "code": {},
+        "consent": true,
+        "expected": {
+          "sample_rate": 0,
+          "on_error": 1
+        }
+      },
+      {
+        "name": "off in the code: Fita does not turn it on",
+        "replay": {
+          "enabled": true,
+          "sample_rate": 1,
+          "on_error": 1
+        },
+        "code": {
+          "replay": false
+        },
+        "consent": true,
+        "expected": null
+      },
+      {
+        "name": "no consent",
+        "replay": {
+          "enabled": true,
+          "sample_rate": 1,
+          "on_error": 1
+        },
+        "code": {},
+        "consent": false,
+        "expected": null
+      },
+      {
+        "name": "Fita did not answer",
+        "replay": null,
+        "code": {},
+        "consent": true,
+        "expected": null
+      }
+    ]
+  },
+  "screens": {
+    "about": "The name of the screen is cleaned as in `device_spans.json` (`screens`), then compared. `*` is any stretch, slash included. Never record wins over everything. A screen left out produces no frame and no fact, but it counts in `view`.",
+    "cases": [
+      {
+        "screen": "/checkout",
+        "screens": [],
+        "ignore_screens": [],
+        "recorded": true
+      },
+      {
+        "screen": "/checkout",
+        "screens": [],
+        "ignore_screens": [
+          "/checkout"
+        ],
+        "recorded": false
+      },
+      {
+        "screen": "/checkout/card",
+        "screens": [],
+        "ignore_screens": [
+          "/checkout/*"
+        ],
+        "recorded": false
+      },
+      {
+        "screen": "/checkout",
+        "screens": [],
+        "ignore_screens": [
+          "/checkout/*"
+        ],
+        "recorded": true
+      },
+      {
+        "screen": "/home",
+        "screens": [
+          "/checkout*"
+        ],
+        "ignore_screens": [],
+        "recorded": false
+      },
+      {
+        "screen": "/checkout/card",
+        "screens": [
+          "/checkout*"
+        ],
+        "ignore_screens": [
+          "*card"
+        ],
+        "recorded": false
+      },
+      {
+        "screen": "/My orders",
+        "screens": [
+          "/My orders"
+        ],
+        "ignore_screens": [],
+        "recorded": true
+      }
+    ]
+  },
+  "envelope": {
+    "method": "POST",
+    "path": "/v1/replay",
+    "key": "the public key, in Authorization: Bearer",
+    "content_type": "application/json",
+    "content_encoding": "gzip",
+    "device": "app",
+    "os_names": [
+      "Android",
+      "iOS",
+      "iPadOS"
+    ],
+    "rules": [
+      "`device` is `app`, always: it is how Fita tells a phone from a browser.",
+      "`session_id` and `visitor_id` are the ones of Analytics and of the traces: up to 64 letters, digits, `_` and `-`.",
+      "`seq` counts the chunks of the visit from 0, with no gaps, and a chunk sent again keeps its `seq`. `view` counts the screens of the visit from 0. Both go up to 1999.",
+      "`started_at` is the start of the visit, in ms, the same in every chunk.",
+      "`path` is the cleaned name of the screen. One chunk is of one screen.",
+      "There is no url, no title and no text of the screen."
+    ]
+  },
+  "events": {
+    "size": {
+      "type": 4,
+      "timestamp": 1798459200000,
+      "data": {
+        "href": "about:blank",
+        "width": 360,
+        "height": 780
+      }
+    },
+    "snapshot": {
+      "type": 2,
+      "timestamp": 1798459200001,
+      "data": {
+        "node": {
+          "type": 0,
+          "id": 1,
+          "childNodes": [
+            {
+              "type": 1,
+              "id": 2,
+              "name": "html",
+              "publicId": "",
+              "systemId": ""
+            },
+            {
+              "type": 2,
+              "id": 3,
+              "tagName": "html",
+              "attributes": {},
+              "childNodes": [
+                {
+                  "type": 2,
+                  "id": 4,
+                  "tagName": "head",
+                  "attributes": {},
+                  "childNodes": []
+                },
+                {
+                  "type": 2,
+                  "id": 5,
+                  "tagName": "body",
+                  "attributes": {
+                    "style": "margin:0;overflow:hidden;background:#000"
+                  },
+                  "childNodes": [
+                    {
+                      "type": 2,
+                      "id": 6,
+                      "tagName": "img",
+                      "attributes": {
+                        "src": "{{webp_a}}",
+                        "style": "display:block;width:100vw;height:100vh;object-fit:contain"
+                      },
+                      "childNodes": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "initialOffset": {
+          "left": 0,
+          "top": 0
+        }
+      }
+    },
+    "frame": {
+      "type": 3,
+      "timestamp": 1798459201000,
+      "data": {
+        "source": 0,
+        "texts": [],
+        "attributes": [
+          {
+            "id": 6,
+            "attributes": {
+              "src": "{{webp_b}}"
+            }
+          }
+        ],
+        "removes": [],
+        "adds": []
+      }
+    },
+    "screen": {
+      "type": 5,
+      "timestamp": 1798459200002,
+      "data": {
+        "tag": "fita",
+        "payload": {
+          "kind": "nav",
+          "path": "/order/:id"
+        }
+      }
+    },
+    "touch": {
+      "type": 5,
+      "timestamp": 1798459201500,
+      "data": {
+        "tag": "fita",
+        "payload": {
+          "kind": "click",
+          "x": 180,
+          "y": 390,
+          "pw": 360,
+          "ph": 780,
+          "vw": 360,
+          "vh": 780
+        }
+      }
+    },
+    "repeated_touch": {
+      "type": 5,
+      "timestamp": 1798459201900,
+      "data": {
+        "tag": "fita",
+        "payload": {
+          "kind": "rage",
+          "x": 180,
+          "y": 390,
+          "pw": 360,
+          "ph": 780,
+          "vw": 360,
+          "vh": 780,
+          "n": 4
+        }
+      }
+    },
+    "error": {
+      "type": 5,
+      "timestamp": 1798459202500,
+      "data": {
+        "tag": "fita",
+        "payload": {
+          "kind": "error",
+          "message": "IllegalStateException: cart is empty",
+          "where": "CartViewModel.kt:42"
+        }
+      }
+    }
+  },
+  "event_rules": [
+    "`size` is in points (dp, pt), not pixels. When the device turns, send a new size and a new snapshot, in a new chunk or in the same one.",
+    "`snapshot` is this page, to the letter: only the image changes. `frame` swaps the image of id 6.",
+    "A touch is where the finger came down, in points, with the size of the screen: no label, no id, no view name. `rage` stands in place of the click that made it the third or later touch within 1 second and 30 points, with how many there were in `n`.",
+    "Nothing typed, no key and no field is ever an event.",
+    "Timestamps are whole milliseconds."
+  ],
+  "chunks": {
+    "rules": [
+      "Close a chunk every 10 seconds of activity, at 128 KB of pictures, at a change of screen, when the app leaves the foreground, and at an error. An idle screen makes no frame and no chunk.",
+      "The first chunk of every `view` opens with the size and the snapshot, then the `nav`.",
+      "At most one frame per second, and only when the picture changed.",
+      "When sending what was kept offline, oldest first and at most 20 chunks per minute."
+    ],
+    "examples": [
+      {
+        "name": "the first chunk of the visit",
+        "body": {
+          "session_id": "visit0001",
+          "visitor_id": "device0001",
+          "person_id": "",
+          "env": "production",
+          "device": "app",
+          "os": "Android",
+          "seq": 0,
+          "view": 0,
+          "started_at": 1798459200000,
+          "path": "/order/:id",
+          "events": [
+            {
+              "type": 4,
+              "timestamp": 1798459200000,
+              "data": {
+                "href": "about:blank",
+                "width": 360,
+                "height": 780
+              }
+            },
+            {
+              "type": 2,
+              "timestamp": 1798459200001,
+              "data": {
+                "node": {
+                  "type": 0,
+                  "id": 1,
+                  "childNodes": [
+                    {
+                      "type": 1,
+                      "id": 2,
+                      "name": "html",
+                      "publicId": "",
+                      "systemId": ""
+                    },
+                    {
+                      "type": 2,
+                      "id": 3,
+                      "tagName": "html",
+                      "attributes": {},
+                      "childNodes": [
+                        {
+                          "type": 2,
+                          "id": 4,
+                          "tagName": "head",
+                          "attributes": {},
+                          "childNodes": []
+                        },
+                        {
+                          "type": 2,
+                          "id": 5,
+                          "tagName": "body",
+                          "attributes": {
+                            "style": "margin:0;overflow:hidden;background:#000"
+                          },
+                          "childNodes": [
+                            {
+                              "type": 2,
+                              "id": 6,
+                              "tagName": "img",
+                              "attributes": {
+                                "src": "{{webp_a}}",
+                                "style": "display:block;width:100vw;height:100vh;object-fit:contain"
+                              },
+                              "childNodes": []
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "initialOffset": {
+                  "left": 0,
+                  "top": 0
+                }
+              }
+            },
+            {
+              "type": 5,
+              "timestamp": 1798459200002,
+              "data": {
+                "tag": "fita",
+                "payload": {
+                  "kind": "nav",
+                  "path": "/order/:id"
+                }
+              }
+            },
+            {
+              "type": 3,
+              "timestamp": 1798459201000,
+              "data": {
+                "source": 0,
+                "texts": [],
+                "attributes": [
+                  {
+                    "id": 6,
+                    "attributes": {
+                      "src": "{{webp_b}}"
+                    }
+                  }
+                ],
+                "removes": [],
+                "adds": []
+              }
+            },
+            {
+              "type": 5,
+              "timestamp": 1798459201500,
+              "data": {
+                "tag": "fita",
+                "payload": {
+                  "kind": "click",
+                  "x": 180,
+                  "y": 390,
+                  "pw": 360,
+                  "ph": 780,
+                  "vw": 360,
+                  "vh": 780
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "the same screen goes on: no size, no snapshot",
+        "body": {
+          "session_id": "visit0001",
+          "visitor_id": "device0001",
+          "person_id": "",
+          "env": "production",
+          "device": "app",
+          "os": "Android",
+          "seq": 1,
+          "view": 0,
+          "started_at": 1798459200000,
+          "path": "/order/:id",
+          "events": [
+            {
+              "type": 3,
+              "timestamp": 1798459211000,
+              "data": {
+                "source": 0,
+                "texts": [],
+                "attributes": [
+                  {
+                    "id": 6,
+                    "attributes": {
+                      "src": "{{webp_a}}"
+                    }
+                  }
+                ],
+                "removes": [],
+                "adds": []
+              }
+            },
+            {
+              "type": 5,
+              "timestamp": 1798459212500,
+              "data": {
+                "tag": "fita",
+                "payload": {
+                  "kind": "error",
+                  "message": "IllegalStateException: cart is empty",
+                  "where": "CartViewModel.kt:42"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "another screen: a new view, with its own size and snapshot",
+        "body": {
+          "session_id": "visit0001",
+          "visitor_id": "device0001",
+          "person_id": "",
+          "env": "production",
+          "device": "app",
+          "os": "Android",
+          "seq": 2,
+          "view": 1,
+          "started_at": 1798459200000,
+          "path": "/checkout",
+          "events": [
+            {
+              "type": 4,
+              "timestamp": 1798459213000,
+              "data": {
+                "href": "about:blank",
+                "width": 360,
+                "height": 780
+              }
+            },
+            {
+              "type": 2,
+              "timestamp": 1798459213001,
+              "data": {
+                "node": {
+                  "type": 0,
+                  "id": 1,
+                  "childNodes": [
+                    {
+                      "type": 1,
+                      "id": 2,
+                      "name": "html",
+                      "publicId": "",
+                      "systemId": ""
+                    },
+                    {
+                      "type": 2,
+                      "id": 3,
+                      "tagName": "html",
+                      "attributes": {},
+                      "childNodes": [
+                        {
+                          "type": 2,
+                          "id": 4,
+                          "tagName": "head",
+                          "attributes": {},
+                          "childNodes": []
+                        },
+                        {
+                          "type": 2,
+                          "id": 5,
+                          "tagName": "body",
+                          "attributes": {
+                            "style": "margin:0;overflow:hidden;background:#000"
+                          },
+                          "childNodes": [
+                            {
+                              "type": 2,
+                              "id": 6,
+                              "tagName": "img",
+                              "attributes": {
+                                "src": "{{jpeg_clean}}",
+                                "style": "display:block;width:100vw;height:100vh;object-fit:contain"
+                              },
+                              "childNodes": []
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "initialOffset": {
+                  "left": 0,
+                  "top": 0
+                }
+              }
+            },
+            {
+              "type": 5,
+              "timestamp": 1798459213002,
+              "data": {
+                "tag": "fita",
+                "payload": {
+                  "kind": "nav",
+                  "path": "/checkout"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "images": {
+    "webp_a": "data:image/webp;base64,UklGRrIJAABXRUJQVlA4IKYJAABwDwGdASrQAhgGPxGIwlmsKSejoTTIAYAiCWlu4XdhH3/PmoAPDLJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMlkvZvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JZBxAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQID/eHIoTgXwV17pIG8ihOBfBXXukgbyJ52dTqCAs9XXukgbyKE4F8Fde6SBvIoTgXwUe3n7QnV4hatL8U5r07tvinNendt8U5r07tvinNemWD5VFSyZMmTJkyZQDRNEGDp06dOnTp0deI+dOnTp06dOweoiHjrG/TA8de0vEN6HjS8QtWl4hatLxC1aXh0Jjir0dWrVq1atWrWMBmAqVrtvQhy0FF23oQ5aChYrJkyZMmTJkzn7oIQxpgeNLxC1aXiFq0vELVpeIWrS8QtWl4hatLxC1aXiFq0vELVpeIGXhA1P3QReJCd0eh9PRUeh9PRXALfPwLkHoorJ+itYwGXnwhtRH7vTu24h23xTmvTu2+Kc16d23xTmvTu2+Kc16datLxC1aX4pzXp3bfFObZiWIXtWjAXk1EUcTkaszWjjAmbpI3P39MMpMeK8q23gar7erwQM7tyY39aCSyn2dV3Pd5CxvdMvA9Zlx8V2AtdQLXd5JFrAgQIFThC1Rz3h3hw4fKtTkJXlErVq7vIOPEDHZgrsm0F/s1o40KapyBvIoTgXyJCcC9XLudWrX5u8g10CzqtNRZMmTJkyZMmTJkyZN7MmTJkyb2ZMmTJkyZMmTJkyZN7N7MmTJkzIgWdOnTp06dOnTp06eea9IFnTp06dOnTp06dOnTp06dOq01FkyZMmTJkyZMmTJkyZMmTJky3biBAgQIECBAgQIECBAgQIECBAkKyhw4cOHDhw4cOHDhw4cOHDhw49iF3OrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVpoAD+/2HD//JL89f3ffd/0nYur78IlAAAAAAAAN7/bDH//cuL//Wr9kP9W2wAAAAAAB1W3BscFFB69ozSYMxta90Zf7Xa7Xa7Xa7Xa7Xa7Xa7Xa7WvYGT3Dg3VfH6hi6QxdIYukPYkFkdyZcgmZAGX7jTdl2XZdl2XZdkSLJoH9mGWoVcoVcoVcoUzt5f8qjKBjN3A4/H4/H4/H3ry0muRCEpyNrVG1qja1Y9UajQ6JjMfQwVPcNO3DTtwsAUe4xMTsNdJ/c4W8r+LmC64UKPaBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "webp_b": "data:image/webp;base64,UklGRswJAABXRUJQVlA4IMAJAAAwEgGdASrQAhgGPxGIwlmsKSejoTTIAYAiCWlu4XdhH3/PmwAPDLJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMlkvZvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JZBxAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQID/eHIoTgXwV17pIG8ihOBfBXXukgbyJ52dTqCAs9XXukgbyKE4F8Fde6SBvIoTgXwUe3n7QnV4hatL8U5r07tvinNendt8U5r07tvinNemWD5VFSyZMmTJkyZQDRNEGDp06dOnTp0deI+dOnTp06dOweoiHjrG/TA8de0vEN6HjS8QtWl4hatLxC1aXh0Jjir0dWrVq1atWrWMBmAqVrtvQhy0FF23oQ5aChYrJkyZMmTJkzn7oIQxpgeNLxC1aXiFq0vELVpeIWrS8QtWl4hatLxC1aXiFq0vELVpeIGXhA1P3QReJCd0eh9PRUeh9PRXALfPwLkHoorJ+itYwGXnwhtRH7vTu24h23xTmvTu2+Kc16d23xTmvTu2+Kc16datLxC1aX4pzXp3bfFObZiWIXtWjAXk1EUcTkaszWjjAmbpI3P39MMpMeK8q23gar7erwQM7tyY39aCSyn2dV3Pd5CxvdMvA9Zlx8V2AtdQLXd5JFrAgQIFThC1Rz3h3hw4fKtTkJXlErVq7vIOPEDHZgrsm0F/s1o40KapyBvIoTgXyJCcC9XLudWrX5u8g10CzqtNRZMmTJkyZMmTJkyZN7MmTJkyb2ZMmTJkyZMmTJa1lIIHWcBfBXXukgkUtBf7NRQnAvgrqJkdlbcQNRPnTJAnAvgrr3SQN5FCcC+CuvdIeWoLxvgKyhw4cOHDhw4cOHDhw4c5XQxzIMpqLJkyZMmTJkyZMmTJkzn7obcvGeQa6BZ06dOnTp06dOnTsHqJE4gmN9Q4cOHDhw4cOHDhw4cR9QOol0qXnTp06dOnTp06dOnTp1A76ncb4CsocOHDhw4cOHDhw4cOHOV0McyDKaiyZMmTJkyZMmTJkyZM5+6G3LxnkGugWdOnTp06dOnTp07B6iROIJjfUOHDhw4cOHDhw4cOHEfUDqJdKl506dOnTp06dOnTp06dQO+p3G+ArKHDhw4cOHDhw4cOHDhzlc3dQYnA+Oerr3SQN5FCcC+CuvdJA3kUJuZIFDuIECCY31Dhw4cOHDhw4cOHDhxRy7nVq7vINdAs6dOnTp06dOnTp06dOnTqtNRZMmTJkyZMmTJkyZMmTJkyZMt24gQIECBAgQIECBAgQIECBAgQJCsocOHDhw4cOHDhw4cOHDhw4cOPYhdzq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1atWrVr8q1atWrVq1atWrVq1atWrVq1atflWrVq1atWrVq1atWrVq1aaAA/v9hw//yS/PX9333f9J2Lq+/CJQAAAAAAADe/2wx//3Li//1q/ZD/VtsAAAAAAAeTgAZLSxQffca7VbN7WvdGX+12u12u12u12u12u12u12u1sqBk9w4N1Xx+oYukMXSGLpD2JBdGg9TQJwAB2+vdXZdl2XZdl2XZEiyaB/ZhlqFXKFXKFXKFM7eX/KoyqYzdwOPx+Px+Px968tJrkQhKcja1Rtao2tWPVGo0OiYzH0MFT3DTtw07cLAFHuMTE7DXSf3OFvK/i5guuFCj2gQAeCgDsigAAAAAAAAAAAAAAAANBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "jpeg_clean": "data:image/jpeg;base64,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GSQHm/X9H7/H/fj4ekArlHKLlHKLrGIquUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYAAqAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/Z",
+    "jpeg_with_comment": "data:image/jpeg;base64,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AAAAAAAAAAAAAAHRwHZgAAAAAAAAAAAARklGAAAAAAAAASUZJAeb9f0fv8f9+Ph6QCuUcouUcousYiq5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgK5Ryi5Ryi6xgACoAAAAAAAAAAAAIySjAAAAAAAAAJKMkgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIySjAAAAAAAAAJKMkgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIySjAAAAAAAAAJKMkgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIySjAAAAAAAAAJKMkgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIySjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/9k=",
+    "webp_with_exif": "data:image/webp;base64,UklGRtYJAABXRUJQVlA4WAoAAAAIAAAAzwIAFwYAVlA4IKYJAABwDwGdASrQAhgGPxGIwlmsKSejoTTIAYAiCWlu4XdhH3/PmoAPDLJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMlkvZvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JZBxAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQID/eHIoTgXwV17pIG8ihOBfBXXukgbyJ52dTqCAs9XXukgbyKE4F8Fde6SBvIoTgXwUe3n7QnV4hatL8U5r07tvinNendt8U5r07tvinNemWD5VFSyZMmTJkyZQDRNEGDp06dOnTp0deI+dOnTp06dOweoiHjrG/TA8de0vEN6HjS8QtWl4hatLxC1aXh0Jjir0dWrVq1atWrWMBmAqVrtvQhy0FF23oQ5aChYrJkyZMmTJkzn7oIQxpgeNLxC1aXiFq0vELVpeIWrS8QtWl4hatLxC1aXiFq0vELVpeIGXhA1P3QReJCd0eh9PRUeh9PRXALfPwLkHoorJ+itYwGXnwhtRH7vTu24h23xTmvTu2+Kc16d23xTmvTu2+Kc16datLxC1aX4pzXp3bfFObZiWIXtWjAXk1EUcTkaszWjjAmbpI3P39MMpMeK8q23gar7erwQM7tyY39aCSyn2dV3Pd5CxvdMvA9Zlx8V2AtdQLXd5JFrAgQIFThC1Rz3h3hw4fKtTkJXlErVq7vIOPEDHZgrsm0F/s1o40KapyBvIoTgXyJCcC9XLudWrX5u8g10CzqtNRZMmTJkyZMmTJkyZN7MmTJkyb2ZMmTJkyZMmTJkyZN7N7MmTJkzIgWdOnTp06dOnTp06eea9IFnTp06dOnTp06dOnTp06dOq01FkyZMmTJkyZMmTJkyZMmTJky3biBAgQIECBAgQIECBAgQIECBAkKyhw4cOHDhw4cOHDhw4cOHDhw49iF3OrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVq1atWvyrVq1atWrVq1atWrVq1atWrVq1+VatWrVq1atWrVq1atWrVpoAD+/2HD//JL89f3ffd/0nYur78IlAAAAAAAAN7/bDH//cuL//Wr9kP9W2wAAAAAAB1W3BscFFB69ozSYMxta90Zf7Xa7Xa7Xa7Xa7Xa7Xa7Xa7WvYGT3Dg3VfH6hi6QxdIYukPYkFkdyZcgmZAGX7jTdl2XZdl2XZdkSLJoH9mGWoVcoVcoVcoUzt5f8qjKBjN3A4/H4/H4/H3ry0muRCEpyNrVG1qja1Y9UajQ6JjMfQwVPcNO3DTtwsAUe4xMTsNdJ/c4W8r+LmC64UKPaBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARVhJRgkAAABsYXQ9LTguMDUA",
+    "webp_huge": "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAv/r//DwAAAAAAAAAAAA==",
+    "webp_animated": "data:image/webp;base64,UklGRsAJAABXRUJQQU5JTQYAAAAAAAAAAABWUDggpgkAAHAPAZ0BKtACGAY/EYjCWawpJ6OhNMgBgCIJaW7hd2Eff8+agA8MsmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyWS9m+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lkHECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgP94cihOBfBXXukgbyKE4F8Fde6SBvInnZ1OoICz1de6SBvIoTgXwV17pIG8ihOBfBR7eftCdXiFq0vxTmvTu2+Kc16d23xTmvTu2+Kc16ZYPlUVLJkyZMmTJlANE0QYOnTp06dOnR14j506dOnTp07B6iIeOsb9MDx17S8Q3oeNLxC1aXiFq0vELVpeHQmOKvR1atWrVq1atYwGYCpWu29CHLQUXbehDloKFismTJkyZMmTOfughDGmB40vELVpeIWrS8QtWl4hatLxC1aXiFq0vELVpeIWrS8QtWl4gZeEDU/dBF4kJ3R6H09FR6H09FcAt8/AuQeiisn6K1jAZefCG1Efu9O7biHbfFOa9O7b4pzXp3bfFOa9O7b4pzXp1q0vELVpfinNendt8U5tmJYhe1aMBeTURRxORqzNaOMCZukjc/f0wykx4ryrbeBqvt6vBAzu3Jjf1oJLKfZ1Xc93kLG90y8D1mXHxXYC11Atd3kkWsCBAgVOELVHPeHeHDh8q1OQleUStWru8g48QMdmCuybQX+zWjjQpqnIG8ihOBfIkJwL1cu51atfm7yDXQLOq01FkyZMmTJkyZMmTJk3syZMmTJvZkyZMmTJkyZMmTJk3s3syZMmTMiBZ06dOnTp06dOnTp55r0gWdOnTp06dOnTp06dOnTp06rTUWTJkyZMmTJkyZMmTJkyZMmTLduIECBAgQIECBAgQIECBAgQIECQrKHDhw4cOHDhw4cOHDhw4cOHDj2IXc6tWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWrVq1a/KtWrVq1atWrVq1atWrVq1atWrX5Vq1atWrVq1atWrVq1atWmgAP7/YcP/8kvz1/d993/Sdi6vvwiUAAAAAAAA3v9sMf/9y4v/9av2Q/1bbAAAAAAAHVbcGxwUUHr2jNJgzG1r3Rl/tdrtdrtdrtdrtdrtdrtdrta9gZPcODdV8fqGLpDF0hi6Q9iQWR3JlyCZkAZfuNN2XZdl2XZdl2RIsmgf2YZahVyhVyhVyhTO3l/yqMoGM3cDj8fj8fj8fevLSa5EISnI2tUbWqNrVj1RqNDomMx9DBU9w07cNO3CwBR7jExOw10n9zhbyv4uYLrhQo9oEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "webp_cut": "data:image/webp;base64,UklGRrIJAABXRUJQVlA4IKYJAABwDwGdASrQAhgGPxGIwlmsKSejoTTIAYAiCWlu4XdhH3/PmoAPDLJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMmTJkyZMlkvZvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JTO+kpnfSUzvpKZ30lM76Smd9JZBxAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQIECBAgQID/eHIoTgXwV17pIG8ihOBfBXXukgbyJ52dTqCAs9XXukgbyKE4F8Fde6SBvIoTgXwUe3n7QnV4hag==",
+    "jpeg_progressive": "data:image/jpeg;base64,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GSQHm/X9H7/H/fj4ekArlHKLlHKLrGIquUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYCuUcouUcousYAAqAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAACSjJIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMkowAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/Z",
+    "jpeg_cut": "data:image/jpeg;base64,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",
+    "svg": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIG9ubG9hZD0nYWxlcnQoMSknLz4=",
+    "png": "data:image/png;base64,iVBORw0KGgo=",
+    "remote": "https://example.com/pixel.webp",
+    "script": "javascript:alert(1)"
+  },
+  "image_rules": {
+    "types": [
+      "image/webp",
+      "image/jpeg"
+    ],
+    "where": "a data: address in base64, never an address outside",
+    "send": {
+      "width_px": 480,
+      "webp_quality": 30,
+      "jpeg_quality": 10,
+      "why": "480 wide: measured on a real phone (Android 17), a picture took 67 ms of CPU, against 140 at 720, and only blocks are drawn. Covered screens weigh the same at 10 or 50 in WebP: use it wherever the system encodes it without a library (Android). Elsewhere (iOS), JPEG at 10: after gzip it weighs about the same as WebP, and at 30 it goes past 10 KB per second"
+    },
+    "max": {
+      "side_px": 2400,
+      "pixels": 2600000,
+      "bytes": 163840
+    },
+    "rules": [
+      "One still picture: no animation, no progressive JPEG.",
+      "No EXIF, no XMP, no colour profile, no comment: Fita drops them."
+    ]
+  },
+  "limits": {
+    "compressed_bytes": 524288,
+    "inflated_bytes": 8388608,
+    "frames_per_chunk": 60,
+    "chunks_per_minute_per_visit": 30,
+    "requests_per_minute_per_ip_and_project": 600,
+    "visit_minutes": 60
+  },
+  "answers": [
+    {
+      "status": 202,
+      "do": "kept, or dropped by a limit (Fita does not say which): forget the chunk"
+    },
+    {
+      "status": 400,
+      "do": "the chunk is wrong: throw it away, never retry"
+    },
+    {
+      "status": 401,
+      "do": "the key is wrong: stop for this run"
+    },
+    {
+      "status": 403,
+      "code": "replay_off",
+      "do": "off in the project: stop for this run and delete what is kept"
+    },
+    {
+      "status": 403,
+      "code": "replay_page_off",
+      "do": "this screen is not recorded: throw the chunk away"
+    },
+    {
+      "status": 413,
+      "do": "too big: throw it away"
+    },
+    {
+      "status": 503,
+      "do": "or no connection: keep it and try again later, with the same `seq`"
+    }
+  ],
+  "refused": [
+    {
+      "name": "a picture from outside",
+      "events": [
+        {
+          "type": 4,
+          "timestamp": 1798459200000,
+          "data": {
+            "href": "about:blank",
+            "width": 360,
+            "height": 780
+          }
+        },
+        {
+          "type": 2,
+          "timestamp": 1798459200001,
+          "data": {
+            "node": {
+              "type": 0,
+              "id": 1,
+              "childNodes": [
+                {
+                  "type": 1,
+                  "id": 2,
+                  "name": "html",
+                  "publicId": "",
+                  "systemId": ""
+                },
+                {
+                  "type": 2,
+                  "id": 3,
+                  "tagName": "html",
+                  "attributes": {},
+                  "childNodes": [
+                    {
+                      "type": 2,
+                      "id": 4,
+                      "tagName": "head",
+                      "attributes": {},
+                      "childNodes": []
+                    },
+                    {
+                      "type": 2,
+                      "id": 5,
+                      "tagName": "body",
+                      "attributes": {
+                        "style": "margin:0;overflow:hidden;background:#000"
+                      },
+                      "childNodes": [
+                        {
+                          "type": 2,
+                          "id": 6,
+                          "tagName": "img",
+                          "attributes": {
+                            "src": "{{remote}}",
+                            "style": "display:block;width:100vw;height:100vh;object-fit:contain"
+                          },
+                          "childNodes": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "initialOffset": {
+              "left": 0,
+              "top": 0
+            }
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a frame from outside",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{remote}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a script in place of the picture",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{script}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "an SVG",
+      "events": [
+        {
+          "type": 4,
+          "timestamp": 1798459200000,
+          "data": {
+            "href": "about:blank",
+            "width": 360,
+            "height": 780
+          }
+        },
+        {
+          "type": 2,
+          "timestamp": 1798459200001,
+          "data": {
+            "node": {
+              "type": 0,
+              "id": 1,
+              "childNodes": [
+                {
+                  "type": 1,
+                  "id": 2,
+                  "name": "html",
+                  "publicId": "",
+                  "systemId": ""
+                },
+                {
+                  "type": 2,
+                  "id": 3,
+                  "tagName": "html",
+                  "attributes": {},
+                  "childNodes": [
+                    {
+                      "type": 2,
+                      "id": 4,
+                      "tagName": "head",
+                      "attributes": {},
+                      "childNodes": []
+                    },
+                    {
+                      "type": 2,
+                      "id": 5,
+                      "tagName": "body",
+                      "attributes": {
+                        "style": "margin:0;overflow:hidden;background:#000"
+                      },
+                      "childNodes": [
+                        {
+                          "type": 2,
+                          "id": 6,
+                          "tagName": "img",
+                          "attributes": {
+                            "src": "{{svg}}",
+                            "style": "display:block;width:100vw;height:100vh;object-fit:contain"
+                          },
+                          "childNodes": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "initialOffset": {
+              "left": 0,
+              "top": 0
+            }
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a PNG",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{png}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a few bytes that open into 16383 by 16383 pixels",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{webp_huge}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "an animated picture",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{webp_animated}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a picture cut in the middle",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{webp_cut}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a JPEG cut in the middle",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{jpeg_cut}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a progressive JPEG",
+      "events": [
+        {
+          "type": 3,
+          "timestamp": 1798459201000,
+          "data": {
+            "source": 0,
+            "texts": [],
+            "attributes": [
+              {
+                "id": 6,
+                "attributes": {
+                  "src": "{{jpeg_progressive}}"
+                }
+              }
+            ],
+            "removes": [],
+            "adds": []
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "a snapshot that is not the page of one image",
+      "events": [
+        {
+          "type": 2,
+          "timestamp": 1798459200000,
+          "data": {
+            "node": {
+              "type": 0,
+              "id": 1,
+              "childNodes": []
+            }
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_frame"
+    },
+    {
+      "name": "nothing left after the rebuild",
+      "events": [
+        {
+          "type": 5,
+          "timestamp": 1798459200000,
+          "data": {
+            "tag": "fita",
+            "payload": {
+              "kind": "console",
+              "level": "warn",
+              "text": "ana@example.com"
+            }
+          }
+        }
+      ],
+      "status": 400,
+      "code": "invalid_body"
+    }
+  ],
+  "cleaned": [
+    {
+      "name": "an extra node next to the image does not exist",
+      "event": {
+        "type": 2,
+        "timestamp": 1798459200001,
+        "data": {
+          "node": {
+            "type": 0,
+            "id": 1,
+            "childNodes": [
+              {
+                "type": 1,
+                "id": 2,
+                "name": "html",
+                "publicId": "",
+                "systemId": ""
+              },
+              {
+                "type": 2,
+                "id": 3,
+                "tagName": "html",
+                "attributes": {},
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "id": 4,
+                    "tagName": "head",
+                    "attributes": {},
+                    "childNodes": []
+                  },
+                  {
+                    "type": 2,
+                    "id": 5,
+                    "tagName": "body",
+                    "attributes": {
+                      "style": "margin:0;overflow:hidden;background:#000"
+                    },
+                    "childNodes": [
+                      {
+                        "type": 2,
+                        "id": 6,
+                        "tagName": "img",
+                        "attributes": {
+                          "src": "{{webp_a}}",
+                          "style": "display:block;width:100vw;height:100vh;object-fit:contain"
+                        },
+                        "childNodes": []
+                      },
+                      {
+                        "type": 2,
+                        "id": 7,
+                        "tagName": "script",
+                        "attributes": {
+                          "src": "https://example.com/a.js"
+                        },
+                        "childNodes": []
+                      },
+                      {
+                        "type": 3,
+                        "id": 8,
+                        "textContent": "Ana"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "initialOffset": {
+            "left": 0,
+            "top": 0
+          }
+        }
+      },
+      "stored": {
+        "type": 2,
+        "timestamp": 1798459200001,
+        "data": {
+          "node": {
+            "type": 0,
+            "id": 1,
+            "childNodes": [
+              {
+                "type": 1,
+                "id": 2,
+                "name": "html",
+                "publicId": "",
+                "systemId": ""
+              },
+              {
+                "type": 2,
+                "id": 3,
+                "tagName": "html",
+                "attributes": {},
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "id": 4,
+                    "tagName": "head",
+                    "attributes": {},
+                    "childNodes": []
+                  },
+                  {
+                    "type": 2,
+                    "id": 5,
+                    "tagName": "body",
+                    "attributes": {
+                      "style": "margin:0;overflow:hidden;background:#000"
+                    },
+                    "childNodes": [
+                      {
+                        "type": 2,
+                        "id": 6,
+                        "tagName": "img",
+                        "attributes": {
+                          "src": "{{webp_a}}",
+                          "style": "display:block;width:100vw;height:100vh;object-fit:contain"
+                        },
+                        "childNodes": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "initialOffset": {
+            "left": 0,
+            "top": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "text, new nodes and other attributes in a frame do not exist",
+      "event": {
+        "type": 3,
+        "timestamp": 1798459201000,
+        "data": {
+          "source": 0,
+          "texts": [
+            {
+              "id": 6,
+              "value": "Ana"
+            }
+          ],
+          "attributes": [
+            {
+              "id": 6,
+              "attributes": {
+                "src": "{{webp_b}}"
+              }
+            }
+          ],
+          "removes": [],
+          "adds": [
+            {
+              "parentId": 5,
+              "nextId": null,
+              "node": {
+                "type": 2,
+                "id": 9,
+                "tagName": "iframe",
+                "attributes": {
+                  "src": "https://example.com"
+                },
+                "childNodes": []
+              }
+            }
+          ]
+        }
+      },
+      "stored": {
+        "type": 3,
+        "timestamp": 1798459201000,
+        "data": {
+          "source": 0,
+          "texts": [],
+          "attributes": [
+            {
+              "id": 6,
+              "attributes": {
+                "src": "{{webp_b}}"
+              }
+            }
+          ],
+          "removes": [],
+          "adds": []
+        }
+      }
+    },
+    {
+      "name": "the address of the size is never kept",
+      "event": {
+        "type": 4,
+        "timestamp": 1798459200000,
+        "data": {
+          "href": "https://example.com/?token=1",
+          "width": 360,
+          "height": 780
+        }
+      },
+      "stored": {
+        "type": 4,
+        "timestamp": 1798459200000,
+        "data": {
+          "href": "about:blank",
+          "width": 360,
+          "height": 780
+        }
+      }
+    },
+    {
+      "name": "the place where the picture was taken goes away",
+      "event": {
+        "type": 3,
+        "timestamp": 1798459201000,
+        "data": {
+          "source": 0,
+          "texts": [],
+          "attributes": [
+            {
+              "id": 6,
+              "attributes": {
+                "src": "{{webp_with_exif}}"
+              }
+            }
+          ],
+          "removes": [],
+          "adds": []
+        }
+      },
+      "stored": {
+        "type": 3,
+        "timestamp": 1798459201000,
+        "data": {
+          "source": 0,
+          "texts": [],
+          "attributes": [
+            {
+              "id": 6,
+              "attributes": {
+                "src": "{{webp_a}}"
+              }
+            }
+          ],
+          "removes": [],
+          "adds": []
+        }
+      }
+    },
+    {
+      "name": "the comment of a JPEG goes away",
+      "event": {
+        "type": 3,
+        "timestamp": 1798459201000,
+        "data": {
+          "source": 0,
+          "texts": [],
+          "attributes": [
+            {
+              "id": 6,
+              "attributes": {
+                "src": "{{jpeg_with_comment}}"
+              }
+            }
+          ],
+          "removes": [],
+          "adds": []
+        }
+      },
+      "stored": {
+        "type": 3,
+        "timestamp": 1798459201000,
+        "data": {
+          "source": 0,
+          "texts": [],
+          "attributes": [
+            {
+              "id": 6,
+              "attributes": {
+                "src": "{{jpeg_clean}}"
+              }
+            }
+          ],
+          "removes": [],
+          "adds": []
+        }
+      }
+    },
+    {
+      "name": "a touch keeps the place, never the label",
+      "event": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "click",
+            "x": 180,
+            "y": 390,
+            "pw": 360,
+            "ph": 780,
+            "vw": 360,
+            "vh": 780,
+            "label": "Pay Ana",
+            "sel": "#pay",
+            "unmasked": true
+          }
+        }
+      },
+      "stored": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "click",
+            "x": 180,
+            "y": 390,
+            "pw": 360,
+            "ph": 780,
+            "vw": 360,
+            "vh": 780
+          }
+        }
+      }
+    },
+    {
+      "name": "a touch outside goes to the edge",
+      "event": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "click",
+            "x": -4,
+            "y": 900,
+            "pw": 360,
+            "ph": 780,
+            "vw": 360,
+            "vh": 780
+          }
+        }
+      },
+      "stored": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "click",
+            "x": 0,
+            "y": 780,
+            "pw": 360,
+            "ph": 780,
+            "vw": 360,
+            "vh": 780
+          }
+        }
+      }
+    },
+    {
+      "name": "the screen of the fact is the one of the envelope",
+      "event": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "nav",
+            "path": "/user/ana@example.com",
+            "title": "Ana"
+          }
+        }
+      },
+      "stored": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "nav",
+            "path": "/order/:id"
+          }
+        }
+      }
+    },
+    {
+      "name": "a card in the message of an error",
+      "event": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "error",
+            "message": "declined 4111 1111 1111 1111",
+            "where": "Pay.kt:1"
+          }
+        }
+      },
+      "stored": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "error",
+            "message": "declined [redacted]",
+            "where": "Pay.kt:1"
+          }
+        }
+      }
+    },
+    {
+      "name": "typing is not recorded, not even its size",
+      "event": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "input",
+            "label": "password",
+            "chars": 8
+          }
+        }
+      },
+      "stored": null
+    },
+    {
+      "name": "console and requests are not part of the recording",
+      "event": {
+        "type": 5,
+        "timestamp": 1798459200000,
+        "data": {
+          "tag": "fita",
+          "payload": {
+            "kind": "api",
+            "method": "GET",
+            "url": "https://example.com",
+            "status": 200,
+            "ms": 3
+          }
+        }
+      },
+      "stored": null
+    },
+    {
+      "name": "an rrweb plugin does not exist",
+      "event": {
+        "type": 6,
+        "timestamp": 1798459200000,
+        "data": {
+          "plugin": "x",
+          "payload": {}
+        }
+      },
+      "stored": null
+    },
+    {
+      "name": "a typed value does not exist",
+      "event": {
+        "type": 3,
+        "timestamp": 1798459200000,
+        "data": {
+          "source": 5,
+          "id": 6,
+          "text": "secret"
+        }
+      },
+      "stored": null
+    }
+  ],
+  "masking": {
+    "about": "Fita receives the picture and cannot tell what should have been covered. These rules are tested in the SDK, comparing the picture that leaves with the text on the screen, on every version of the system.",
+    "rules": [
+      "Everything is covered by default: every text, every image, every icon and every field becomes a flat block with the colour nearest to it, before the picture is encoded, written to disk or sent.",
+      "The list of what may show is by exclusion: a view the SDK does not recognise is covered whole (web view, map, video, camera, a surface it cannot read, a component of a third party).",
+      "The app may uncover a piece of the screen. A field for typing is never uncovered, not by the app and not inside an uncovered piece; neither is the keyboard.",
+      "If covering fails, or the screen changed between reading the views and taking the picture, the frame is thrown away. There is never a frame half covered.",
+      "The covered picture is the only one that exists: the original stays in memory, for as long as it takes, and never reaches disk, log or crash report.",
+      "Dialogs, sheets, menus and notices of the app are windows of the app and follow the same rules. What is of the system is not recorded.",
+      "A window the app protects against screenshots is covered whole."
+    ]
+  }
+}

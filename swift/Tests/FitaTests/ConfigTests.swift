@@ -162,8 +162,8 @@ final class GuardTests: XCTestCase {
             })
         client.start(key: publicKey, options: options(temporaryFolder()))
         XCTAssertEqual(console.all.count, 3, "\(console.all)")
-        XCTAssertTrue(console.all[0].contains("cannot release \"token\""))
-        XCTAssertTrue(console.all[1].contains("the redact expression \"(\""))
+        XCTAssertTrue(console.all[0].contains("redact.allow lets token through"), console.all[0])
+        XCTAssertTrue(console.all[1].contains("the expression \"(\" in redact.expressions"), console.all[1])
         XCTAssertTrue(console.all[2].contains("the first configuration stays"))
     }
 }

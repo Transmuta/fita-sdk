@@ -1,3 +1,4 @@
+import FitaCrash
 import Foundation
 
 /// The client behind `Fita`: turns the SDK on and off, and hands each call to the part that does it. The public
@@ -17,10 +18,20 @@ final class Client: @unchecked Sendable {
         var transport: Transport = URLSessionTransport()
         var console: @Sendable (String) -> Void = { line in FileHandle.standardError.write(Data((line + "\n").utf8)) }
         var now: @Sendable () -> Date = { Date() }
+        /// Milliseconds of a clock that never goes back, for how long things take.
+        var ticks: @Sendable () -> Double = { fita_ticks() }
         var environment: [String: String] = ProcessInfo.processInfo.environment
         var device: Device = .current()
         /// Turns on what belongs to the platform (screens, the app's launch, the app hang watchdog).
         var platform: Bool = true
+        /// Whether the device is on Wi-Fi, or on a cable. When it cannot be told, it is not.
+        var onWifi: @Sendable () -> Bool = {
+            #if canImport(Network)
+            return Wifi.shared.isOn
+            #else
+            return false
+            #endif
+        }
     }
 
     /// The parts, built in `start`.
@@ -34,12 +45,21 @@ final class Client: @unchecked Sendable {
         let logs: Logs
         let analytics: Analytics
         let capture: Capture
+        let settings: AppSettings
+        let replays: Replays
+        /// `nil` when they never will be on: off in the code, in `development` or in the `FitaBridge` mode.
+        let tracing: Tracing?
 
         init(_ config: Config, _ o: FitaOptions, _ deps: Dependencies, _ guardian: Guard) {
             let now = deps.now
             let scope = Locked(Scope(consent: config.hybrid ? .pending : o.consent, now: now()))
             let disk = Disk()
-            let lanes = Lanes(config: config, transport: deps.transport, guardian: guardian, now: now)
+            let os = deps.device.tracesName
+            let lanes = Lanes(
+                config: config, transport: deps.transport, guardian: guardian, now: now, os: os, onWifi: deps.onWifi)
+            let settings = AppSettings(config: config, transport: deps.transport, now: now)
+            let replays = Replays(
+                config: config, scope: scope, disk: disk, lanes: lanes, settings: settings, guardian: guardian, os: os)
             let outbox = Outbox(config: config, lanes: lanes, guardian: guardian)
             let visit = Visit(config: config, scope: scope, disk: disk, now: now)
             self.config = config
@@ -47,13 +67,23 @@ final class Client: @unchecked Sendable {
             self.disk = disk
             self.lanes = lanes
             self.visit = visit
+            self.settings = settings
+            self.replays = replays
+            visit.onNew { replays.changed() }
             flags = Flags(config: config, scope: scope, disk: disk, transport: deps.transport, guardian: guardian, now: now)
-            logs = Logs(config: config, scope: scope, outbox: outbox, now: now)
+            logs = Logs(
+                config: config, scope: scope, outbox: outbox, guardian: guardian, burst: Locked(Burst(config.burst)), now: now)
             analytics = Analytics(config: config, scope: scope, visit: visit, outbox: outbox, now: now)
             capture = Capture(
                 config: config, device: deps.device, scope: scope, disk: disk, outbox: outbox,
-                crash: o.captureCrashes ? CrashStore(folder: config.directory) : nil, now: now
+                crash: o.captureCrashes ? CrashStore(folder: config.directory) : nil, now: now,
+                failed: { replays.failed($0) }
             )
+            tracing =
+                config.traces
+                ? Tracing(
+                    settings: settings, scope: scope, spans: lanes.spans, outbox: outbox, guardian: guardian, now: now,
+                    ticks: deps.ticks) : nil
         }
     }
 
@@ -68,6 +98,8 @@ final class Client: @unchecked Sendable {
     // they stay after `close`: the flags answer with the last answer, and what was not sent is in the queues
     private var parts: Parts?
     private var closed = false
+    /// `start` ran, or a call before it was already said.
+    private var asked = false
     private var watchdog: HangWatchdog?
     private var cleanups: [() -> Void] = []
 
@@ -90,6 +122,25 @@ final class Client: @unchecked Sendable {
         return closed ? nil : parts
     }
 
+    /// The parts, for a call of the app's: before `start`, it says once that what came is lost.
+    private func live(for call: String) -> Parts? {
+        lock.lock()
+        let parts = self.parts
+        let isOn = !closed
+        let isEarly = !asked
+        asked = true
+        lock.unlock()
+        if isEarly { sayEarly(call) }
+        return isOn ? parts : nil
+    }
+
+    private func sayEarly(_ call: String) {
+        guardian.warn(
+            "early",
+            "\(call) was used before Fita.start: until it runs, nothing is sent and flags answer the fallback. Call Fita.start first, when the app starts."
+        )
+    }
+
     // MARK: - Turning on
 
     func start(key rawKey: String?, options o: FitaOptions) {
@@ -98,7 +149,12 @@ final class Client: @unchecked Sendable {
                 guardian.warn("start:twice", "Fita.start was called again; the first configuration stays.")
                 return
             }
-            switch Config.resolve(key: rawKey, options: o, environment: deps.environment, device: deps.device) {
+            lock.lock()
+            asked = true
+            lock.unlock()
+            let config = Config.resolve(
+                key: rawKey, options: o, environment: deps.environment, device: deps.device, warn: guardian.warn)
+            switch config {
             case .failure(let refusal): explain(refusal)
             case .success(let config): start(config, o)
             }
@@ -121,12 +177,6 @@ final class Client: @unchecked Sendable {
     }
 
     private func start(_ config: Config, _ o: FitaOptions) {
-        for name in config.redact.refused {
-            guardian.warn("redact:allow:\(name)", "redact.allow cannot release \"\(name)\": credentials are always hidden.")
-        }
-        for source in config.redact.invalid {
-            guardian.warn("redact:regex:\(source)", "the redact expression \"\(source)\" does not compile and was left out.")
-        }
         let parts = Parts(config, o, deps, guardian)
         lock.lock()
         self.parts = parts
@@ -142,20 +192,23 @@ final class Client: @unchecked Sendable {
             parts.capture.saveScope()
         }
         if !config.hybrid { parts.flags.load() }
+        parts.tracing?.start()
         if deps.platform { installPlatform(o) }
     }
 
     // MARK: - Logs and errors
 
     func log(_ level: FitaLogLevel, _ message: String, _ fields: [String: Any]?, origin: String? = nil) {
-        guardian.run { live?.logs.put(level, message, fields, origin: origin) }
+        guardian.run {
+            live(for: origin.map { "the logger \"\($0)\"" } ?? "Fita.\(level.name)")?.logs.put(level, message, fields, origin: origin)
+        }
     }
 
     /// `skip` counts the frames from here to the app's call: changing the path between the two changes the number.
-    func captureError(_ error: Error, _ fields: [String: Any]?, skip: Int = 3) -> String? {
+    func captureError(_ error: Error?, _ fields: [String: Any]?, skip: Int = 3) -> String? {
         guardian.run(nil) {
             let stack = ErrorReport.currentStack(skip: skip)
-            return live?.capture.error(error, fields, stack: stack)
+            return live(for: "Fita.captureError")?.capture.error(error, fields, stack: stack)
         }
     }
 
@@ -167,12 +220,14 @@ final class Client: @unchecked Sendable {
     /// after `close`, because the hook has no way to leave.
     func recordUncaught(type: String, value: String, addresses: [UInt]) {
         started?.capture.crash?.recordUncaught(type: type, value: value, addresses: addresses, now: deps.now())
+        live?.replays.crashed(type: type, value: value)
     }
 
     // MARK: - The flags
 
-    private func decide(_ name: String) -> Flags.Answer? {
-        guard let parts = started, let decision = parts.flags.decide(name) else { return nil }
+    private func decide(_ name: String, _ call: String) -> Flags.Answer? {
+        // turned off, the flags still answer
+        guard let parts = live(for: call) ?? started, let decision = parts.flags.decide(name) else { return nil }
         if decision.expose { parts.analytics.exposure(name, decision.answer.variant) }
         if decision.changed { parts.capture.saveScope() }
         return decision.answer
@@ -180,13 +235,13 @@ final class Client: @unchecked Sendable {
 
     func flag(_ name: String, fallback: Bool) -> Bool {
         guardian.run(fallback) {
-            decide(name).map { $0.variant == "on" } ?? fallback
+            decide(name, "Fita.flag").map { $0.variant == "on" } ?? fallback
         }
     }
 
     func variant(_ name: String, fallback: String) -> String {
         guardian.run(fallback) {
-            decide(name).map { $0.value.isEmpty ? $0.variant : $0.value } ?? fallback
+            decide(name, "Fita.variant").map { $0.value.isEmpty ? $0.variant : $0.value } ?? fallback
         }
     }
 
@@ -196,12 +251,14 @@ final class Client: @unchecked Sendable {
 
     // MARK: - The user, the events and the screens
 
-    func identify(_ id: String, email: String?, company: String?) {
+    func identify(_ id: String?, email: String? = nil, company: String? = nil, properties: [String: Any]? = nil) {
         guardian.run {
-            let person = Scope.Person(id: String(id.prefix(128)), email: email, company: company)
-            guard !person.id.isEmpty, let parts = live else { return }
+            guard let parts = live(for: "Fita.identify"),
+                let person = Scope.Person(id: id, email: email, company: company, properties: properties)
+            else { return }
             let changed = parts.scope.withLock { scope in
-                let changed = scope.person?.id != person.id
+                // the same user with another plan may get other flags
+                let changed = scope.person != person
                 scope.person = person
                 if changed { scope.flags.personChanged() }
                 return changed
@@ -217,13 +274,19 @@ final class Client: @unchecked Sendable {
     func track(_ event: String, _ properties: [String: Any]?) {
         guardian.run {
             guard !event.isEmpty else { return }
-            live?.analytics.track(event, properties.map(JSON.from) ?? .object([]))
+            live(for: "Fita.track")?.analytics.track(event, properties.map(JSON.from) ?? .object([]))
         }
     }
 
     /// The screen viewed: the `UIViewController` by itself, SwiftUI's `.fitaScreen`, or the app through the call.
     func screen(_ name: String) {
-        guardian.run { live?.analytics.screen(name) }
+        guardian.run {
+            guard let parts = live(for: "Fita.screen") else { return }
+            parts.analytics.screen(name)
+            parts.replays.screen()
+            // the crash carries the screen it happened on
+            parts.capture.saveScope()
+        }
     }
 
     /// The screen's name taken from a class (`Screen.name`), for the UIKit hooks.
@@ -237,10 +300,11 @@ final class Client: @unchecked Sendable {
         guardian.run {
             guard let parts = live else { return }
             parts.scope.withLock { scope in
-                scope.person = userId.flatMap { $0.isEmpty ? nil : Scope.Person(id: String($0.prefix(128))) }
+                scope.person = Scope.Person(id: userId)
                 scope.consulted = seen
                 scope.screen = current.flatMap { $0.isEmpty ? nil : String($0.prefix(300)) }
             }
+            parts.replays.screen()
             parts.capture.saveScope()
         }
     }
@@ -256,11 +320,14 @@ final class Client: @unchecked Sendable {
                 defer { scope.consent = granted ? .granted : .pending }
                 return (scope.consent, scope.screen)
             }
+            parts.tracing?.consent(granted)
             if !granted {
                 parts.visit.forget()
                 parts.flags.forget()
+                parts.replays.withdraw()
             } else if before == .pending {
                 parts.visit.load()
+                parts.replays.foregrounded()
                 // the current screen was viewed before the answer, and has not counted yet
                 if let screen { parts.analytics.pageview(screen) }
             }
@@ -269,30 +336,88 @@ final class Client: @unchecked Sendable {
 
     /// The `traceparent` for a request of the app's, if the address is among the targets (and is not Fita).
     func traceparent(for url: URL) -> String? {
-        guard let config = live?.config else { return nil }
-        let text = url.absoluteString
-        if text.hasPrefix(config.host) { return nil }
-        let host = url.host?.lowercased() ?? ""
-        let allowed = config.targets.contains { target in
-            target.contains("://") ? text.hasPrefix(target) : (host == target.lowercased() || host.hasSuffix("." + target.lowercased()))
-        }
-        return allowed ? Ids.traceparent() : nil
+        guard let config = live?.config, !isFita(url, config) else { return nil }
+        guard config.targets.match(url) else { return nil }
+        return live?.tracing?.traceparent() ?? Ids.traceparent()
+    }
+
+    private func isFita(_ url: URL, _ config: Config) -> Bool {
+        Targets.begins(url.absoluteString, with: config.host.lowercased())
+    }
+
+    // MARK: - The device traces
+
+    /// Whether the app's requests have to be seen: there is a target for the `traceparent`, or they are being measured.
+    var watchesRequests: Bool {
+        guard let parts = live else { return false }
+        return !parts.config.targets.isEmpty || measuresTraces
+    }
+
+    var measuresTraces: Bool { live?.tracing?.measures ?? false }
+
+    /// A request the app is about to make: the `traceparent` it takes, only to a target, and who measures it. The one it
+    /// already has (`given`) stays.
+    func request(_ method: String, _ url: URL, given: String? = nil) -> (traceparent: String?, call: Tracing.Call?) {
+        guard let parts = live, !isFita(url, parts.config) else { return (nil, nil) }
+        let call = parts.tracing?.request(method, url, given: given)
+        guard given == nil, parts.config.targets.match(url) else { return (nil, call) }
+        return (call?.traceparent ?? Ids.traceparent(), call)
+    }
+
+    func measured(_ what: Drawing.Measured) {
+        live?.tracing?.measured(what)
+    }
+
+    /// The app is on the screen again.
+    func foregrounded() {
+        live?.tracing?.foregrounded()
+        live?.replays.foregrounded()
+    }
+
+    // MARK: - The session recording
+
+    /// Whoever takes the pictures. `false`: the SDK is off, or nobody would send them.
+    func onReplay(_ make: (any ReplayLink) -> any ReplayListener) -> Bool {
+        live?.replays.listen(make) ?? false
+    }
+
+    /// The visit of the outer SDK, in the `FitaBridge` mode.
+    func visit(_ visitor: String?, session: String, startedAt: Double) {
+        guardian.run { live?.replays.outer(visitor: visitor, session: session, startedAt: startedAt) }
+    }
+
+    /// An error of the outer SDK's.
+    func failed(_ message: String, where place: String) {
+        guardian.run { live?.replays.failedOutside(message, where: place) }
     }
 
     // MARK: - Sending and turning off
 
     func flush(timeout: TimeInterval) async -> Bool {
-        await started?.lanes.flush(timeout: timeout) ?? true
+        guard let parts = started else { return true }
+        sayDropped(parts)
+        await parts.tracing?.settle()
+        return await parts.lanes.flush(timeout: timeout)
+    }
+
+    private func sayDropped(_ parts: Parts) {
+        guardian.run { parts.logs.sayDropped() }
     }
 
     /// The app going to the background: writes to disk what is in memory, because iOS can close it there.
     func backgrounded() {
+        if let parts = live { sayDropped(parts) }
+        live?.replays.backgrounded()
         started?.lanes.persist()
+        started?.tracing?.backgrounded()
         live?.visit.save(force: true)
     }
 
     func close(timeout: TimeInterval) async -> Bool {
         guard let parts = beginClose() else { return true }
+        parts.replays.close()
+        sayDropped(parts)
+        await parts.tracing?.settle()
         let done = await parts.lanes.flush(timeout: timeout)
         finishClose(parts)
         return done
@@ -317,6 +442,8 @@ final class Client: @unchecked Sendable {
         closed = true
         lock.unlock()
         parts.flags.close()
+        parts.tracing?.close()
+        parts.settings.close()
         parts.capture.crash?.uninstall()
         parts.lanes.close()
         parts.disk.sync()
@@ -325,9 +452,12 @@ final class Client: @unchecked Sendable {
     // MARK: - The platform
 
     private func installPlatform(_ o: FitaOptions) {
+        // the hooks come and go with what Fita and the user say, which may be now
+        let screens = o.screens
+        let follow: @Sendable () -> Void = { [weak self] in self?.followTraces(screens: screens) }
+        live?.tracing?.onChange(follow)
         #if canImport(ObjectiveC)
         if o.captureCrashes { ExceptionHook.install(self) }
-        if !o.tracePropagationTargets.isEmpty { NetworkHook.install(self) }
         #endif
         #if canImport(UIKit) && !os(watchOS)
         let cleanup = AppHooks.install(self, options: o)
@@ -344,11 +474,22 @@ final class Client: @unchecked Sendable {
             dog.start()
         }
         #endif
+        follow()
+    }
+
+    private func followTraces(screens: Bool) {
+        #if canImport(ObjectiveC)
+        NetworkHook.follow(self)
+        #endif
+        #if canImport(UIKit) && !os(watchOS)
+        DrawingHooks.follow(self, screens: screens)
+        #endif
     }
 
     // MARK: - For the tests
 
     func waitIdle() {
+        started?.settings.queue.sync {}
         started?.lanes.sync()
         started?.disk.sync()
     }

@@ -181,4 +181,87 @@ final class LaneTests: XCTestCase {
         XCTAssertEqual(recorder.sent, ["[1]", "[new]"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
     }
+
+    /// Four fail together: that is one failure, and then a single request finds out whether Fita is back.
+    func testAfterAFailureOnlyOneGoes() {
+        let recorder = Recorder()
+        recorder.results = Array(repeating: .retry(after: nil), count: 4) + [.retry(after: nil)]
+        let queue = lane(recorder) { o in
+            o.maxItems = 1
+            o.interval = 0
+            o.atOnce = 4
+        }
+        for i in 0..<8 { queue.push("\(i)", priority: 3) }
+        let started = Date()
+        XCTAssertTrue(eventually { recorder.sent.count >= 5 })
+        XCTAssertEqual(recorder.sent.prefix(5), ["[0]", "[1]", "[2]", "[3]", "[0]"])
+        XCTAssertTrue(eventually { recorder.sent.count >= 6 })
+        // 1 s after the four, 2 s after the one: growing once per request, the first wait alone would be 8 s
+        let waited = Date().timeIntervalSince(started)
+        XCTAssertGreaterThanOrEqual(waited, 2.9)
+        XCTAssertLessThan(waited, 8)
+        XCTAssertTrue(eventually { queue.pendingCount == 0 })
+        XCTAssertEqual(recorder.sent.count, 13, "each one arrived once: \(recorder.sent)")
+    }
+
+    /// The four on their way may be stored in Fita already: a full queue drops the ones still waiting.
+    func testAFullQueueDoesNotDropWhatIsOnItsWay() {
+        let answers = Locked<[@Sendable (SendResult) -> Void]>([])
+        let dropped = Locked(0)
+        var options = Lane.Options()
+        options.maxItems = 1
+        options.interval = 0
+        options.maxBuffer = 60
+        options.atOnce = 4
+        let queue = Lane(
+            name: "test", options: options, directory: temporaryFolder(), wrap: { $0.first ?? "" },
+            send: { _, done in answers.withLock { $0.append(done) } }, onRefused: { _, _ in },
+            onDropped: { count in dropped.withLock { $0 += count } })
+        for i in 0..<10 { queue.push("\(i)" + String(repeating: "x", count: 9), priority: 3) }
+        queue.sync()
+        XCTAssertEqual(answers.withLock { $0.count }, 4)
+        XCTAssertGreaterThan(dropped.withLock { $0 }, 0)
+        let before = queue.pendingCount
+        for done in answers.withLock({ $0 }) { done(.ok(Data())) }
+        XCTAssertTrue(eventually { queue.pendingCount == before - 4 }, "the four were still there to be confirmed")
+    }
+
+    /// The chunks of a recording: from what was kept, at most so many a minute.
+    func testTheTimeBetweenTwoRequests() {
+        let recorder = Recorder()
+        let meter = Meter()
+        let lane = lane(recorder) {
+            $0.maxItems = 1
+            $0.interval = 0
+            $0.gap = 0.4
+            $0.meter = meter
+        }
+        let start = Date()
+        for i in 0..<3 { lane.push("\(i)", priority: 1) }
+        XCTAssertTrue(eventually { recorder.sent.count == 3 })
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.75)
+        XCTAssertEqual(recorder.sent, ["[0]", "[1]", "[2]"])
+        XCTAssertTrue(eventually { lane.bytes == 0 })
+        XCTAssertGreaterThan(meter.take(), 0)
+        XCTAssertLessThan(meter.take(), 5)
+    }
+
+    /// What the queues that come first leave for this one.
+    func testTheRoomTheOthersLeave() {
+        let recorder = Recorder()
+        recorder.results = Array(repeating: .retry(after: 60), count: 3)
+        let room = Locked(1000)
+        let lane = lane(recorder) {
+            $0.maxItems = 1
+            $0.interval = 0
+            $0.room = { room.withLock { $0 } }
+        }
+        for _ in 0..<5 { lane.push(String(repeating: "a", count: 98), priority: 1) }
+        XCTAssertEqual(lane.pendingCount, 5)
+        XCTAssertEqual(lane.bytes, 500)
+        room.withLock { $0 = 300 }
+        lane.push(String(repeating: "b", count: 98), priority: 1)
+        XCTAssertLessThanOrEqual(lane.pendingCount, 3)
+        XCTAssertLessThanOrEqual(lane.bytes, 300)
+    }
 }

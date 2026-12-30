@@ -14,7 +14,7 @@
 #     development ports, personal folders.
 #
 # Test keys say what they are: a Fita one starts with test, other, leaked, wrong, short or abc after the
-# kind (fita_br_sec_test1234567890), and a database password is test, password or postgres. Any other
+# kind (fita_br_sec_test1234567890), and a database password is test, password, postgres or [redacted]. Any other
 # finding is not silenced with an exception: take it out of the file. A secret finding only shows the
 # place, because the CI log is public.
 set -euo pipefail
@@ -50,7 +50,7 @@ secret+='|-----BEGIN [A-Z ]*PRIVATE KEY'
 secret+='|(postgres|postgresql|mysql|mariadb|mongodb|mongodb\+srv|redis|rediss|amqp|amqps|clickhouse|sqlserver)://[^/[:space:]:@"]*:[^@[:space:]/"]+@'
 secret+='|fita_[a-z]{2}_(sec|pub|api)_[0-9A-Za-z_-]{8,}'
 # what has the shape of a secret and says it is a test one (the Portuguese words are from older samples)
-sample='fita_[a-z]{2}_(sec|pub|api)_(test|other|leaked|wrong|short|abc|a-b_c)[0-9A-Za-z_-]*$|://[^/:@]*:(test|password|postgres)@$'
+sample='fita_[a-z]{2}_(sec|pub|api)_(test|other|leaked|wrong|short|abc|a-b_c)[0-9A-Za-z_-]*$|://[^/:@]*:(test|password|postgres|\[redacted\])@$'
 
 internal='produto/|docs/adr|api/(lib|test|priv)/|web/src/|\bFita(Web)?\.[A-Z][A-Za-z]+\.|\bADR [0-9]{3}\b|\.worktree'
 machine='localhost:44[0-9]{2}|127\.0\.0\.1:44[0-9]{2}|/home/[a-z]|/Users/[A-Za-z]|transmuta\.dev'

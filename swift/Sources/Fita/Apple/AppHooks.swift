@@ -50,6 +50,11 @@ enum AppHooks {
         tokens.append(center.addObserver(forName: background, object: nil, queue: nil) { _ in
             target.backgrounded()
         })
+        for name in ["UIApplicationWillEnterForegroundNotification", active.rawValue] {
+            tokens.append(center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { _ in
+                target.foregrounded()
+            })
+        }
         return {
             for token in tokens { center.removeObserver(token) }
             lock.lock()
@@ -84,16 +89,20 @@ enum AppHooks {
     /// The screen of a controller: only the app's own (not the system's, nor the one that wraps SwiftUI,
     /// which counts through `.fitaScreen`), and not the ones that only group others (navigation, tabs).
     @MainActor
+    static func isScreen(_ controller: UIViewController) -> Bool {
+        if controller is UINavigationController || controller is UITabBarController
+            || controller is UISplitViewController || controller is UIPageViewController {
+            return false
+        }
+        return Bundle(for: type(of: controller)) == Bundle.main
+    }
+
+    @MainActor
     static func appeared(_ controller: UIViewController) {
         lock.lock()
         let target = screens ? client : nil
         lock.unlock()
-        guard let target else { return }
-        if controller is UINavigationController || controller is UITabBarController
-            || controller is UISplitViewController || controller is UIPageViewController {
-            return
-        }
-        guard Bundle(for: type(of: controller)) == Bundle.main else { return }
+        guard let target, isScreen(controller) else { return }
         // the name comes from the class, like the Activity on Android (the title is text on the screen: it changes
         // with the language and can have the user's data)
         target.screen(Client.screenName(fromClass: String(describing: type(of: controller))))

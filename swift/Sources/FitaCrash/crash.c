@@ -23,15 +23,21 @@
 #endif
 
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/ucontext.h>
 #if __has_feature(ptrauth_calls)
 #include <ptrauth.h>
+#endif
+#if TARGET_OS_IPHONE && !TARGET_OS_WATCH
+#include <CoreFoundation/CoreFoundation.h>
+#define FITA_HEARS_LAUNCH 1
 #endif
 #elif defined(__linux__)
 #include <ucontext.h>
@@ -305,6 +311,70 @@ double fita_process_start(void) {
     return 0;
 #endif
 }
+
+// ── how the app opened ──────────────────────────────────────────────────
+
+double fita_ticks(void) {
+#if defined(__APPLE__)
+    return (double)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1e6;
+#else
+    struct timespec now = {0, 0};
+    clock_gettime(CLOCK_BOOTTIME, &now);
+    return (double)now.tv_sec * 1e3 + (double)now.tv_nsec / 1e6;
+#endif
+}
+
+double fita_thread_ms(void) {
+    struct timespec now = {0, 0};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+    return (double)now.tv_sec * 1e3 + (double)now.tv_nsec / 1e6;
+}
+
+static fita_launch g_launch = {0, -1, -1, -1, 0};
+
+void fita_launch_read(fita_launch *out) {
+    *out = g_launch;
+}
+
+#if defined(FITA_HEARS_LAUNCH)
+static void on_launched(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef info) {
+    (void)center, (void)observer, (void)name, (void)object, (void)info;
+    if (g_launch.launched < 0) g_launch.launched = fita_ticks();
+}
+
+static void on_foreground(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef info) {
+    (void)center, (void)observer, (void)name, (void)object, (void)info;
+    if (g_launch.foreground < 0) g_launch.foreground = fita_ticks();
+    g_launch.in_background = 0;
+}
+
+static void on_background(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef info) {
+    (void)center, (void)observer, (void)name, (void)object, (void)info;
+    g_launch.in_background = 1;
+}
+
+// Before main. Only takes note: nothing is measured, stored or sent without the SDK on. The local center is the one
+// UIKit posts to (`NSNotificationCenter`'s default one), and the names go as text so as not to need UIKit here.
+__attribute__((constructor)) static void hear_the_launch(void) {
+    const char *prewarm = getenv("ActivePrewarm");
+    g_launch.prewarmed = prewarm != NULL && strcmp(prewarm, "1") == 0;
+    double start = fita_process_start();
+    struct timeval now;
+    if (start > 0 && gettimeofday(&now, NULL) == 0) {
+        double age = ((double)now.tv_sec + (double)now.tv_usec / 1e6 - start) * 1e3;
+        // the device's clock changed in between
+        if (age >= 0 && age <= 60000) g_launch.born = fita_ticks() - age;
+    }
+    CFNotificationCenterRef center = CFNotificationCenterGetLocalCenter();
+    CFNotificationSuspensionBehavior right_away = CFNotificationSuspensionBehaviorDeliverImmediately;
+    CFNotificationCenterAddObserver(center, &g_launch, on_launched, CFSTR("UIApplicationDidFinishLaunchingNotification"), NULL, right_away);
+    // an app with scenes and one without them say it in different ways
+    CFNotificationCenterAddObserver(center, &g_launch, on_foreground, CFSTR("UISceneWillEnterForegroundNotification"), NULL, right_away);
+    CFNotificationCenterAddObserver(center, &g_launch, on_foreground, CFSTR("UIApplicationWillEnterForegroundNotification"), NULL, right_away);
+    CFNotificationCenterAddObserver(center, &g_launch, on_foreground, CFSTR("UIApplicationDidBecomeActiveNotification"), NULL, right_away);
+    CFNotificationCenterAddObserver(center, &g_launch, on_background, CFSTR("UIApplicationDidEnterBackgroundNotification"), NULL, right_away);
+}
+#endif
 
 // ── the loaded images ───────────────────────────────────────────────────
 

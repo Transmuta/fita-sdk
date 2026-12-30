@@ -24,6 +24,7 @@ func contract(_ name: String) throws -> JSON {
 
 /// A request that the tests read later.
 struct Sent: Sendable {
+    let method: String
     let url: String
     let headers: [String: String]
     let body: String
@@ -58,7 +59,10 @@ final class FakeTransport: Transport, @unchecked Sendable {
 
     func send(_ request: Outgoing, completion: @escaping @Sendable (SendResult) -> Void) {
         lock.lock()
-        sent.append(Sent(url: request.url.absoluteString, headers: request.headers, body: String(decoding: request.body, as: UTF8.self)))
+        sent.append(
+            Sent(
+                method: request.method, url: request.url.absoluteString, headers: request.headers,
+                body: String(decoding: request.body, as: UTF8.self)))
         let path = request.url.path
         var result = answers[path] ?? .ok(Data("{}".utf8))
         if path == "/v1/flags", answers[path] == nil {
@@ -145,14 +149,18 @@ func temporaryFolder() -> URL {
 /// A client with a fake transport, console and folder, without the platform hooks.
 func makeClient(
     transport: FakeTransport = FakeTransport(), console: Console = Console(), clock: Clock? = nil,
-    environment: [String: String] = [:]
+    environment: [String: String] = [:], change: (inout Client.Dependencies) -> Void = { _ in }
 ) -> Client {
     var deps = Client.Dependencies()
     deps.transport = transport
     deps.console = console.sink
-    if let clock { deps.now = clock.now }
+    if let clock {
+        deps.now = clock.now
+        deps.ticks = { clock.now().timeIntervalSince1970 * 1000 }
+    }
     deps.environment = environment
     deps.platform = false
+    change(&deps)
     return Client(deps)
 }
 
@@ -177,4 +185,49 @@ func eventually(_ seconds: TimeInterval = 60, _ condition: () -> Bool) -> Bool {
         Thread.sleep(forTimeInterval: 0.02)
     }
     return condition()
+}
+
+/// How the cost of a search is measured (`cost_growth_about`, in `contract/driver_text.json`): the time of the whole text
+/// against the time of a part of it. A slow machine passes, and a quadratic rule does not.
+struct Growth {
+    /// The one of the contract.
+    var part = 4
+    var tries = 5
+    var maxRatio = 8.0
+    /// In milliseconds, for one run: more than this, it hangs.
+    var maxTime = 5000.0
+
+    /// A text in repeated pieces, with a part of its repetitions.
+    static func build(_ pieces: [(String, Int)], part: Int = 1) -> String {
+        pieces.map { String(repeating: $0, count: max(1, $1 / part)) }.joined()
+    }
+
+    /// How many times longer it takes with the whole text. It measures again until it is within the limit.
+    func ratio(_ pieces: [(String, Int)], _ run: (String) -> Void) -> Double {
+        let whole = Growth.build(pieces)
+        let few = Growth.build(pieces, part: part)
+        var ratio = Double.infinity
+        for _ in 0..<tries where ratio > maxRatio {
+            let short = time { run(few) }
+            let long = time { run(whole) }
+            if long > maxTime { return .infinity }
+            ratio = min(ratio, long / short)
+        }
+        return ratio
+    }
+
+    /// The best time of one run, each measure with enough of them for the clock to see.
+    private func time(_ run: () -> Void) -> Double {
+        (0..<tries).map { _ in
+            let start = DispatchTime.now().uptimeNanoseconds
+            var runs = 0.0
+            var spent = 0.0
+            while spent < 1 {
+                run()
+                runs += 1
+                spent = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+            }
+            return spent / runs
+        }.min() ?? .infinity
+    }
 }

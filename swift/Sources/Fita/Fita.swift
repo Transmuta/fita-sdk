@@ -60,20 +60,38 @@ public enum Fita {
         Client.shared.log(.error, message, fields)
     }
 
+    /// A log of what is strange and still works, with the error in the `error` field: its type, message and causes.
+    public static func warn(_ message: String, _ error: Error) {
+        Client.shared.log(.warn, message, ["error": error])
+    }
+
+    /// A log of what failed, with the error in the `error` field: its type, message and causes. It does not open an
+    /// issue in Errors: that is `captureError`.
+    public static func error(_ message: String, _ error: Error) {
+        Client.shared.log(.error, message, ["error": error])
+    }
+
     // MARK: - Errors
 
-    /// Sends a handled error, with the causes (`NSUnderlyingErrorKey`) and the stack of where it was called. Returns
-    /// the event's id, or `nil` if the SDK is not on.
+    /// Sends a handled error, with the causes (`NSUnderlyingErrorKey`), the errors inside it
+    /// (`NSMultipleUnderlyingErrorsKey`), its code and the stack of where it was called. Returns the event's id, or
+    /// `nil` if the SDK is not on or the error is in `ignoreErrors`.
     @discardableResult
-    public static func captureError(_ error: Error, _ fields: [String: Any]? = nil) -> String? {
+    public static func captureError(_ error: Error?, _ fields: [String: Any]? = nil) -> String? {
         Client.shared.captureError(error, fields)
     }
 
     // MARK: - The user and Analytics
 
-    /// Says who the user is. The email arrives masked in Fita; the name never goes.
-    public static func identify(_ id: String, email: String? = nil, company: String? = nil) {
-        Client.shared.identify(id, email: email, company: company)
+    /// Says who the user is. The email arrives masked in Fita; the name never goes. Without an id (nobody signed in),
+    /// it does nothing.
+    ///
+    /// `properties` are what flag rules by property read (`["plan": "pro"]`): a text, a number or a boolean each. Fita
+    /// does not keep them, except the ones in `FitaOptions.keepProperties`.
+    public static func identify(
+        _ id: String?, email: String? = nil, company: String? = nil, properties: [String: Any]? = nil
+    ) {
+        Client.shared.identify(id, email: email, company: company, properties: properties)
     }
 
     /// An event of the app's own (`purchased`, `added_to_cart`). `revenue`, in reais, becomes revenue.
@@ -87,8 +105,8 @@ public enum Fita {
         Client.shared.screen(name)
     }
 
-    /// Releases (or holds again) Analytics, when the app started with `consent = .pending`. Errors and logs always
-    /// go out.
+    /// Releases (or holds again) Analytics and the device traces, when the app started with `consent = .pending`.
+    /// Errors and logs always go out. `false` deletes the device traces not sent yet.
     public static func consent(_ granted: Bool) {
         Client.shared.consent(granted)
     }
@@ -114,7 +132,8 @@ public enum Fita {
     // MARK: - Traces
 
     /// The `traceparent` header for a request to the app's API, if the address is in `tracePropagationTargets`.
-    /// `URLSession` already carries it by itself in requests made with `dataTask`.
+    /// `URLSession` already carries it by itself in requests made with `dataTask`. The `async` methods, the uploads and the
+    /// downloads need it: put it in the `URLRequest`, a new one for each request.
     public static func traceparent(for url: URL) -> String? {
         Client.shared.traceparent(for: url)
     }
@@ -145,11 +164,23 @@ public struct FitaOptions: Sendable {
     public var release: String?
     /// The app's name in the logs and in the errors. By default, the bundle id.
     public var service: String?
-    /// `.pending` holds Analytics until `Fita.consent(true)`. `.granted` by default.
+    /// `.pending` holds Analytics and the device traces until `Fita.consent(true)`. `.granted` by default.
     public var consent: FitaConsent = .granted
     /// The minimum level of the logs sent: `.info` in production, `.debug` elsewhere.
     public var logLevel: FitaLogLevel?
-    /// What to hide besides what never goes out.
+    /// How logs and events are gathered before a request: 1 s, 100 items or 60 KB by default.
+    public var batch = FitaBatch()
+    /// The cap on a loop that logs without stopping: 10,000 logs per 5 s by default. `.off` turns it off.
+    public var burst = FitaBurst()
+    /// Errors that never go to Fita: a text matches when it appears in the message or in `Type: message`, with the same
+    /// case. It applies to the crashes too.
+    public var ignoreErrors: [String] = []
+    /// The same, with regular expressions (`^Timeout after \\d+ ms$`).
+    public var ignoreErrorExpressions: [String] = []
+    /// The names of the user's properties (`identify`) that Fita keeps and shows on their page. None by default: the
+    /// others only decide flags.
+    public var keepProperties: [String] = []
+    /// What to hide besides what is hidden by default.
     public var redact = FitaRedact()
     /// Receives each item and returns it changed, or `nil` not to send it. Redaction runs afterwards.
     public var beforeSend: (@Sendable (FitaItem) -> FitaItem?)?
@@ -157,6 +188,11 @@ public struct FitaOptions: Sendable {
     /// subdomains) or the start of the address (`https://api.shop.example/v1`). Empty by default: without a target,
     /// no request gets the header.
     public var tracePropagationTargets: [String] = []
+    /// The same, with regular expressions over the whole address.
+    public var tracePropagationExpressions: [String] = []
+    /// Lets Fita turn the device traces on (the app's start, the screens until their first drawing and the requests),
+    /// in the project's settings, where they are off by default. `false` keeps them off.
+    public var traces = true
     /// Counts the `UIViewController` screens by itself. On by default.
     public var screens = true
     /// Sends the app's launch (`app.open`) and the startup time. On by default.
@@ -178,11 +214,11 @@ public struct FitaOptions: Sendable {
     public init() {}
 }
 
-/// The consent for Analytics.
+/// The consent for Analytics and the device traces.
 public enum FitaConsent: String, Sendable {
-    /// Analytics goes out, and the device has a saved id.
+    /// Analytics and the device traces go out, and the device has a saved id.
     case granted
-    /// Nothing from Analytics goes out or is kept, until `Fita.consent(true)`.
+    /// Nothing from Analytics or the device traces goes out or is kept, until `Fita.consent(true)`.
     case pending
 }
 
@@ -225,9 +261,11 @@ public struct FitaItem {
         case log
         case error
         case event
+        /// A device trace: `name` and `attributes`.
+        case span
     }
 
-    /// What is going out: a log, an error or an Analytics event.
+    /// What is going out: a log, an error, an Analytics event or a device trace.
     public let kind: Kind
     /// The data as it goes to Fita, before redaction.
     public var data: [String: Any]
@@ -264,6 +302,25 @@ public enum FitaBridge {
     /// the app hang carry.
     public static func scope(userId: String?, flags: [String: String], screen: String?) {
         Client.shared.scope(userId: userId, flags: flags, screen: screen)
+    }
+
+    /// The outer SDK's visit, for the session recording (`FitaReplay`) to be of the same one: on each change, with when it
+    /// started, in ms since 1970. A `nil` visitor, without consent: nothing is recorded, and what was waiting is deleted.
+    @_spi(Fita)
+    public static func visit(visitorId: String?, sessionId: String, startedAt: Double) {
+        Client.shared.visit(visitorId, session: sessionId, startedAt: startedAt)
+    }
+
+    /// An error of the outer SDK's, with the place in the code (`cart.ts:42`), for the recording to mark. It is not sent
+    /// from here.
+    @_spi(Fita)
+    public static func failed(_ message: String, where place: String) {
+        Client.shared.failed(message, where: place)
+    }
+
+    /// Hands the session recording over to what `make` creates. `false` with the SDK off, or when nothing is sent.
+    package static func onReplay(_ make: (any ReplayLink) -> any ReplayListener) -> Bool {
+        Client.shared.onReplay(make)
     }
 
     /// A log that came from another logging system, with its name in `logger`. What the app writes from inside

@@ -23,6 +23,9 @@ final class FitaLogHandlerTests: XCTestCase {
         XCTAssertEqual(FitaLogHandler.level(.critical), .error)
         let plain = FitaLogHandler.plain(.dictionary(["a": .array([.string("x"), .stringConvertible(7)])]))
         XCTAssertEqual(JSON.from(plain).text, #"{"a":["x","7"]}"#)
+        let error = NSError(domain: "Card", code: 3, userInfo: [NSLocalizedDescriptionKey: "refused", "request": "must-not-leak"])
+        let logged = JSON.from(FitaLogHandler.plain(.stringConvertible(error)))
+        XCTAssertEqual(logged.text, #"{"type":"Card 3","message":"refused","code":3}"#)
     }
 
     func testSendsThroughFita() async throws {

@@ -11,12 +11,14 @@ struct Capture {
     /// `nil` with `captureCrashes` off.
     let crash: CrashStore?
     let now: @Sendable () -> Date
+    /// Hears each error on its way to Fita, as it goes.
+    private let failed: @Sendable (JSON) -> Void
     /// The process's images, read on the first error: reading all of them costs, and they hardly change.
     private let images = Locked<[ErrorReport.Image]?>(nil)
 
     init(
         config: Config, device: Device, scope: Locked<Scope>, disk: Disk, outbox: Outbox, crash: CrashStore?,
-        now: @escaping @Sendable () -> Date
+        now: @escaping @Sendable () -> Date, failed: @escaping @Sendable (JSON) -> Void
     ) {
         self.config = config
         self.device = device
@@ -25,13 +27,18 @@ struct Capture {
         self.outbox = outbox
         self.crash = crash
         self.now = now
+        self.failed = failed
     }
 
-    /// The handled error, with the causes and the stack of where it was called. The id, or `nil` if `beforeSend` held it.
-    func error(_ error: Error, _ fields: [String: Any]?, stack: [UInt]) -> String? {
+    /// The handled error, with the causes and the stack of where it was called. The id, or `nil` if
+    /// `ignoreErrors` or `beforeSend` held it.
+    func error(_ error: Error?, _ fields: [String: Any]?, stack: [UInt]) -> String? {
         let images = loadedImages()
         let values = ErrorReport.values(error, addresses: stack, images: images, handled: true, mechanism: "generic")
-        return put(values, extra: fields.map(JSON.from) ?? .object([]), images: images, stack: stack)
+        var extra = fields.map(JSON.from) ?? .object([])
+        // a field of the app's with the same name wins
+        for (name, value) in error.map(ErrorReport.allDetails) ?? [] where extra[name] == nil { extra = extra.setting(name, value) }
+        return put(values, extra: extra, images: images, stack: stack)
     }
 
     /// The app stuck for more than 2 s, which the watchdog saw.
@@ -53,12 +60,19 @@ struct Capture {
     }
 
     private func put(_ values: [JSON], extra: JSON, images: [ErrorReport.Image], stack: [UInt]) -> String? {
+        if config.ignored.match(values) { return nil }
         let id = ErrorReport.eventId()
         let event = ErrorReport.event(
             id: id, time: now().timeIntervalSince1970, level: "error", values: values,
             scope: scope.withLock { $0.report(config, device) }, extra: extra, sdk: Client.sdk, images: images, stack: stack
         )
-        return outbox.put(.error, event, priority: 3, body: { envelope($0, id: id) }) ? id : nil
+        var sent: JSON?
+        let isKept = outbox.put(.error, event, priority: 3) { ready in
+            sent = ready
+            return envelope(ready, id: id)
+        }
+        if let sent { failed(sent) }
+        return isKept ? id : nil
     }
 
     private func envelope(_ ready: JSON, id: String) -> String {
@@ -77,7 +91,9 @@ struct Capture {
     /// stays where it is. It may be sent twice, with the same id, and it is not lost.
     func sendPreviousCrash() -> Bool {
         guard let crash, let id = crash.pendingId() else { return true }
-        if crash.beginAttempt(), !outbox.lanes.errors.contains(id), let event = crash.event(id: id, sdk: Client.sdk, now: now()) {
+        if crash.beginAttempt(), !outbox.lanes.errors.contains(id), let event = crash.event(id: id, sdk: Client.sdk, now: now()),
+            !config.ignored.match(event["exception"]?["values"]?.array)
+        {
             guard outbox.store(.error, event, priority: 3, body: { envelope($0, id: id) }) else { return false }
         }
         crash.discard()

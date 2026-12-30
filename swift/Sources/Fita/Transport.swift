@@ -5,9 +5,10 @@ import FoundationNetworking
 
 /// A request to Fita.
 struct Outgoing: Sendable {
+    var method = "POST"
     let url: URL
-    let headers: [String: String]
-    let body: Data
+    var headers: [String: String]
+    var body: Data
 }
 
 /// What to do after a send: it worked, try again (network, 408, 429, 5xx, with `Retry-After` when it comes)
@@ -29,7 +30,19 @@ protocol Transport: Sendable {
 /// key does not go to another address) and with a timeout of 10 s.
 final class URLSessionTransport: NSObject, Transport, URLSessionTaskDelegate, @unchecked Sendable {
     private let timeout: TimeInterval
-    private lazy var session: URLSession = {
+    private let created = Locked<URLSession?>(nil)
+
+    /// Built on the first request, by whichever queue gets here first.
+    private var session: URLSession {
+        created.withLock { session in
+            if let session { return session }
+            let new = build()
+            session = new
+            return new
+        }
+    }
+
+    private func build() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -37,11 +50,12 @@ final class URLSessionTransport: NSObject, Transport, URLSessionTaskDelegate, @u
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout * 3
-        configuration.httpMaximumConnectionsPerHost = 2
+        // the errors go up to 4 at once, and must not hold the logs, the events, the flags and the traces
+        configuration.httpMaximumConnectionsPerHost = Lane.errorsAtOnce + 4
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         return URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
-    }()
+    }
 
     init(timeout: TimeInterval = 10) {
         self.timeout = timeout
@@ -49,10 +63,10 @@ final class URLSessionTransport: NSObject, Transport, URLSessionTaskDelegate, @u
 
     func send(_ request: Outgoing, completion: @escaping @Sendable (SendResult) -> Void) {
         var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-        urlRequest.httpMethod = "POST"
+        urlRequest.httpMethod = request.method
         urlRequest.httpShouldHandleCookies = false
         for (name, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
-        urlRequest.httpBody = request.body
+        if !request.body.isEmpty { urlRequest.httpBody = request.body }
         let task = session.dataTask(with: urlRequest) { data, response, error in
             completion(URLSessionTransport.result(data: data, response: response, error: error))
         }

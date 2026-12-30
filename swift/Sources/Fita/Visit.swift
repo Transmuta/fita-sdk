@@ -11,6 +11,7 @@ struct Visit {
     let disk: Disk
     let now: @Sendable () -> Date
     private let file: URL
+    private let listener = Locked<(@Sendable () -> Void)?>(nil)
 
     init(config: Config, scope: Locked<Scope>, disk: Disk, now: @escaping @Sendable () -> Date) {
         self.scope = scope
@@ -27,7 +28,8 @@ struct Visit {
         scope.withLock { scope in
             if let visitor = saved?["visitor"]?.string, Ids.isRandom(visitor) { scope.visitorId = visitor }
             if let session = saved?["session"]?.string, let last = saved?["last"]?.number,
-                now.timeIntervalSince1970 - last <= Visit.idle
+                // one from the future (the clock moved back) would never end
+                (0...Visit.idle).contains(now.timeIntervalSince1970 - last)
             {
                 scope.sessionId = session
                 scope.sessionStarted = Date(timeIntervalSince1970: saved?["started"]?.number ?? now.timeIntervalSince1970)
@@ -54,17 +56,23 @@ struct Visit {
         if let state { disk.write(state, to: file) }
     }
 
+    /// Hears that another visit began.
+    func onNew(_ began: @escaping @Sendable () -> Void) {
+        listener.withLock { $0 = began }
+    }
+
     /// One more activity of the user.
     func touch() {
         let now = now()
-        scope.withLock { scope in
-            if now.timeIntervalSince(scope.lastActivity) > Visit.idle {
-                scope.sessionId = Ids.random()
-                scope.sessionStarted = now
-            }
-            scope.lastActivity = now
+        let isNew = scope.withLock { scope in
+            defer { scope.lastActivity = now }
+            guard now.timeIntervalSince(scope.lastActivity) > Visit.idle else { return false }
+            scope.sessionId = Ids.random()
+            scope.sessionStarted = now
+            return true
         }
         save()
+        if isNew { listener.withLock { $0 }?() }
     }
 
     func forget() {
