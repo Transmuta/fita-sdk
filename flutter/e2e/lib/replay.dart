@@ -497,7 +497,8 @@ class ReplaySteps {
     _screen('turning');
     for (final way in [DeviceOrientation.landscapeLeft, DeviceOrientation.portraitUp]) {
       await SystemChrome.setPreferredOrientations([way]);
-      await Future<void>.delayed(const Duration(seconds: 3));
+      // on iOS, past the longest the SDK waits between two pictures
+      await Future<void>.delayed(_isIOS ? _look : const Duration(seconds: 3));
     }
     _over('turning');
   }
