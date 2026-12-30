@@ -746,10 +746,15 @@ class ReplaySteps {
     for (final name in ['scrolling', 'animating', 'changing', 'turning', 'shown-moving']) {
       final all = pictures[name] ?? const [];
       final from = name == 'shown-moving' ? 0.35 : 0.0;
-      final worst = all.fold(0, (n, p) => max(n, p.thin(from, 1)));
-      for (final p in all.where((p) => p.thin(from, 1) == worst).take(1)) {
+      var worst = -1;
+      for (final p in all) {
+        final columns = p.columns(from, 1);
+        // the straight edge of a page that slides is all in one column; what is written is in many
+        final strokes = columns.values.where((of) => of < 30).fold(0, (n, of) => n + of);
+        if (strokes <= worst) continue;
+        worst = strokes;
         await _keep('$name-worst', await p.image());
-        _say('strokes of the worst of $name, by column: ${p.columns(from, 1)}');
+        _say('strokes of a picture of $name, by column: $columns');
       }
       _expect(
         '$name: ${all.length} pictures, none with strokes (the worst has $worst)',
