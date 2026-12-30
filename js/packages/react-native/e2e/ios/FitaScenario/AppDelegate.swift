@@ -37,6 +37,8 @@ private enum Finger {
       touch.step = phase
       window.sendEvent(FakeEvent(touch))
     }
+    // for the test to know that it was made
+    UserDefaults.standard.set(said, forKey: "touched")
   }
 
   /// iOS would not know what to do with an event it did not make: under the SDK's hook, nobody gets it.

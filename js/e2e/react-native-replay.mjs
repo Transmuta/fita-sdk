@@ -52,13 +52,15 @@ async function look({ name, at, taps }) {
 
 /** One line of what the app says. `true` for the last one. */
 function hear(line) {
-	const [, what, json] = /(FITA_LOOK|FITA_LEFT|FITA_E2E) (.*)$/.exec(line.trimEnd()) ?? [];
+	const [, what, json] =
+		/(FITA_LOOK|FITA_LEFT|FITA_LOST|FITA_E2E) (.*)$/.exec(line.trimEnd()) ?? [];
 	if (what === 'FITA_LOOK')
 		look(JSON.parse(json)).catch((e) => check(`the screen could be looked at: ${e}`, false));
 	if (what === 'FITA_LEFT') {
 		const { name, at } = JSON.parse(json);
 		if (screens.has(name)) screens.get(name).to = at;
 	}
+	if (what === 'FITA_LOST') console.log(`  the app did not touch itself: ${json}`);
 	if (what === 'FITA_E2E') result = JSON.parse(json);
 	return what === 'FITA_E2E';
 }

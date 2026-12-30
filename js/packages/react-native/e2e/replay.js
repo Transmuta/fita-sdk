@@ -418,10 +418,13 @@ async function say(what, data) {
 }
 
 /** Nothing outside touches the simulator: AppDelegate.swift does it, where this setting says. */
-async function touch(taps) {
+async function touch(name, taps) {
 	for (const [x, y] of taps) {
-		Settings.set({ touch: `${x} ${y} ${Date.now()}` });
-		await wait(200);
+		const said = `${x} ${y} ${Date.now()}`;
+		Settings.set({ touch: said });
+		for (let i = 0; i < 20 && Settings.get('touched') !== said; i++) await wait(100);
+		if (Settings.get('touched') !== said)
+			await say('FITA_LOST', { name, said, touched: Settings.get('touched') });
 	}
 }
 
@@ -437,7 +440,7 @@ export async function replay(check) {
 		const left = wait(LOOK_MS);
 		if (isIos) {
 			await wait(5000);
-			await touch(taps);
+			await touch(name, taps);
 		}
 		await left;
 		await say('FITA_LEFT', { name, at: Date.now() });

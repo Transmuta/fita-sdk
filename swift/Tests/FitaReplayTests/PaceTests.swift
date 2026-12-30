@@ -57,6 +57,18 @@ final class PaceTests: XCTestCase {
         XCTAssertFalse(heavy.isLight)
     }
 
+    func testAHiccupDoesNotLoseTheTouchesAfterIt() {
+        let pace = Pace()
+        run(pace, 5, main: 3, work: 20)
+        for _ in 0..<2 { pace.took(main: 5000, work: 20, other: 0, at: 60_000) }
+        XCTAssertTrue(pace.isLight)
+        // three of the last five are no hiccup
+        pace.took(main: 50, work: 20, other: 0, at: 60_000)
+        XCTAssertFalse(pace.isLight)
+        run(pace, 3, main: 3, work: 20, from: 90_000)
+        XCTAssertTrue(pace.isLight)
+    }
+
     func testTheFirstPictureAndAHiccupSayLittle() {
         let cold = Pace()
         cold.took(main: 300, work: 900, other: 0, at: 0)

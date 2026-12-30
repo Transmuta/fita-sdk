@@ -21,6 +21,7 @@ const _enough = 5;
 class Pace {
   double _main = 0;
   double _work = 0;
+  final List<double> _lately = []; // of the thread that draws the app, the last ones
   int _pictures = 0;
   int _over = 0; // in a row
   bool _isCalm = false;
@@ -32,9 +33,16 @@ class Pace {
   void took(double onMain, double onWork) {
     if (_pictures++ == 0) return; // the first one also pays for loading the code
     final part = _pictures < _enough ? 1.0 / (_pictures - 1) : 0.2;
-    _main += (onMain - _main) * part;
-    _work += (onWork - _work) * part;
+    // the thread may have waited for something else: however long, one alone does not take the mean past the limit
+    _main += (min(onMain, _mainLimit * 2) - _main) * part;
+    _work += (min(onWork, _workLimit * 2) - _work) * part;
+    _remember(onMain);
     _over = _main > _mainLimit || _work > _workLimit ? _over + 1 : 0;
+  }
+
+  void _remember(double onMain) {
+    _lately.add(onMain);
+    if (_lately.length > _enough) _lately.removeAt(0);
   }
 
   /// What was done besides: [onMain], on the thread that draws the app, and [other], anywhere else.
@@ -58,8 +66,12 @@ class Pace {
   /// Whether it is too much for this device, even at the slowest. One hiccup is not: it takes several in a row.
   bool get isOver => _over >= _enough;
 
-  /// Whether one more look at the tree, for a touch, is still cheap.
-  bool get isLight => _main * _mainShare <= _usual * 2;
+  /// Whether one more look at the tree, for a touch, is still cheap. By the middle one of the last pictures: a hiccup does
+  /// not lose the touches after it.
+  bool get isLight {
+    final lately = [..._lately]..sort();
+    return lately.isEmpty || lately[lately.length ~/ 2] * _mainShare <= _usual * 2;
+  }
 }
 
 // of one core, 40 ms in each second; of the thread that draws the app, 4 ms of them
@@ -113,6 +125,7 @@ class Budget extends Pace {
     // however long, one alone does not take the mean past the limit
     _main += (min(onMain, mainLimit * 2) - _main) * part;
     _work += (min(all, limit * 2) - _work) * part;
+    _remember(onMain);
     _over = _main > mainLimit || _work > limit ? _over + 1 : 0;
   }
 

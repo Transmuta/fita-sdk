@@ -208,9 +208,33 @@ void main() {
       expect(hiccup.isOver, isFalse);
       took(hiccup, 1, 3, 20);
     }
+    // however long
+    took(hiccup, 1, 5000, 9000);
+    for (var i = 0; i < 6; i++) {
+      expect(hiccup.isOver, isFalse);
+      took(hiccup, 1, 3, 20);
+    }
     final work = Pace();
     took(work, 9, 1, 300);
     expect(work.isOver, isTrue);
+  });
+
+  test('a hiccup does not lose the touches after it', () {
+    for (final p in [Pace(), Budget(() => 0)]) {
+      void took(int times, double main) {
+        for (var i = 0; i < times; i++) {
+          p.took(main, 20);
+        }
+      }
+
+      took(5, 3);
+      took(2, 5000);
+      expect(p.isLight, isTrue);
+      took(1, 50); // three of the last five are no hiccup
+      expect(p.isLight, isFalse);
+      took(3, 3);
+      expect(p.isLight, isTrue);
+    }
   });
 
   group('a budget', () {

@@ -106,6 +106,11 @@ require("node:http").createServer((req, res) => {
 }).listen(Number(port), "127.0.0.1");' "$shop" "$out" &
 shop_pid=$!
 trap 'kill "$shop_pid" 2>/dev/null || true' EXIT
+# on a loaded machine, Node takes longer to start than the app to answer
+for _ in $(seq 1 120); do
+	if curl -s -o /dev/null "http://127.0.0.1:$shop/"; then break; fi
+	sleep 0.5
+done
 
 if [ "$1" = starts ]; then
 	fail=0

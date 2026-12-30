@@ -37,6 +37,8 @@ final class Pace: Sendable {
         /// Of one picture, in the mean.
         var wholeMean = 0.0
         var mainMean = 0.0
+        /// Of the main thread, the last ones.
+        var lately: [Double] = []
         var pictures = 0
         /// In a row.
         var over = 0
@@ -64,6 +66,7 @@ final class Pace: Sendable {
                 let mainLimit = Pace.slowest / Pace.mainShare
                 let limit = Pace.slowest / Pace.share
                 // however long, one alone does not take the mean past the limit
+                state.lately = state.lately.suffix(Pace.enough - 1) + [main]
                 state.mainMean += (min(main, mainLimit * 2) - state.mainMean) * part
                 state.wholeMean += (min(main + work + other, limit * 2) - state.wholeMean) * part
                 state.over = state.mainMean > mainLimit || state.wholeMean > limit ? state.over + 1 : 0
@@ -100,6 +103,12 @@ final class Pace: Sendable {
     /// Is it too much for this device, even at the slowest? One hiccup is not: it takes several pictures in a row.
     var isOver: Bool { state.withLock { $0.over >= Pace.enough } }
 
-    /// Is one more look at the screen, for a touch, still cheap?
-    var isLight: Bool { state.withLock { $0.mainMean * Pace.mainShare <= Pace.usual * 2 } }
+    /// Is one more look at the screen, for a touch, still cheap? By the middle one of the last pictures: a hiccup does not
+    /// lose the touches after it.
+    var isLight: Bool {
+        state.withLock { state in
+            let lately = state.lately.sorted()
+            return lately.isEmpty || lately[lately.count / 2] * Pace.mainShare <= Pace.usual * 2
+        }
+    }
 }
