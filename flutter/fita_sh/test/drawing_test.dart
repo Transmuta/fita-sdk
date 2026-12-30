@@ -1,6 +1,7 @@
 // The time of a screen, with a real `Navigator` and real frames; only what Flutter's engine reports of each one
 // (`FrameTiming`) comes from the test.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -320,7 +321,7 @@ void main() {
 
   testWidgets('two in a row, before anything is drawn, are one wait', (tester) async {
     final engine = await open(tester);
-    navigator.currentState!.pushNamed('/splash');
+    unawaited(navigator.currentState!.pushNamed('/splash'));
     clock += const Duration(milliseconds: 40);
     await go(engine, (it) => it.pushReplacementNamed('/feed'), ms: 60);
     engine.report();
@@ -337,7 +338,7 @@ void main() {
 
   testWidgets('a page without a name is not measured, nor the one it covered before it was drawn', (tester) async {
     final engine = await open(tester);
-    navigator.currentState!.pushNamed('/checkout');
+    unawaited(navigator.currentState!.pushNamed('/checkout'));
     await go(engine, (it) => it.push(page(const RouteSettings())));
     engine.report();
     expect(await screens(tester), isEmpty);
@@ -345,7 +346,7 @@ void main() {
 
   testWidgets('a frame that never reached the screen has no end', (tester) async {
     final engine = await open(tester);
-    navigator.currentState!.pushNamed('/checkout');
+    unawaited(navigator.currentState!.pushNamed('/checkout'));
     await engine.frame();
     await engine.frame(isDropped: true);
     await engine.frame();
@@ -356,7 +357,7 @@ void main() {
 
   testWidgets('nor does one the engine does not number', (tester) async {
     final engine = await open(tester);
-    navigator.currentState!.pushNamed('/checkout');
+    unawaited(navigator.currentState!.pushNamed('/checkout'));
     Drawing.frameNumber = () => -1;
     await tester.pump();
     await tester.pump();
@@ -366,7 +367,7 @@ void main() {
 
   testWidgets('nor when the app left the screen in the middle, nor past 10 s', (tester) async {
     final engine = await open(tester);
-    navigator.currentState!.pushNamed('/left');
+    unawaited(navigator.currentState!.pushNamed('/left'));
     for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
@@ -397,7 +398,7 @@ void main() {
         onGenerateRoute: (settings) => MaterialPageRoute<void>(settings: settings, builder: (_) => hero('b')),
       ),
     );
-    navigator.currentState!.pushNamed('/photo');
+    unawaited(navigator.currentState!.pushNamed('/photo'));
     clock += const Duration(milliseconds: 100);
     await engine.frame();
     clock += const Duration(milliseconds: 16);
@@ -621,7 +622,7 @@ void main() {
         onGenerateRoute: page,
       ),
     );
-    navigator.currentState!.pushNamed('/checkout');
+    unawaited(navigator.currentState!.pushNamed('/checkout'));
     await engine.frame();
     navigator.currentState!.pop();
     await engine.frame();
