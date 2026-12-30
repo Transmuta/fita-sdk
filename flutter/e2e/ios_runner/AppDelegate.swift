@@ -2,8 +2,9 @@
 // the host and the run come in the environment (simctl passes SIMCTL_CHILD_FITA_E2E_*) and go to Dart's main. Dart
 // returns the result through the `scenario` channel, and it goes to the console, where the script reads it.
 // "files" says what the SDKs kept in the app's folder (the Dart error, in Caches/sh.fita.flutter/errors, and the
-// one from the iOS part, in Caches/sh.fita/crash), now and at launch, before the SDKs turn on. "crashNative" raises
-// an NSException on the main thread, unhandled.
+// one from the iOS part, in Caches/sh.fita/crash), now and at launch, before the SDKs turn on. "span" writes the name
+// of a device trace to the console. "folder" is where the recording's pictures go, for flutter/scripts/replay-ios.sh to
+// fetch, and the view "secret" is one of UIKit's with a text in it. "crashNative" raises an NSException on the main thread, unhandled.
 import Flutter
 import UIKit
 
@@ -24,8 +25,21 @@ import UIKit
         let channel = FlutterMethodChannel(name: "scenario", binaryMessenger: engine.binaryMessenger)
         channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
         GeneratedPluginRegistrant.register(with: engine)
+        engine.registrar(forPlugin: "Secret")?.register(SecretFactory(), withId: "secret")
         let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+        if environment["FITA_E2E_NATIVE"] == "1" {
+            // an app with a native screen first, and Flutter 3 s later
+            let native = UIViewController()
+            let label = UILabel(frame: window.bounds)
+            label.text = "native screen"
+            native.view.addSubview(label)
+            window.rootViewController = native
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [engine] in
+                window.rootViewController = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+            }
+        } else {
+            window.rootViewController = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+        }
         window.makeKeyAndVisible()
         self.window = window
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
@@ -40,6 +54,14 @@ import UIKit
             print("FITA_E2E_END \(arguments["ok"] as? Bool == true ? "ok" : "failed")")
             fflush(stdout)
             result(nil)
+        case "span":
+            print("FITA_SPAN \(call.arguments as? String ?? "")")
+            fflush(stdout)
+            result(nil)
+        case "folder":
+            let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("replay")
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            result(folder.path)
         case "files":
             var files: [String: Any] = Self.saved()
             files["atOpen"] = atOpen
@@ -69,4 +91,29 @@ import UIKit
             (try? Data(contentsOf: folder.appendingPathComponent(name))).map { String(decoding: $0, as: UTF8.self) }
         }.joined(separator: "\n")
     }
+}
+
+/// A view of UIKit's inside Flutter, with the text it is given: the recording has to cover it whole.
+private final class SecretFactory: NSObject, FlutterPlatformViewFactory {
+    func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+        SecretView(frame, args as? String ?? "")
+    }
+
+    func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+        FlutterStandardMessageCodec.sharedInstance()
+    }
+}
+
+private final class SecretView: NSObject, FlutterPlatformView {
+    private let label: UILabel
+
+    init(_ frame: CGRect, _ text: String) {
+        label = UILabel(frame: frame)
+        label.text = text
+        label.font = .systemFont(ofSize: 32)
+        label.textColor = .black
+        label.backgroundColor = .white
+    }
+
+    func view() -> UIView { label }
 }

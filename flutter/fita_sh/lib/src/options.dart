@@ -9,32 +9,64 @@ enum FitaConsent {
 
 /// What else to hide, and what to release.
 ///
-/// Passwords, tokens, keys, `authorization` and cookies never leave the app, with no option that releases them.
-/// CPF, CNPJ and cards are hidden by default: [allow] releases an exact field name, and `patterns: false` turns
-/// off the search by format in the text.
+/// Passwords, tokens, keys, `authorization` and cookies are hidden, and so are CPF, CNPJ and cards; `true`, `false`
+/// and a count of tokens stay. [allow] releases an exact field name, and `patterns: false` turns off the search for
+/// documents by format in the text. `Bearer …` and a JWT never leave the app.
 class FitaRedact {
   /// The default, with what else to hide and what to release.
   const FitaRedact({this.fields = const [], this.expressions = const [], this.allow = const [], this.patterns = true});
 
-  /// Hides the fields whose name contains one of these (ignoring case, hyphens and underscores).
+  /// Hides the fields whose name contains one of these (ignoring case, hyphens and underscores), whatever the value.
   final List<String> fields;
 
   /// Hides the fields whose name matches one of these expressions.
   final List<RegExp> expressions;
 
-  /// Releases an exact name among the ones hidden by default (CPF, card…). Credentials cannot be released.
+  /// Releases an exact name, a credential's included: the value goes to Fita in the clear, and the SDK warns.
   final List<String> allow;
 
   /// `false` turns off the search for CPF, CNPJ and cards in the text.
   final bool patterns;
 }
 
-/// An item to send, as `beforeSend` receives it: the kind (`log`, `error` or `event`) and the data in JSON.
+/// How logs and events are gathered before they go: whichever comes first sends them. The defaults of [maxItems] and
+/// [maxBytes] are also their maximum.
+class FitaBatch {
+  /// The default is every second, or 100 items, or 60 KB.
+  const FitaBatch({this.interval = const Duration(seconds: 1), this.maxItems = 100, this.maxBytes = 60 * 1024});
+
+  /// How often to send: from 0.1 s to 60 s.
+  final Duration interval;
+
+  /// The most items in a request.
+  final int maxItems;
+
+  /// The most bytes in a request.
+  final int maxBytes;
+}
+
+/// The cap on a loop that logs without stopping: what goes over is dropped, and one log says how many were. Warnings
+/// and errors count apart.
+class FitaBurst {
+  /// The default is 10,000 logs per 5 s.
+  const FitaBurst({this.max = 10000, this.period = const Duration(seconds: 5)});
+
+  /// No cap.
+  static const off = FitaBurst(max: 0);
+
+  /// The most logs in a [period].
+  final int max;
+
+  /// How long the count lasts.
+  final Duration period;
+}
+
+/// An item to send, as `beforeSend` receives it: the kind (`log`, `error`, `event` or `span`) and the data in JSON.
 class FitaItem {
   /// An item to send.
   FitaItem(this.kind, this.data);
 
-  /// `log`, `error` ou `event`.
+  /// `log`, `error`, `event` or `span`.
   final String kind;
 
   /// The data, which `beforeSend` can change.
@@ -56,7 +88,12 @@ class FitaOptions {
     this.consent = FitaConsent.granted,
     this.redact = const FitaRedact(),
     this.beforeSend,
+    this.keepProperties = const [],
+    this.ignoreErrors = const [],
+    this.burst = const FitaBurst(),
+    this.batch = const FitaBatch(),
     this.tracePropagationTargets = const [],
+    this.traces = true,
     this.captureErrors = true,
     this.capturePrint = true,
     this.nativeCrashes = true,
@@ -84,20 +121,40 @@ class FitaOptions {
   /// [FitaConsent.pending] holds Analytics until `Fita.consent(true)`.
   final FitaConsent consent;
 
-  /// What to hide besides what never goes out.
+  /// What else to hide, and what to release.
   final FitaRedact redact;
 
   /// Receives each item and returns it changed, or `null` not to send it. Redaction runs afterwards.
   final FitaItem? Function(FitaItem item)? beforeSend;
 
+  /// The user's properties (`Fita.identify(id, properties: …)`) that Fita keeps, shown on the person's page and
+  /// usable in cohorts. The others only decide flags. None by default.
+  final List<String> keepProperties;
+
+  /// Errors that never go to Fita, by a text or a [RegExp] found in the message or in `Type: message`. In an
+  /// obfuscated app the type's name changes: there, use the message.
+  final List<Pattern> ignoreErrors;
+
+  /// The cap on a loop that logs without stopping. [FitaBurst.off] turns it off.
+  final FitaBurst burst;
+
+  /// How logs and events are gathered before they go. Errors go right away.
+  final FitaBatch batch;
+
   /// Where the `traceparent` goes: the host of the app's API (`api.shop.example`, which also applies to the
-  /// subdomains) or the start of the address (`https://api.shop.example/v1`). Empty by default.
-  final List<String> tracePropagationTargets;
+  /// subdomains), the start of the address (`https://api.shop.example/v1`) or a [RegExp]. Empty by default.
+  final List<Pattern> tracePropagationTargets;
+
+  /// `false` never sends the device's traces: how the app started, the screens until their first drawing, and the
+  /// requests of `Fita.request`. With `true`, how many go is chosen in the project's settings, in Fita: none, until
+  /// someone turns them on. They count as traces in the plan.
+  final bool traces;
 
   /// The error nobody handled (`FlutterError.onError` and `PlatformDispatcher.onError`).
   final bool captureErrors;
 
-  /// `print` and `debugPrint` become logs (only with `appRunner`, which runs the app in the SDK's zone).
+  /// `print` and `debugPrint` become logs (only with `appRunner`, which runs the app in the SDK's zone). A line
+  /// printed as JSON becomes a log with its own level and fields.
   final bool capturePrint;
 
   /// Crashes in the native part of the app (Java on Android, signals and exceptions on iOS), through the Android

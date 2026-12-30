@@ -6,7 +6,11 @@
 // (`Policy.isSecretName`). The rule is the one in `contract/redact.json`, in `objects_about`. It is a single pass,
 // forward, without a regular expression: the cost is linear on a text that comes from outside.
 
-import 'redact.dart' show Policy, redacted;
+import 'policy.dart';
+import 'redact.dart' show redacted;
+
+/// What ends a bare value that comes after more than its name.
+const _phrase = ',}])\r\n';
 
 const _space = 0x20;
 const _backslash = 0x5c;
@@ -19,8 +23,47 @@ const _comma = 0x2c;
 const _colon = 0x3a;
 const _equals = 0x3d;
 
-/// The [text] with the value of each field with a secret name, according to the [policy], hidden.
-String hideObjects(String text, Policy policy) => _ObjectText(text, policy)._hide();
+/// The [text] with the value of each field with a secret name, according to the [policy], hidden, or with what
+/// [cover] says in the place of the whole value, quotes included.
+String hideObjects(String text, Policy policy, [String Function(String value)? cover]) =>
+    _ObjectText(text, policy)._hide(cover);
+
+/// Where the value of a field that starts at [start] ends, whatever it is: quoted, a list, an object or bare.
+int endOfValue(String text, int start) {
+  final end = _ObjectText(text, Policy())._endOf((start: start, stop: _phrase), quoteAt(text, start));
+  return end < 0 ? text.length : end;
+}
+
+/// After the quote that closes the one at [quote], which has backslashes before it from [start] on, or -1.
+int closingQuote(String text, int start, int quote) => _ObjectText(text, Policy())._closingQuote(start, quote);
+
+/// After what closes the list or the object that opens at [start], or the end of the text.
+int endOfGroup(String text, int start) => _ObjectText(text, Policy())._closingBracket(start);
+
+/// What is not ASCII and may be part of a word, for the inside of a `[…]`: everything but the spaces of [isSpace].
+const wide =
+    r'\u0080-\u0084\u0086-\u009f\u00a1-\u167f\u1681-\u1fff\u200b-\u2027\u202a-\u202e\u2030-\u205e\u2060-\u2fff'
+    r'\u3001-\ufefe\uff00-\uffff';
+
+/// The color of a terminal, also written out (`\\u001b[32m`), which a logger puts around a word.
+const color = r'(?:\x1b|\\u001b|\\x1b|\\e|\\033)\[[\d;]{0,20}m';
+
+/// Whether [c] is a space inside a line (`spaces`, in `contract/redact.json`): each language has an idea of its own.
+bool isSpace(int c) =>
+    c == _space ||
+    c == 0x09 ||
+    c == 0x0b ||
+    c == 0x0c ||
+    c == 0x85 ||
+    c == 0xa0 ||
+    c == 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c == 0x2028 ||
+    c == 0x2029 ||
+    c == 0x202f ||
+    c == 0x205f ||
+    c == 0x3000 ||
+    c == 0xfeff;
 
 /// Where the quote that starts at [i] is, after the backslashes of a JSON inside another, or -1.
 int quoteAt(String text, int i) {
@@ -28,9 +71,34 @@ int quoteAt(String text, int i) {
   return at < text.length && _isQuote(text.codeUnitAt(at)) ? at : -1;
 }
 
+final _number = RegExp(r'^-?[0-9]+(?:\.[0-9]+)?$');
+
+/// What a value written without quotes is: `true` and `false` (`True`, in Python), a number, or the text itself. What
+/// comes after it in a sentence or closes the object (`500,`, `500}`) is not part of it.
+Object bareValue(String text) {
+  var end = text.length;
+  while (end > 0 && ',;)}]'.contains(text[end - 1])) {
+    end--;
+  }
+  final value = text.substring(0, end);
+  if (value.length <= 5) {
+    final word = value.toLowerCase();
+    if (word == 'true' || word == 'false') return word == 'true';
+  }
+  return _number.hasMatch(value) ? num.parse(value) : text;
+}
+
 int _skip(String text, int i, int char) {
   var at = i;
   while (at < text.length && text.codeUnitAt(at) == char) {
+    at++;
+  }
+  return at;
+}
+
+int _skipSpaces(String text, int i) {
+  var at = i;
+  while (at < text.length && isSpace(text.codeUnitAt(at))) {
     at++;
   }
   return at;
@@ -54,7 +122,7 @@ class _ObjectText {
   final String _text;
   final Policy _policy;
 
-  String _hide() {
+  String _hide(String Function(String value)? cover) {
     final out = StringBuffer();
     var from = 0;
     var i = 0;
@@ -67,6 +135,7 @@ class _ObjectText {
       while (i < _text.length && _isName(_text.codeUnitAt(i))) {
         i++;
       }
+      final nameEnd = i;
       final value = _valueOf(start, i);
       // the name last: it is what costs the most, and almost no word in a text is a field
       if (value == null || !_policy.isSecretName(_text.substring(start, i))) continue;
@@ -74,13 +143,18 @@ class _ObjectText {
       final mark = quote < 0 ? '' : _text.substring(value.start, quote + 1);
       final end = _endOf(value, quote);
       if (end == value.start) continue;
+      if (quote < 0 && !_opens(value.start) && !_isSecretValue(start, nameEnd, value.start, end)) continue;
+      out.write(_text.substring(from, value.start));
+      from = i = end > 0 ? end : _text.length;
+      if (cover != null) {
+        out.write(cover(_text.substring(value.start, from)));
+        continue;
+      }
       out
-        ..write(_text.substring(from, value.start))
         ..write(mark)
         ..write(redacted);
       // without the closing quote, the text was cut in the middle of the value
       if (end > 0) out.write(mark);
-      from = i = end > 0 ? end : _text.length;
     }
     return from == 0 ? _text : (out..write(_text.substring(from))).toString();
   }
@@ -92,7 +166,7 @@ class _ObjectText {
     final quote = quoteAt(_text, end);
     final quoted = quote >= 0 && before == _text.codeUnitAt(quote);
     final bracket = before == _openBracket && _is(end, _closeBracket); // PHP's [name] =>
-    var at = _skip(_text, quoted ? quote + 1 : (bracket ? end + 1 : end), _space);
+    var at = _skipSpaces(_text, quoted ? quote + 1 : (bracket ? end + 1 : end));
     final colon = _is(at, _colon);
     if (_text.startsWith('=>', at)) {
       at += 2;
@@ -103,19 +177,26 @@ class _ObjectText {
     }
     // `Token::new` is a name in code, and `token == x`, a comparison
     if (_is(at, _colon) || _is(at, _equals)) return null;
-    final value = _skip(_text, at, _space);
+    final value = _skipSpaces(_text, at);
     if (value == _text.length) return null;
     if (bracket) return (start: value, stop: '\r\n');
     // `name:value` with no space is how Go writes a map; `name://`, an address
-    final glued = colon && value == at && !_text.startsWith('//', value);
+    final glued = colon && !_is(at, _space) && !_text.startsWith('//', value);
     final isField =
         quoted ||
         glued ||
         _opensField(before) ||
-        (before == _space && start >= 2 && _opensField(_text.codeUnitAt(start - 2))) ||
+        (isSpace(before) && start >= 2 && _opensField(_text.codeUnitAt(start - 2))) ||
         quoteAt(_text, value) >= 0;
-    return isField ? (start: value, stop: quoted || glued ? ',}] \r\n' : ',}])\r\n') : null;
+    return isField ? (start: value, stop: quoted || glued ? ',}] \r\n' : _phrase) : null;
   }
+
+  // with the value at hand: `true`, `false` and a count of tokens stay
+  bool _isSecretValue(int start, int nameEnd, int value, int end) =>
+      _policy.isSecretName(_text.substring(start, nameEnd), bareValue(_text.substring(value, end)));
+
+  // does a list or an object start at `i`?
+  bool _opens(int i) => _is(i, _openBrace) || _is(i, _openBracket);
 
   // is the character at `i` this one?
   bool _is(int i, int char) => i < _text.length && _text.codeUnitAt(i) == char;
@@ -124,7 +205,7 @@ class _ObjectText {
   int _endOf(_Value value, int quote) {
     final start = value.start;
     if (quote >= 0) return _closingQuote(start, quote);
-    if (_is(start, _openBrace) || _is(start, _openBracket)) return _closingBracket(start);
+    if (_opens(start)) return _closingBracket(start);
     var end = start;
     while (end < _text.length && !value.stop.contains(_text[end])) {
       end++;

@@ -39,6 +39,7 @@ class ChannelDevice implements Device {
       appVersion: appVersion,
       appBuild: appBuild,
       processStart: number('processStart'),
+      os: text('systemName') ?? text('os'),
       contexts: {
         'os': {'name': text('os') ?? _osName, 'version': ?text('osVersion'), 'api_level': ?number('apiLevel')},
         'device': {
@@ -81,6 +82,37 @@ class ChannelDevice implements Device {
       return await _channel.invokeMethod<bool>('close', {'timeoutMs': timeout.inMilliseconds}) ?? true;
     } catch (_) {
       return true;
+    }
+  }
+
+  @override
+  Future<AppStart?> nextStart() async {
+    try {
+      final start = await _channel.invokeMapMethod<Object?, Object?>('nextStart');
+      return switch (start) {
+        {'cold': final bool cold, 'at': final int at, 'ms': final int ms} when ms >= 0 => (
+          cold: cold,
+          at: at,
+          took: Duration(milliseconds: ms),
+        ),
+        _ => null,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  void drawn(Duration? ago) => unawaited(
+    _channel.invokeMethod<void>('drawn', {'agoMs': ago?.inMilliseconds}).then((_) {}, onError: (Object _) {}),
+  );
+
+  @override
+  Future<bool?> isOnline() async {
+    try {
+      return await _channel.invokeMethod<bool>('online');
+    } catch (_) {
+      return null;
     }
   }
 

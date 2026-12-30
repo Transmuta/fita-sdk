@@ -3,14 +3,16 @@ import Fita
 import Flutter
 import Foundation
 import UIKit
+import fita_sh_starts
 
 /// The iOS part of fita_sh. Dart asks here for what only iOS knows (the app's folder, the version, the device, when
-/// the process started) and turns on Fita's iOS SDK only for crashes and app hangs (`FitaBridge`). No call here
-/// returns an error to Dart.
+/// the process started) and turns on Fita's iOS SDK only for crashes and app hangs (`FitaBridge`). It also
+/// tells Dart how long the app took to open (`FitaShStarts`). No call here returns an error to Dart.
 public final class FitaShPlugin: NSObject, FlutterPlugin {
     public static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(name: "sh.fita/flutter", binaryMessenger: registrar.messenger())
-        registrar.addMethodCallDelegate(FitaShPlugin(), channel: channel)
+        let plugin = FitaShPlugin()
+        registrar.addMethodCallDelegate(plugin, channel: channel)
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -35,6 +37,20 @@ public final class FitaShPlugin: NSObject, FlutterPlugin {
             Task.detached {
                 let ok = await Fita.close(timeout: timeout)
                 DispatchQueue.main.async { reply.send(ok) }
+            }
+        case "nextStart":
+            FitaShStarts.next(self) { cold, at, ms in
+                result(["cold": cold, "at": at, "ms": ms] as [String: Any])
+            }
+        case "drawn":
+            FitaShStarts.drawn(self, ago: (args["agoMs"] as? NSNumber)?.doubleValue ?? -1)
+            result(nil)
+        case "online":
+            // the system's sockets are not for the main thread
+            let reply = Reply(result)
+            DispatchQueue.global(qos: .utility).async {
+                let online = Route.exists()
+                DispatchQueue.main.async { reply.send(online) }
             }
         default:
             result(FlutterMethodNotImplemented)
@@ -62,6 +78,8 @@ public final class FitaShPlugin: NSObject, FlutterPlugin {
         if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             m["dir"] = caches.appendingPathComponent("sh.fita.flutter", isDirectory: true).path
         }
+        // iPadOS, on an iPad
+        m["systemName"] = UIDevice.current.systemName
         m["osVersion"] = UIDevice.current.systemVersion
         if let model = machine() { m["model"] = model }
         #if arch(arm64)
@@ -97,6 +115,44 @@ public final class FitaShPlugin: NSObject, FlutterPlugin {
         guard sysctl(&mib, UInt32(mib.count), &proc, &size, nil, 0) == 0 else { return nil }
         let start = proc.kp_proc.p_un.__p_starttime
         return Int64(start.tv_sec) * 1000 + Int64(start.tv_usec) / 1000
+    }
+}
+
+/// Whether the device has a way out to the internet. A name that was not found is the same error with and without
+/// internet, and only the system tells the two apart. It asks for the route to an address, as a UDP socket does when it
+/// connects: nothing goes out.
+private enum Route {
+    /// `nil` when it cannot tell.
+    static func exists() -> Bool? {
+        // addresses kept for documentation (RFC 5737 and 3849): they belong to nobody, and only the default route
+        // takes them
+        var v4 = sockaddr_in()
+        v4.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        v4.sin_family = sa_family_t(AF_INET)
+        v4.sin_port = in_port_t(53).bigEndian
+        inet_pton(AF_INET, "192.0.2.1", &v4.sin_addr)
+        let first = reaches(&v4, AF_INET)
+        if first == true { return true }
+        var v6 = sockaddr_in6()
+        v6.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        v6.sin6_family = sa_family_t(AF_INET6)
+        v6.sin6_port = in_port_t(53).bigEndian
+        inet_pton(AF_INET6, "2001:db8::1", &v6.sin6_addr)
+        let second = reaches(&v6, AF_INET6)
+        if second == true { return true }
+        return first == nil || second == nil ? nil : false
+    }
+
+    private static func reaches<Address>(_ address: inout Address, _ family: Int32) -> Bool? {
+        let fd = socket(family, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        let size = socklen_t(MemoryLayout<Address>.size)
+        let done = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, size) }
+        }
+        if done == 0 { return true }
+        return [ENETUNREACH, ENETDOWN, EHOSTUNREACH, EADDRNOTAVAIL].contains(errno) ? false : nil
     }
 }
 

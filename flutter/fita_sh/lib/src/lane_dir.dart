@@ -117,6 +117,9 @@ class LaneDir {
     return found..sort((a, b) => a.createdAt.compareTo(b.createdAt));
   }
 
+  /// Deletes the folder, with everything in it.
+  Future<void> clear() => _quietly(() async => _dir?.delete(recursive: true));
+
   static Batch? _batch(FileSystemEntity entity, int now) {
     final m = _fileName.firstMatch(entity.path.substring(entity.path.lastIndexOf('/') + 1));
     if (m == null || entity is! File) return null;

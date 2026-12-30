@@ -35,6 +35,9 @@ class Visit {
   /// The visit's id.
   String get sessionId => _sessionId;
 
+  /// When the visit started, in ms since 1970.
+  int get started => _started;
+
   /// Reads from the device the ids from last time, or writes the current ones. Consent can be withdrawn in the middle
   /// of the read, and then nothing is written.
   Future<void> load() async {

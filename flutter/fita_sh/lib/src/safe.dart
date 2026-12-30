@@ -52,9 +52,11 @@ List<(K, Object?)> readEntries<K>(Map<K, Object?> map, int max) {
   }
 }
 
-/// A shallow copy of the fields the app passed, which the SDK can add to without touching the app's map.
-Map<String, Object?> readFields(Map<String, Object?>? fields) {
+/// A shallow copy of the fields the app passed, which the SDK can add to without touching the app's map. What is not
+/// a map is the error of a `catch` given in place of the fields, and goes as `error`.
+Map<String, Object?> readFields(Object? fields) {
   if (fields == null) return {};
-  final entries = attempt<List<(String, Object?)>>(() => readEntries(fields, maxFields), const []);
-  return {for (final (name, value) in entries) name: value};
+  if (fields is! Map) return {'error': fields};
+  final entries = attempt<List<(Object?, Object?)>>(() => readEntries(fields, maxFields), const []);
+  return {for (final (name, value) in entries) textOf(name): value};
 }

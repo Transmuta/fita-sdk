@@ -3,20 +3,28 @@
 // to the `Fita.init` zone, and the screens, to `FitaNavigatorObserver`.
 
 import 'dart:async';
+import 'dart:math';
+import 'dart:ui' show FramePhase;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show TimingsCallback;
 import 'package:flutter/widgets.dart';
 
 import 'client.dart';
+import 'drawing.dart';
 import 'options.dart';
 
-/// Installs the hooks of [client] in the app.
-void installHooks(Client client, FitaOptions options) {
+/// Installs the hooks of [client] in the app. Returns who measures the screens of the `Navigator`.
+Drawing installHooks(Client client, FitaOptions options) {
   if (options.captureErrors) {
     _catchFlutterErrors(client);
     _catchUnhandledErrors(client);
   }
-  _watchLifecycle(client);
+  final drawing = Drawing(client);
+  client.onClose(drawing.close);
+  _watchLifecycle(client, drawing);
+  _watchFirstFrame(client);
+  return drawing;
 }
 
 // the error from inside Flutter (the build, the layout, a gesture)
@@ -50,18 +58,39 @@ void _catchUnhandledErrors(Client client) {
   });
 }
 
-void _watchLifecycle(Client client) {
+void _watchLifecycle(Client client, Drawing drawing) {
   final binding = WidgetsBinding.instance;
-  final lifecycle = _Lifecycle(client);
+  final lifecycle = _Lifecycle(client, drawing);
   binding.addObserver(lifecycle);
   client.onClose(() => binding.removeObserver(lifecycle));
   unawaited(binding.waitUntilFirstFrameRasterized.then((_) => client.firstFrame()));
 }
 
+// when the first frame was really on the screen: whoever waits for it is only told when the app's code lets go
+void _watchFirstFrame(Client client) {
+  final binding = WidgetsBinding.instance;
+  if (binding.firstFrameRasterized) return client.drawn(null);
+  late final TimingsCallback onTimings;
+  var isWaiting = true;
+  void rest() {
+    if (isWaiting) binding.removeTimingsCallback(onTimings);
+    isWaiting = false;
+  }
+
+  onTimings = (timings) {
+    rest();
+    final at = timings.first.timestampInMicroseconds(FramePhase.rasterFinishWallTime);
+    client.drawn(Duration(microseconds: max(0, DateTime.now().microsecondsSinceEpoch - at)));
+  };
+  binding.addTimingsCallback(onTimings);
+  client.onClose(rest);
+}
+
 class _Lifecycle with WidgetsBindingObserver {
-  _Lifecycle(this._client);
+  _Lifecycle(this._client, this._drawing);
 
   final Client _client;
+  final Drawing _drawing;
   bool _away = false;
 
   @override
@@ -77,6 +106,7 @@ class _Lifecycle with WidgetsBindingObserver {
         // on the way to the background, Flutter goes through more than one of these
         if (_away) return;
         _away = true;
+        _drawing.cancel();
         unawaited(_client.background());
       case AppLifecycleState.inactive:
         break;

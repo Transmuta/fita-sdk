@@ -317,4 +317,51 @@ void main() {
     expect(await Fita.close(), isTrue);
     unawaited(Fita.flush());
   });
+
+  test('a line printed as JSON becomes a log with its own level and fields', () async {
+    await Fita.init(
+      key: key,
+      options: const FitaOptions(host: 'http://127.0.0.1:9'),
+      appRunner: () {
+        // ignore: avoid_print
+        print('{"severity":"warning","msg":"low stock","sku":"A1","time":"2026-01-01","senha":"must-not-leak"}');
+        // ignore: avoid_print
+        print('{not json}');
+      },
+    );
+    await Fita.flush();
+    final [json, text] = net.items('/v1/logs');
+    expect((json['level'], json['message'], json['sku'], json['logger']), ('warn', 'low stock', 'A1', 'print'));
+    expect((json['senha'], json.containsKey('time')), ('[redacted]', false));
+    expect((text['level'], text['message']), ('info', '{not json}'));
+  });
+
+  test('a call before init warns once, and one after it does not', () async {
+    final lines = <String>[];
+    final before = Fita.debugWarn;
+    Fita.debugWarn = lines.add;
+    addTearDown(() => Fita.debugWarn = before);
+    Fita.info('too early');
+    Fita.identify('u1');
+    expect(Fita.flag('new-checkout', true), isTrue);
+    expect(lines.single, contains('Fita.info was called before Fita.init finished'));
+    Fita.debugReset();
+    lines.clear();
+    final early = Client(device: device, transport: net);
+    Fita.debugClient = () => early;
+    final starting = Fita.init(
+      key: key,
+      options: const FitaOptions(host: 'http://127.0.0.1:9'),
+    );
+    expect(early.isStarting, isTrue);
+    Fita.warn('while it starts');
+    expect(lines.single, contains('Fita.warn was called before'));
+    lines.clear();
+    await starting;
+    expect(early.isStarting, isFalse);
+    Fita.info('in time');
+    await Fita.flush();
+    expect([for (final l in net.items('/v1/logs')) l['message']], ['in time']);
+    expect(lines, isEmpty);
+  });
 }

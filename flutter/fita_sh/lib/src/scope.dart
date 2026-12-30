@@ -2,11 +2,9 @@
 
 import 'config.dart';
 import 'device.dart';
+import 'person.dart';
 import 'safe.dart';
 import 'text.dart';
-
-/// The user from `identify`. The email and the company are only for the flags.
-typedef Person = ({String id, String? email, String? company});
 
 /// The app's scope. At each change, the native part is told: at the moment of a crash, it has no way to ask.
 class Scope {
@@ -32,12 +30,11 @@ class Scope {
   /// The path of the current screen, or `null`.
   String? get screen => _screen;
 
-  /// Says who the user is. `true` if it was another one, or nobody.
-  bool identify(Person person) {
+  /// Says who the user is.
+  void identify(Person person) {
     final another = _person?.id != person.id;
     _person = person;
     if (another) _share();
-    return another;
   }
 
   /// The current screen, already as a path.

@@ -17,6 +17,12 @@ class _Device implements Device {
   Future<bool> closeNative(Duration timeout) async => true;
   @override
   void print(String line) {}
+  @override
+  Future<AppStart?> nextStart() async => null;
+  @override
+  void drawn(Duration? ago) {}
+  @override
+  Future<bool?> isOnline() async => null;
 }
 
 class _Net extends Transport {
@@ -31,6 +37,9 @@ class _Net extends Transport {
   @override
   Future<Response> call(String url, Map<String, String> headers, List<int> body, int limit) async =>
       Response(200, '{"flags":{}}'.codeUnits);
+
+  @override
+  Future<Response> get(String url, Map<String, String> headers, int limit) async => const Response(404, []);
 }
 
 class _User {
@@ -82,6 +91,16 @@ void main() {
     expect(all, contains('"error":{"name":"StateError","message":"gateway down"}'));
     expect(all, contains('"level":"warn"'));
     expect(all, contains('"logger":"logging"'));
+  });
+
+  test('the stack given with the error goes with it', () async {
+    FitaLogging.attach();
+    final stack = StackTrace.fromString('#0      pay (package:shop/pay.dart:10:5)');
+    Logger('shop').severe('charge failed', StateError('gateway down'), stack);
+    Logger('shop').severe('and a text', 'gateway down', stack);
+    final all = await sent();
+    expect(all, contains('"stack":"#0      pay (package:shop/pay.dart:10:5)"'));
+    expect(all, contains('"error":"gateway down"'));
   });
 
   test('the password in a map used as the message does not go out', () async {

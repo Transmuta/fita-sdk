@@ -3,6 +3,7 @@
 import 'config.dart';
 import 'lane.dart';
 import 'outbox.dart';
+import 'person.dart';
 import 'safe.dart';
 import 'scope.dart';
 import 'text.dart';
@@ -26,10 +27,8 @@ class Analytics {
   String? _lastScreen;
 
   /// The user identified themselves.
-  void identify(Person person) => _send({
-    'type': 'identify',
-    'traits': {'email': ?person.email, 'company': ?person.company},
-  }, _normal);
+  void identify(Person person) =>
+      _send({'type': 'identify', 'traits': keptTraits(person, _config.keepProperties)}, _normal);
 
   /// An event of the app's own.
   void track(String event, Map<String, Object?>? properties) =>

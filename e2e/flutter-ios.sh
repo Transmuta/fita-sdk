@@ -8,6 +8,8 @@
 #   e2e/flutter-ios.sh crash      # a Dart error escapes unhandled, and then the iOS part crashes (NSException).
 #                                 # The errors are not sent: give it a FITA_HOST nobody answers on
 #   e2e/flutter-ios.sh reopen     # the app opens again and sends the two errors it kept
+#   e2e/flutter-ios.sh starts     # which launches become an app.start, and which don't (the device traces have to be on
+#                                 # in the Fita that answers, at 100%)
 #
 # The same environment as e2e/flutter.sh: FITA_PUBLIC_KEY, FITA_HOST and FITA_RELEASE. FITA_SIMULATOR chooses the
 # device (default: the first iPhone available). The simulator uses the Mac's network: 127.0.0.1 is the Mac.
@@ -16,8 +18,8 @@ cd "$(dirname "$0")/../flutter/e2e"
 flutter="${FLUTTER:-flutter}"
 
 case "${1:-}" in
-	scenario | crash | reopen) ;;
-	*) echo "usage: e2e/flutter-ios.sh scenario|crash|reopen" >&2; exit 64 ;;
+	scenario | crash | reopen | starts) ;;
+	*) echo "usage: e2e/flutter-ios.sh scenario|crash|reopen|starts" >&2; exit 64 ;;
 esac
 command -v xcrun >/dev/null || { echo "needs Xcode (xcrun)" >&2; exit 69; }
 : "${FITA_PUBLIC_KEY:?FITA_PUBLIC_KEY is missing}" "${FITA_HOST:?FITA_HOST is missing}" "${FITA_RELEASE:?FITA_RELEASE is missing}"
@@ -53,6 +55,45 @@ if [ "$1" = scenario ] || [ ! -d "$app" ]; then
 	xcrun simctl install "$udid" "$app"
 fi
 bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+
+if [ "$1" = starts ]; then
+	fail=0
+	out=$(mktemp)
+	# opens it from zero, with what it writes in $out; it stays open
+	open_app() {
+		: >"$out"
+		SIMCTL_CHILD_FITA_E2E_KEY="$FITA_PUBLIC_KEY" SIMCTL_CHILD_FITA_E2E_HOST="$FITA_HOST" \
+			SIMCTL_CHILD_FITA_E2E_RELEASE="$FITA_RELEASE" \
+			xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >>"$out" 2>&1 &
+	}
+	# another app in front, and back
+	leave_and_return() {
+		: >"$out"
+		xcrun simctl launch "$udid" com.apple.Preferences >/dev/null; sleep 4
+		xcrun simctl launch "$udid" "$bundle" >/dev/null
+	}
+	starts() { sleep "$1"; tr -d '\r' <"$out" | sed -nE 's/^FITA_SPAN (app\.start [a-z]+)$/\1/p' | paste -sd, -; }
+	expect() {
+		if [ "$2" = "$3" ]; then echo "  ✓ $1"; else echo "  ✕ $1 (got: ${3:-none})"; fail=1; fi
+	}
+	open_app
+	expect "the app opened from zero is one cold start" "app.start cold" "$(starts 20)"
+	leave_and_return
+	expect "back from the background is one warm start" "app.start warm" "$(starts 6)"
+	export SIMCTL_CHILD_FITA_E2E_NATIVE=1
+	open_app
+	expect "a native screen, with Flutter 3 s later, has no start" "" "$(starts 20)"
+	leave_and_return
+	expect "and, back from the background, it has a warm one" "app.start warm" "$(starts 6)"
+	unset SIMCTL_CHILD_FITA_E2E_NATIVE
+	# what iOS puts in the environment of a process it starts ahead of time. The last one: from here on, simctl no longer
+	# answers, whatever the app
+	export SIMCTL_CHILD_ActivePrewarm=1
+	open_app
+	expect "a prewarmed process has no cold start" "" "$(starts 20)"
+	perl -e 'alarm 40; exec @ARGV' xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
+	exit "$fail"
+fi
 
 # the step: the app writes FITA_E2E_END when it is done, and stays open (on crash, it goes down right after)
 out=$(mktemp)

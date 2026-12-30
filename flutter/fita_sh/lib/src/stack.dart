@@ -44,6 +44,20 @@ List<Map<String, Object?>> frames(StackTrace? stack) {
   return out.reversed.toList();
 }
 
+// the cap of a stack that goes as a field: a log with more than 8 KB is not accepted with the public key
+const _maxLines = 30;
+final _path = RegExp(r'\(file://\S*/');
+
+/// The stack as text, for an error in a field, or `null` without one. One of addresses is left out: nothing translates
+/// it outside an error of its own.
+String? stackText(StackTrace? stack) {
+  final lines = [
+    for (final line in _lines(stack))
+      if (_frame.hasMatch(line)) line.replaceFirst(_path, '('),
+  ];
+  return lines.isEmpty ? null : lines.take(_maxLines).join('\n');
+}
+
 Map<String, Object?> _namedFrame(String function, RegExpMatch location) {
   final file = location[1]!;
   final module = _module(file);

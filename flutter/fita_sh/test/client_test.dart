@@ -134,18 +134,18 @@ void main() {
     }
   });
 
-  test('allow trying to release a credential warns, and does not release it', () async {
+  test('allow releases any name, and warns when it is a credential', () async {
     final c = await client(
       const FitaOptions(
         host: 'http://127.0.0.1:9',
         redact: FitaRedact(allow: ['senha', 'cpf']),
       ),
     );
-    expect(device!.printedText, contains('redact.allow cannot release senha:'));
+    expect(device!.printedText, contains('redact.allow lets senha through:'));
     c.log('info', 'hi', {'senha': 'x', 'cpf': 'the customer\'s'});
     await c.flush(const Duration(seconds: 2));
     final log = net.items('/v1/logs').first;
-    expect((log['senha'], log['cpf']), ('[redacted]', 'the customer\'s'));
+    expect((log['senha'], log['cpf']), ('x', 'the customer\'s'));
   });
 
   test('the second init warns, and the first one stays', () async {

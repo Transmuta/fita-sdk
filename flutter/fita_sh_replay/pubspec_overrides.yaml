@@ -1,0 +1,4 @@
+# In the repository, fita_sh is the one in the folder beside this one (pub.dev uses the published one).
+dependency_overrides:
+  fita_sh:
+    path: ../fita_sh

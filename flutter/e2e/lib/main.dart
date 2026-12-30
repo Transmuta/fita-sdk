@@ -9,10 +9,14 @@
 // on the Navigator.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fita_sh/fita_sh.dart';
+import 'package:fita_sh_replay/fita_sh_replay.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+
+import 'replay.dart';
 
 const _channel = MethodChannel('scenario');
 
@@ -77,7 +81,11 @@ class Shop extends StatelessWidget {
       initialRoute: '/',
       onGenerateRoute: (settings) => PageRouteBuilder<void>(
         settings: settings,
-        pageBuilder: (_, _, _) => Center(child: Text('screen ${settings.name}', textDirection: TextDirection.ltr)),
+        pageBuilder: (_, animation, _) {
+          // a page that is slow to build, once
+          if (settings.name == '/slow' && animation.value == 0) sleep(const Duration(milliseconds: 300));
+          return Center(child: Text('screen ${settings.name}', textDirection: TextDirection.ltr));
+        },
       ),
     );
   }
@@ -85,10 +93,19 @@ class Shop extends StatelessWidget {
 
 Future<void> main(List<String> args) async {
   final run = _Run(args);
+  // the recording's step has a Fita of its own, inside the app
+  final fita = run.get('step') == 'replay' ? await ReplayFita.open() : null;
   final options = FitaOptions(
-    host: run.get('host'),
+    host: fita?.host ?? run.get('host'),
     release: run.get('release'),
     tracePropagationTargets: const ['api.shop.example'],
+    keepProperties: const ['plan'],
+    redact: const FitaRedact(allow: ['token_count']),
+    beforeSend: (item) {
+      // the device's traces, for e2e/flutter.sh starts
+      if (item.kind == 'span') unawaited(_channel.invokeMethod<void>('span', item.data['name']));
+      return item;
+    },
   );
   // 1. init with the public key, the host and the run, around runApp. The steps run inside the app, like a real
   // app's code (in runApp's zone, where the SDK catches print)
@@ -96,15 +113,27 @@ Future<void> main(List<String> args) async {
     key: run.get('key'),
     options: options,
     appRunner: () {
-      runApp(const Shop());
-      unawaited(_step(run));
+      if (fita == null) {
+        FitaReplay.install();
+        runApp(const Shop());
+        unawaited(_step(run));
+      } else {
+        FitaReplay.ignoreScreens(const ['/pin-*']);
+        run.expect('FitaReplay.install(): true', FitaReplay.install());
+        runApp(const ReplayApp());
+        unawaited(_step(run, fita));
+      }
     },
   );
 }
 
-Future<void> _step(_Run run) async {
+Future<void> _step(_Run run, [ReplayFita? fita]) async {
+  // opened by the icon: there is nothing to do, only to be open
+  if (run.get('step').isEmpty) return;
   try {
     switch (run.get('step')) {
+      case 'open':
+        run.expect('the app opened', true);
       case 'scenario':
         await _scenario(run);
       case 'crash':
@@ -112,6 +141,10 @@ Future<void> _step(_Run run) async {
         return;
       case 'reopen':
         await _reopen(run);
+      case 'traces':
+        await _traces(run);
+      case 'replay':
+        await ReplaySteps(fita!, run.expect, run.lines.add).run();
       default:
         run.expect('known step: ${run.get('step')}', false);
     }
@@ -127,19 +160,29 @@ Future<void> _scenario(_Run run) async {
   run.expect("flag('new-checkout', false) before the flags: false", !Fita.flag('new-checkout', false));
   run.expect('ready(5000): true', await Fita.ready(const Duration(seconds: 5)));
   // 3. the user, and their flags
-  Fita.identify('u_4932', email: 'ana@example.com', company: 'Shop X');
+  Fita.identify('u_4932', email: 'ana@example.com', company: 'Shop X', properties: {'plan': 'pro'});
   run.expect('ready(5000) after identify: true', await Fita.ready(const Duration(seconds: 5)));
   // 4. the flag marked for mobile is on; the server's does not arrive
   run.expect("flag('new-checkout', false): true", Fita.flag('new-checkout', false));
   run.expect("flag('internal-limit', false): false", !Fita.flag('internal-limit', false));
-  // 5. the checkout screen, through the Navigator (Fita.observer counts it by itself)
+  // 5. the checkout screen, through the Navigator (Fita.observer counts it by itself). The time of a screen is only
+  // measured after the app's first one is drawn, which an app behind another may never be
   await _navigatorReady();
+  await WidgetsBinding.instance.waitUntilFirstFrameRasterized.timeout(const Duration(seconds: 10), onTimeout: () {});
   unawaited(_navigator.currentState!.pushNamed('/checkout'));
   await Future<void>.delayed(const Duration(milliseconds: 100));
   run.expect('the checkout screen opened', _navigator.currentState!.canPop());
   // 6. the event, the log with what cannot go out and the error with a cause
   Fita.track('purchased', {'revenue': 129.9, 'order': 88231});
-  Fita.info('charging order', {'order': 88231, 'password': 'must-not-leak', 'cpf': '529.982.247-25'});
+  Fita.info('charging order', {
+    'order': 88231,
+    'password': 'must-not-leak',
+    'cpf': '529.982.247-25',
+    'prompt_tokens': 812,
+    'hasPassword': true,
+    'token_count': 3,
+    'reset_token': 482913,
+  });
   // the credential in the middle of the text, and a text built to hang a regular expression
   final watch = Stopwatch()..start();
   Fita.info('Bearer must-not-leak1 in /x?${'key' * 10000} a=1');
@@ -160,8 +203,33 @@ Future<void> _scenario(_Run run) async {
       r'^00-[0-9a-f]{32}-f17af17a[0-9a-f]{8}-01$',
     ).hasMatch(Fita.traceparent(Uri.parse('https://api.shop.example/order')) ?? ''),
   );
-  // 9. close
+  // 9. a request for the device traces, to a shop inside the app itself
+  run.expect('the shop answered', await _order() == 200);
+  // in release, Flutter says when a frame was over up to 1 s later
+  await Future<void>.delayed(const Duration(seconds: 2));
+  // 10. close
   run.expect('close(10000): true', await Fita.close(const Duration(seconds: 10)));
+}
+
+/// The status of an order, asked to a server that the app itself opens.
+Future<int> _order() async {
+  final shop = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  shop.listen((request) => unawaited(request.response.close()));
+  final client = HttpClient();
+  final url = Uri.parse('http://127.0.0.1:${shop.port}/orders/8123?token=must-not-leak');
+  final request = Fita.request('GET', url);
+  try {
+    final response = await (await client.getUrl(url)).close();
+    request.answered(response.statusCode);
+    await response.drain<void>();
+    return response.statusCode;
+  } catch (e) {
+    request.failed(e);
+    return 0;
+  } finally {
+    client.close(force: true);
+    await shop.close(force: true);
+  }
 }
 
 /// An error escapes unhandled in a task of the app's, as in a real app: Flutter writes the error and the app
@@ -194,4 +262,54 @@ Future<void> _reopen(_Run run) async {
   final after = await _files();
   run.expect('the Dart error left the device', !'${after['dart']}'.contains('unhandled crash'));
   run.expect('the error from the Java part left the device', !'${after['native']}'.contains('native crash'));
+}
+
+/// The device's traces: three screens, one of them slow, and requests that end in each way. What arrived is checked by
+/// e2e/fake_fita.py traces.
+Future<void> _traces(_Run run) async {
+  const pause = Duration(seconds: 1);
+  final shop = Uri.parse(run.get('host')).replace(port: Uri.parse(run.get('host')).port + 8);
+  await _navigatorReady();
+  // the first screen is drawn, and Fita has said how much to send
+  await Future<void>.delayed(pause * 3);
+  final navigator = _navigator.currentState!;
+  unawaited(navigator.pushNamed('/checkout'));
+  await Future<void>.delayed(pause);
+  unawaited(navigator.pushNamed('/slow'));
+  await Future<void>.delayed(pause);
+  navigator.pop();
+  await Future<void>.delayed(pause);
+
+  final client = HttpClient();
+  Future<Object> call(String method, Uri url, {Duration? timeout, Duration? abort}) async {
+    final request = Fita.request(method, url);
+    try {
+      final out = await client.openUrl(method, url);
+      final header = request.traceparent;
+      if (header != null) out.headers.set('traceparent', header);
+      if (abort != null) Timer(abort, out.abort);
+      final answer = out.close();
+      final response = await (timeout == null ? answer : answer.timeout(timeout));
+      request.answered(response.statusCode);
+      await response.drain<void>();
+      return response.statusCode;
+    } catch (e) {
+      request.failed(e);
+      return '${e.runtimeType}';
+    }
+  }
+
+  Uri at(String path) => shop.resolve(path);
+  run.expect('GET: 200', await call('GET', at('/orders/8123?token=must-not-leak')) == 200);
+  run.expect('POST: 200', await call('POST', at('/pay')) == 200);
+  run.expect('a late answer: 200', await call('GET', at('/wait/300')) == 200);
+  run.expect('503', await call('GET', at('/fail/503')) == 503);
+  final nobody = await call('GET', at('/nobody').replace(port: shop.port + 1));
+  run.expect('nobody on the other side: $nobody', nobody is String);
+  final aborted = await call('GET', at('/wait/5000'), abort: const Duration(milliseconds: 250));
+  run.expect('the app gave up: $aborted', aborted is String);
+  final tooLate = await call('GET', at('/wait/5001'), timeout: const Duration(milliseconds: 500));
+  run.expect('the time ran out: $tooLate', tooLate is String);
+  client.close(force: true);
+  run.expect('close(10000): true', await Fita.close(const Duration(seconds: 10)));
 }

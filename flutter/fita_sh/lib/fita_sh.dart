@@ -3,4 +3,5 @@
 library;
 
 export 'src/fita.dart' show Fita, FitaNavigatorObserver;
-export 'src/options.dart' show FitaConsent, FitaItem, FitaOptions, FitaRedact;
+export 'src/options.dart' show FitaBatch, FitaBurst, FitaConsent, FitaItem, FitaOptions, FitaRedact;
+export 'src/request.dart' show FitaRequest;

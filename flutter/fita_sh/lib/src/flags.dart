@@ -11,6 +11,7 @@ import 'dart:math';
 import 'analytics.dart';
 import 'config.dart';
 import 'guard.dart';
+import 'person.dart';
 import 'scope.dart';
 import 'store.dart';
 import 'text.dart';
@@ -50,7 +51,7 @@ class Flags {
   bool _closed = false;
   Completer<void> _wake = Completer<void>();
   final List<Completer<bool>> _waiters = [];
-  // when each user last saw each flag
+  // when each user last saw each variant of each flag
   final Map<String, int> _exposed = {};
 
   // ----- the decision -----
@@ -73,12 +74,13 @@ class Flags {
     // after close, only the answer: nothing goes out, not even to the native part
     if (answer == null || _closed) return answer;
     _scope.see(name, answer.variant);
-    if (_visit.consented && _firstToday(name)) _analytics.exposure(name, answer.variant);
+    if (_visit.consented && _firstToday(name, answer.variant)) _analytics.exposure(name, answer.variant);
     return answer;
   }
 
-  bool _firstToday(String name) {
-    final key = '$name\u0000$_personId';
+  // one whose variant changed counts in the new one too
+  bool _firstToday(String name, String variant) {
+    final key = '$name\u0000$_personId\u0000$variant';
     final now = _now();
     final last = _exposed[key];
     if (last != null && now - last <= _exposureTtl.inMilliseconds && now >= last) return false;
@@ -127,19 +129,20 @@ class Flags {
   void start() => unawaited(_run());
 
   /// Asks Fita for the flags and, until they arrive, takes the ones saved for the current user (up to 24 h).
-  /// [another]: the user changed, and the answer in memory is not theirs.
-  Future<void> load({bool another = false}) async {
+  /// [changed]: what decides them changed, and the answer in memory does not count for [ready]. [saved]: the ones on
+  /// the device apply; not when only what is known of the same user changed, for they were decided without it.
+  Future<void> load({bool changed = false, bool saved = true}) async {
     final key = _key;
     _wanted++;
-    if (another) _loaded = false;
+    if (changed) _loaded = false;
     _wakeUp();
-    if (!_visit.consented) return;
-    final saved = await _store.readJson(_file);
+    if (!saved || !_visit.consented) return;
+    final kept = await _store.readJson(_file);
     // Fita's may have arrived in the middle of the read, or the user may have changed again
-    if (saved is! Map || saved['key'] != key || key != _key || _loaded) return;
-    final at = saved['at'];
+    if (kept is! Map || kept['key'] != key || key != _key || _loaded) return;
+    final at = kept['at'];
     final now = _now();
-    if (at is int && now - at < _savedTtl.inMilliseconds && now >= at) _take(_read(saved['flags']));
+    if (at is int && now - at < _savedTtl.inMilliseconds && now >= at) _take(_read(kept['flags']));
   }
 
   Future<void> _save(String key, Map<String, _Answer> answers) => _store.write(
@@ -227,10 +230,7 @@ class Flags {
     }
   }
 
-  Map<String, Object?> _question() => {
-    'env': _config.env,
-    'context': {'id': _personId, 'email': ?_scope.person?.email, 'company': ?_scope.person?.company, 'device': 'app'},
-  };
+  Map<String, Object?> _question() => {'env': _config.env, 'context': contextOf(_personId, _scope.person, 'app')};
 
   // warns, if there is something to warn about; `true` if it is final, and `false` if the next one may work
   bool _refused(int status) {

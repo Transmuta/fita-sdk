@@ -171,4 +171,52 @@ void main() {
     expect(File('${tmp.path}/flags').existsSync(), isFalse);
     unawaited(c.flush(_wait));
   });
+
+  test('the exposure goes again when the variant changes, on the same day', () async {
+    final c = await start();
+    expect(await c.ready(_wait), isTrue);
+    expect(c.variant('price', 'a'), 'b');
+    expect(c.variant('price', 'a'), 'b');
+    net.flagsBody = '{"flags":{"price":{"variant":"c","value":""}}}';
+    c.identify('u1');
+    expect(await c.ready(_wait), isTrue);
+    c.variant('price', 'a');
+    net.flagsBody = '{"flags":{"price":{"variant":"d","value":""}}}';
+    c.identify('u1', company: 'Shop');
+    expect(await c.ready(_wait), isTrue);
+    expect(c.variant('price', 'a'), 'd');
+    await c.flush(_wait);
+    final seen = [
+      for (final e in net.items('/v1/events'))
+        if (e['type'] == 'exposure') e['variant'],
+    ];
+    expect(seen, ['b', 'c', 'd']);
+  });
+
+  test('the same user on another plan gets their flags again, without the ones saved before', () async {
+    final c = await start();
+    expect(await c.ready(_wait), isTrue);
+    c.identify(7, properties: {'plan': 'free'});
+    expect(await c.ready(_wait), isTrue);
+    net.flagsDelay = const Duration(seconds: 1);
+    net.flagsBody = '{"flags":{"new-checkout":{"variant":"off","value":"false"}}}';
+    final asked = net.flagRequests.length;
+    c.identify(7.0, properties: {'plan': 'free'});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(net.flagRequests, hasLength(asked), reason: 'nothing changed');
+    c.identify(
+      7,
+      properties: {
+        'plan': 'pro',
+        'seats': 3,
+        'trial': false,
+        'cart': [1],
+      },
+    );
+    expect(await c.ready(const Duration(milliseconds: 50)), isFalse, reason: 'the ones of the free plan do not count');
+    expect(await c.ready(_wait), isTrue);
+    expect(c.flag('new-checkout', true), isFalse);
+    expect((net.flagRequests.last['context']! as Map)['id'], '7');
+    expect((net.flagRequests.last['context']! as Map)['properties'], {'plan': 'pro', 'seats': 3, 'trial': false});
+  });
 }

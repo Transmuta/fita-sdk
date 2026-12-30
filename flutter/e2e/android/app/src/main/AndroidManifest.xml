@@ -24,6 +24,16 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- an app with a native screen first, and Flutter 3 s later in the same activity (e2e/flutter.sh starts) -->
+        <activity
+            android:name=".NativeActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/NormalTheme" />
+        <!-- `am broadcast` brings the process up with no screen: such a process has no start (e2e/flutter.sh starts) -->
+        <receiver
+            android:name=".QuietReceiver"
+            android:exported="true" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

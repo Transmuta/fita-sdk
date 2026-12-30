@@ -19,7 +19,7 @@ class Outbox {
   final Config _config;
   final Guard _guard;
 
-  /// Puts [data] in the queue [lane]. The [type] (`log`, `error` or `event`) is what `beforeSend` sees, and the
+  /// Puts [data] in the queue [lane]. The [type] (`log`, `error`, `event` or `span`) is what `beforeSend` sees, and the
   /// [priority] is the one of `Lane.push`.
   void send(
     Lane lane,
