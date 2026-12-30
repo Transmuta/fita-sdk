@@ -7,7 +7,7 @@
 		"node": ">=22.18"
 	},
 	"scripts": {
-		"build": "pnpm -r --filter ./packages/node --filter ./packages/node-tracing --filter ./packages/browser --filter ./packages/browser-replay --filter ./packages/tag --filter ./packages/react-native build",
+		"build": "pnpm -r --filter ./packages/node --filter ./packages/node-tracing --filter ./packages/browser --filter ./packages/browser-replay --filter ./packages/tag --filter ./packages/react-native --filter ./packages/react-native-replay --filter ./packages/edge build",
 		"test": "vitest run",
 		"check": "tsc -p tsconfig.json --noEmit",
 		"format": "prettier --write .",

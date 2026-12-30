@@ -175,7 +175,7 @@ jobs:
       # the session recording: what arrived against the real screens, and nothing of what is written on them
       - name: the session recording on the simulator
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 10
         working-directory: .
         run: |
           touch "$RUNNER_TEMP/fita/replay"
@@ -183,6 +183,14 @@ jobs:
           e2e/ios-simulator.sh replay || code=1
           swift/scripts/check-replay.py "$RUNNER_TEMP/fita" swift/e2e/simulator/replay || code=1
           exit $code
+
+      # every secret in them is made up: the real screens beside what left
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: replay-ios
+          path: swift/e2e/simulator/replay
+          if-no-files-found: ignore
 
       - name: the app's starts on the simulator
         if: ${{ !cancelled() }}

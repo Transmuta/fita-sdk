@@ -3,6 +3,8 @@
  * safe public key and host there is no configuration at all (the SDK does not start).
  */
 
+import { burstLimits, type BurstLimits } from '../../shared/src/burst.ts';
+import { ignoreMatchers, type Matcher } from '../../shared/src/ignore.ts';
 import type { Guard } from '../../shared/src/guard.ts';
 import { parseKey, regionHost, type Key } from '../../shared/src/keys.ts';
 import {
@@ -12,6 +14,7 @@ import {
 	readLevel,
 	type Batch
 } from '../../shared/src/options.ts';
+import { keepNames } from '../../shared/src/person.ts';
 import { makePolicy, type Policy } from '../../shared/src/redact.ts';
 import type { DeviceInfo } from './native.ts';
 import type { Options } from './types.ts';
@@ -28,14 +31,22 @@ export type Config = {
 	beforeSend: Options['beforeSend'];
 	/** Where the `traceparent` goes. */
 	targets: (string | RegExp)[];
+	/** Device traces may be on: `false` in the code, or `development`, turns them off whatever Fita says. */
+	traces: boolean;
 	/** The weight (`LEVELS`) of the minimum log level. */
 	minLevel: number;
 	/** In `development`: writes to the console, and nothing is sent. */
 	dryRun: boolean;
 	batch: Batch;
+	/** The burst cap on logs (contract/burst.json). */
+	burst: BurstLimits;
+	/** The errors never sent (contract/ignore_errors.json). */
+	ignoreErrors: Matcher[];
+	/** The user's properties Fita keeps; the others only decide flags. */
+	keepProperties: string[];
 };
 
-const BATCH: Batch = { intervalMs: 1000, maxItems: 500, maxBytes: 1024 * 1024 };
+const BATCH: Batch = { intervalMs: 1000, maxItems: 100, maxBytes: 60 * 1024 };
 
 /** The public key, or `undefined` (the warning is already out). */
 export function readKey(o: Options, guard: Guard): Key | undefined {
@@ -79,10 +90,10 @@ export function readConfig(
 	const env = o.env || 'production';
 	const level = readLevel(o.logLevel, env, (m) => warn('init:logLevel', m));
 	const policy = makePolicy(o.redact);
-	if (policy.refused.length > 0)
+	if (policy.released.length > 0)
 		warn(
 			'init:allow',
-			`redact.allow does not release ${policy.refused.join(', ')}: passwords, tokens, keys, authorization and cookies never leave the app.`
+			`redact.allow lets ${policy.released.join(', ')} through: the value goes to Fita in the clear.`
 		);
 	return {
 		key: key.value,
@@ -93,8 +104,12 @@ export function readConfig(
 		policy,
 		beforeSend: typeof o.beforeSend === 'function' ? o.beforeSend : undefined,
 		targets: Array.isArray(o.tracePropagationTargets) ? o.tracePropagationTargets : [],
+		traces: o.traces !== false && env !== 'development',
 		minLevel: LEVELS[level],
 		dryRun: env === 'development',
+		keepProperties: keepNames(o.keepProperties, (m) => warn('init:keepProperties', m)),
+		burst: burstLimits(o.burst, (m) => warn('init:burst', m)),
+		ignoreErrors: ignoreMatchers(o.ignoreErrors, (m) => warn('init:ignoreErrors', m)),
 		batch: batchOptions(o.batch, BATCH, (m) => warn('init:batch', m))
 	};
 }

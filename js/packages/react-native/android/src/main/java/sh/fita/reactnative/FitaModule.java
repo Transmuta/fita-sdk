@@ -27,6 +27,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -49,6 +50,7 @@ import sh.fita.android.FitaOptions;
  *       {@code init};
  *   <li><b>the device:</b> the app's id and version, the system, when the process was born and random bytes
  *       from {@code SecureRandom};
+ *   <li><b>the app's start:</b> what {@link FitaStartProvider} measured, for the device traces;
  *   <li><b>native crashes:</b> Fita's Android SDK, started by {@code FitaBridge} only for unhandled errors
  *       in Java and Kotlin and for app hangs (ANR): without Analytics, device id, flags or screens. The
  *       Analytics, the visit, the flags and the queue belong to the JavaScript SDK, and the device does not
@@ -228,12 +230,26 @@ public final class FitaModule extends NativeFitaReactNativeSpec {
         return sb.toString();
     }
 
+    // ----- the app's start -----
+
+    /** The next start that ends: {@code {"start", "at", "ms"}}, as JSON. See {@link FitaStartProvider}. */
+    @Override
+    public void nextStart(Promise promise) {
+        FitaStartProvider.next(promise);
+    }
+
+    /** The SDK's own thread. */
+    static Executor background() {
+        return SENDER;
+    }
+
     // ----- the Android SDK, for native crashes -----
 
     /**
      * Stores the host, the only address {@link #send} goes to, and starts the Android SDK only for crashes.
      * With {@code nativeCrashes: false}, the key comes empty: the Android SDK rejects it, with a warning in the
-     * device log, and only the host applies.
+     * device log, and only the host applies. With the session recording in the app too, the key comes, and {@code crashes}
+     * is {@code false}.
      */
     @Override
     public boolean startNative(String options) {
@@ -244,11 +260,14 @@ public final class FitaModule extends NativeFitaReactNativeSpec {
             allowedHost = host;
             if (nativeStarted) return true;
             nativeStarted = true;
+            boolean crashes = o.optBoolean("crashes", true);
             FitaOptions forCrashes = new FitaOptions()
                     .key(o.optString("key", ""))
                     .host(host)
                     .env(o.optString("env", "production"))
                     .service(o.optString("service", app.getPackageName()))
+                    .captureUncaught(crashes)
+                    .anr(crashes)
                     .beforeSend(FitaModule::onlyNativeErrors);
             String release = o.optString("release", "");
             if (!release.isEmpty()) forCrashes.release(release);

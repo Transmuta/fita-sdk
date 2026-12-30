@@ -293,8 +293,11 @@ describe('what goes to Fita', () => {
 			input: unknown;
 			expected: unknown;
 		};
-		const R = contract<{ fields: Case[] }>('redact.json');
-		for (const { options, input, expected } of R.fields) {
+		const R = contract<{ fields: Case[]; v2: { replaces: string[]; fields: Case[] } }>(
+			'redact.json'
+		);
+		const cases = R.fields.filter((c) => !R.v2.replaces.includes(c.name));
+		for (const { options, input, expected } of [...cases, ...R.v2.fields]) {
 			if (!input || typeof input !== 'object' || Array.isArray(input)) continue;
 			sent = [];
 			const c = start({
@@ -547,7 +550,82 @@ describe('the text contract', () => {
 	});
 });
 
+describe('what the other SDKs found', () => {
+	test('the burst cap: what is over it is dropped, and said once', async () => {
+		const c = start({ burst: { max: 3, periodMs: 60_000 }, logLevel: 'info' });
+		for (let i = 0; i < 10; i++) c.info(`line ${i}`);
+		c.error('an error is not buried');
+		await c.flush(1000);
+		expect(bodies('/v1/logs').map((l) => l['message'])).toEqual([
+			'line 0',
+			'line 1',
+			'line 2',
+			'an error is not buried',
+			'fita: 7 logs dropped by the burst cap'
+		]);
+	});
+
+	test('ignoreErrors: the ones that match have no id and are not sent', async () => {
+		const c = start({ ignoreErrors: ['Network request failed', /^AbortError/] });
+		expect(c.captureError(new Error('Network request failed'))).toBeUndefined();
+		expect(c.captureError(new Error('the order has no total'))).toMatch(/^[0-9a-f]{32}$/);
+		await c.flush(1000);
+		expect(envelopes()).toHaveLength(1);
+	});
+
+	test('a send has at most the 100 lines Fita takes from a public key', async () => {
+		const c = start({ batch: { maxItems: 500 } });
+		for (let i = 0; i < 250; i++) c.info(`line ${i}`);
+		await c.flush(3000);
+		const sizes = sent
+			.filter((r) => r.url === `${HOST}/v1/logs`)
+			.map((r) => (JSON.parse(r.body) as unknown[]).length);
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(100);
+		expect(bodies('/v1/logs')).toHaveLength(250);
+	});
+
+	test('with nobody signed in, identify sends nothing', async () => {
+		const c = start();
+		for (const id of [undefined, null, 'undefined', NaN, '', {}]) c.identify(id as never);
+		c.info('nobody');
+		await c.flush(1000);
+		expect(bodies('/v1/events').filter((e) => e['type'] === 'identify')).toEqual([]);
+		expect(bodies('/v1/logs')[0]).not.toHaveProperty('user_id');
+	});
+
+	test("an error in place of a log's fields goes with its cause", async () => {
+		const c = start();
+		c.error('failed', new Error('gateway down', { cause: new Error('timeout') }));
+		await c.flush(1000);
+		expect(bodies('/v1/logs')[0]!['error']).toMatchObject({
+			message: 'gateway down',
+			cause: { message: 'timeout' }
+		});
+	});
+
+	test("the same user's stored flags don't answer for their new plan", async () => {
+		const native = fakeNative();
+		const send = native.send.bind(native);
+		let isMute = false;
+		native.send = (url, ...rest) =>
+			isMute && url.endsWith('/v1/flags') ? new Promise(() => {}) : send(url, ...rest);
+		const c = start({}, native);
+		c.identify('u_1', { properties: { plan: 'free' } });
+		expect(await c.ready(1000)).toBe(true);
+		await c.flush(1000);
+		isMute = true;
+		c.identify('u_1', { properties: { plan: 'pro' } });
+		expect(await c.ready(50)).toBe(false);
+	});
+});
+
 describe('the traceparent', () => {
+	test('the beginning of a URL does not go on into another host', () => {
+		const target = ['https://api.shop.example'];
+		expect(targetMatches('https://api.shop.example/a', target)).toBe(true);
+		expect(targetMatches('https://api.shop.example.other.example/a', target)).toBe(false);
+	});
+
 	test("only to the targets, through fetch and XMLHttpRequest, with the device's mark, without repeating the header", async () => {
 		const { span_id_prefix: mark } = contract<{ span_id_prefix: string }>('browser.json');
 		const marked = new RegExp(`^00-[0-9a-f]{32}-${mark}[0-9a-f]{8}-01$`);

@@ -1,10 +1,11 @@
 /**
  * The flags of whoever is using the app. With consent, Fita's answer is stored on the device for 24 h; offline, the
- * fetch is retried. The exposure is sent once per flag and user every 24 h.
+ * fetch is retried. The exposure is sent once per flag, user and variant every 24 h.
  */
 
 import { createGate, readAnswers, type FlagAnswer } from '../../shared/src/answers.ts';
 import type { Guard } from '../../shared/src/guard.ts';
+import { contextOf } from '../../shared/src/person.ts';
 import { wellFormedJson } from '../../shared/src/text.ts';
 import { resultOf } from '../../shared/src/transport.ts';
 import type { Config } from './config.ts';
@@ -22,8 +23,11 @@ const MAX_EXPOSED = 10_000;
 export type Flags = {
 	/** Asks Fita for the flags of whoever is using the app; their stored ones already apply. */
 	load(): void;
-	/** The user changed: the previous user's no longer count for `ready`. */
-	reload(): void;
+	/**
+	 * The user changed, or what is known of them: the flags of before no longer count for `ready`. The stored ones
+	 * only apply to another user (`isOther`): the same user's were decided for the old properties.
+	 */
+	reload(isOther: boolean): void;
 	/** The answer for this user, or `undefined` for the `fallback`. Counts the exposure. */
 	decide(name: string): FlagAnswer | undefined;
 	/** The variants already read (`flag.<name>`), which go in every log and error. */
@@ -66,13 +70,7 @@ export function createFlags(
 	/** One fetch. `false`: Fita did not answer, and it should be retried. */
 	async function fetchAnswers(generation: number): Promise<boolean> {
 		const key = keyOf();
-		const { email, company } = visit.person ?? {};
-		const context = {
-			id: visit.who,
-			...(email ? { email } : {}),
-			...(company ? { company } : {}),
-			device: 'app'
-		};
+		const context = contextOf({ ...visit.person, id: visit.who }, 'app');
 		const raw = await device.call(undefined, (n) =>
 			n.send(
 				`${c.host}/v1/flags`,
@@ -140,8 +138,8 @@ export function createFlags(
 		gate.open();
 	}
 
-	function load(): void {
-		if (visit.consented) useSaved();
+	function load(saved = true): void {
+		if (saved && visit.consented) useSaved();
 		wanted++;
 		if (timer) {
 			// the user changed: fetch now, without waiting for the rest of the backoff
@@ -153,7 +151,7 @@ export function createFlags(
 	}
 
 	function expose(name: string, variant: string): void {
-		const key = `${name}\u0000${visit.who}`;
+		const key = `${name}\u0000${visit.who}\u0000${variant}`;
 		const now = Date.now();
 		const last = exposed.get(key);
 		if (!visit.consented || (last !== undefined && now - last <= DAY_MS && now >= last)) return;
@@ -163,10 +161,10 @@ export function createFlags(
 	}
 
 	return {
-		load,
-		reload() {
+		load: () => load(),
+		reload(isOther) {
 			gate.shut();
-			load();
+			load(isOther);
 		},
 		decide(name) {
 			const answer = answers.get(name);

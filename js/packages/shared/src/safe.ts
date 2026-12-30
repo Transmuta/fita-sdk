@@ -30,6 +30,39 @@ export function messageOf(thrown: unknown): string {
 	return attempt(() => (isError(thrown) ? thrown.message : String(thrown)), UNREADABLE);
 }
 
+/** Does it have a `then`: a promise, or a query that only runs when awaited (knex, Prisma, Mongoose)? */
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+	isObject(value) && attempt(() => typeof (value as { then?: unknown }).then === 'function', false);
+
+/**
+ * Calls `done` or `failed` when what the app's function returned ends, and gives back what to return to the app: the
+ * value itself, or a promise with the same result. A query that only runs when awaited runs here, inside whatever is
+ * around: seen as a plain value, it would end before it began. If the app never awaits it, its failure stays quiet,
+ * as an un-awaited query's does; a real promise's stays unhandled.
+ */
+export function whenEnds<T>(result: T, done: () => void, failed: (error: unknown) => void): T {
+	if (!isThenable(result)) {
+		done();
+		return result;
+	}
+	const isReal = attempt(() => result instanceof Promise, false);
+	const running = isReal
+		? (result as unknown as Promise<unknown>)
+		: new Promise<unknown>((resolve, reject) => void result.then(resolve, reject));
+	const after = running.then(
+		(value) => {
+			done();
+			return value;
+		},
+		(error: unknown) => {
+			failed(error);
+			throw error;
+		}
+	);
+	if (!isReal) after.catch(() => {});
+	return after as T;
+}
+
 /** A shallow copy of the app's fields: one that throws when read becomes `[unreadable]`, and the others stay. */
 export function readFields(fields: object): Record<string, unknown> {
 	try {

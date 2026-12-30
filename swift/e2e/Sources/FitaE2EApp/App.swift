@@ -45,7 +45,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         super.init()
         guard ProcessInfo.processInfo.environment["FITA_E2E_COMMAND"] == "traces" else { return }
         AppDelegate.say("born")
-        for name in ["UIApplicationDidFinishLaunching", "UISceneWillEnterForeground", "UIApplicationWillEnterForeground", "UIApplicationDidBecomeActive"] {
+        let names = [
+            "UIApplicationDidFinishLaunching", "UISceneWillEnterForeground",
+            "UIApplicationWillEnterForeground", "UIApplicationDidBecomeActive",
+        ]
+        for name in names {
             NotificationCenter.default.addObserver(forName: Notification.Name("\(name)Notification"), object: nil, queue: nil) { _ in
                 AppDelegate.say(name)
             }

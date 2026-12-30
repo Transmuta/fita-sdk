@@ -34,7 +34,9 @@ export function createApp(
 	guard: Guard,
 	sendEvent: (data: Record<string, unknown>) => void,
 	/** The screen changed. */
-	onScreen: () => void
+	onScreen: () => void,
+	/** The app is back: the visit goes on, or is another one. */
+	onVisit: () => void
 ): App {
 	let opened = false;
 	/** The last screen counted in this visit. */
@@ -76,6 +78,7 @@ export function createApp(
 
 	function toForeground(): void {
 		const another = visit.resume();
+		onVisit();
 		sendOpen(false);
 		if (another) showAgain();
 		void outbox.flush(FLUSH_MS);

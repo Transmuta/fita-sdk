@@ -3,6 +3,8 @@
 # is not published to npm; `packages/lint` only holds the linter's tools.
 packages:
   - packages/*
+  # the apps of the end-to-end scenarios that need a framework's build (e2e/sveltekit.sh, next.sh, nuxt.sh)
+  - e2e/*
 
 engineStrict: true
 
@@ -21,6 +23,13 @@ allowBuilds:
   # optional for bunyan (only in the integration tests), and compiles native code on install: it stays uncompiled, and
   # bunyan carries on without it
   dtrace-provider: false
+  # Cloudflare's runtime, only for the Worker's end-to-end scenario (e2e/edge.sh): the script checks that the binary of
+  # this platform came in its optional package (in the lock, under the quarantine), and only if it didn't, fetches that
+  # same version from registry.npmjs.org
+  workerd: true
+  # Nitro's bundler, only for the Nuxt app of the end-to-end scenario (e2e/nuxt.sh): its script only checks that the
+  # binary of this platform came in its optional package, which the lock brings under the quarantine
+  esbuild: false
 
 # bunyan (only in the integration tests) brings mv, optional, to rotate log files, and with it an old glob with an
 # advisory. We don't use it: it is left out.

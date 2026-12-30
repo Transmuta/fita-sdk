@@ -1,1 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<!-- The provider only takes note of when and why the process was born, before the app's own code (FitaStartProvider). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="sh.fita.reactnative.FitaStartProvider"
+            android:authorities="${applicationId}.fita-rn-start"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -101,13 +101,14 @@ describe('what never leaves the app', () => {
 		});
 	});
 
-	test('allow does not let through what never leaves, and says what it refused', () => {
+	test('allow lets a credential through by its exact name, and says which', () => {
 		const policy = makePolicy({ allow: ['password', 'X-Api-Key', 'cpf'] });
-		expect(policy.refused).toEqual(['password', 'X-Api-Key']);
-		expect(redact({ password: 1, 'X-Api-Key': 2, cpf: 3 }, policy)).toEqual({
-			password: REDACTED,
-			'X-Api-Key': REDACTED,
-			cpf: 3
+		expect(policy.released).toEqual(['password', 'X-Api-Key']);
+		expect(redact({ password: 1, 'X-Api-Key': 2, cpf: 3, old_password: 4 }, policy)).toEqual({
+			password: 1,
+			'X-Api-Key': 2,
+			cpf: 3,
+			old_password: REDACTED
 		});
 	});
 
@@ -262,6 +263,28 @@ describe('an endless value does not hang the app', () => {
 		fast({ password: 'x', nodes });
 		expect(JSON.stringify(fast(direct[0]))).toContain('[…]');
 	});
+});
+
+test('a name one policy has already seen is still decided by the options of another', () => {
+	const [plain, open, closed] = [
+		makePolicy(),
+		makePolicy({ allow: ['api_token'] }),
+		makePolicy({ fields: ['order'] })
+	];
+	for (let round = 0; round < 2; round++) {
+		expect([plain, open, closed].map((p) => p.isSecretName('api_token', 'x'))).toEqual([
+			true,
+			false,
+			true
+		]);
+		expect([plain, open, closed].map((p) => p.isSecretName('order', 'x'))).toEqual([
+			false,
+			false,
+			true
+		]);
+		// more names than are kept, and the answers don't change
+		for (let i = 0; i < 1500; i++) expect(plain.isSecretName(`n${i}`, 'x')).toBe(false);
+	}
 });
 
 describe("textOf: the app's value as text", () => {

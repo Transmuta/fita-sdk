@@ -3,6 +3,7 @@
  * consent, the device and the visit are stored on it; without it, only in memory, and Analytics is not sent.
  */
 
+import type { Traits } from '../../shared/src/person.ts';
 import type { Device } from './device.ts';
 
 const VISITOR = 'visitor';
@@ -11,7 +12,7 @@ const SESSION = 'session';
 const IDLE_MS = 30 * 60_000;
 const ID = /^[a-z0-9]{8,64}$/;
 
-export type Person = { id: string; email: string | undefined; company: string | undefined };
+export type Person = { id: string } & Traits;
 
 export class Visit {
 	visitorId: string;
@@ -20,8 +21,9 @@ export class Visit {
 	/** The current screen, with a slash in front. */
 	screen: string | undefined;
 	consented: boolean;
+	/** When the visit began, in ms. */
+	startedAt: number = Date.now();
 
-	private startedAt = Date.now();
 	private lastSeen = Date.now();
 	private readonly device: Device;
 

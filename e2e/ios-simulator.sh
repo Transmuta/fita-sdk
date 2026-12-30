@@ -86,8 +86,10 @@ export SIMCTL_CHILD_FITA_RELEASE="$FITA_RELEASE" SIMCTL_CHILD_FITA_E2E_COMMAND="
 if [ "$1" = starts ]; then
 	fail=0
 	file="$(xcrun simctl get_app_container "$udid" "$BUNDLE" data)/Library/Caches/fita-starts.txt"
-	open_app() { xcrun simctl launch "$@" "$udid" "$BUNDLE" >/dev/null; }
-	leave() { xcrun simctl launch "$udid" com.apple.Preferences >/dev/null; sleep 4; }
+	# simctl may wait forever for an app that is already there: what follows says if it is
+	quick() { perl -e 'alarm 40; exec @ARGV' xcrun simctl "$@" >/dev/null || echo "  (simctl $1 did not answer)" >&2; }
+	open_app() { quick launch "$@" "$udid" "$BUNDLE"; }
+	leave() { quick launch "$udid" com.apple.Preferences; sleep 4; }
 	# the starts since the last call, in one line
 	starts() { sleep "${1:-6}"; [ ! -f "$file" ] || paste -sd, - <"$file"; rm -f "$file"; }
 	expect() {
@@ -98,13 +100,13 @@ if [ "$1" = starts ]; then
 	expect "the app opened from zero is one cold start" "app.start cold" "$(starts 15)"
 	leave; open_app
 	expect "back from the background is one warm start" "app.start warm" "$(starts)"
-	xcrun simctl terminate "$udid" "$BUNDLE" >/dev/null; sleep 1
+	quick terminate "$udid" "$BUNDLE"; sleep 1
 	# what iOS puts in the environment of a process it starts ahead of time
 	SIMCTL_CHILD_ActivePrewarm=1 open_app
 	expect "a prewarmed process has no cold start" "" "$(starts 15)"
 	leave; open_app
 	expect "and, back from the background, it has a warm one" "app.start warm" "$(starts)"
-	xcrun simctl terminate "$udid" "$BUNDLE" >/dev/null 2>&1 || true
+	quick terminate "$udid" "$BUNDLE"
 	exit "$fail"
 fi
 

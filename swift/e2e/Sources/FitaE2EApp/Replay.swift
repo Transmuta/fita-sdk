@@ -16,8 +16,8 @@ enum Replay {
     /// Of eight digits. The font has all of them with the same width: two secrets make the same screen, except for the
     /// drawing of each digit.
     private static let secrets = ["47119034", "82605517"]
-    /// In each screen: more than one picture, and a chunk each 3 s in the queue.
-    private static let look = 3.5
+    /// In each screen, past the longest the SDK waits between two pictures on a slow machine (`Pace.slowest`).
+    private static let look = 6.5
     private static var folder: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("fita-replay")
     }

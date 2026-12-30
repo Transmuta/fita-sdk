@@ -3,10 +3,11 @@
 // e2e/react-native.sh before building the app).
 import { AppRegistry } from 'react-native';
 import { fita } from '@fita-sh/react-native';
+import { replay } from '@fita-sh/react-native-replay';
 
 import App from './App';
 import { navigationRef } from './navigation';
-import { before } from './steps';
+import { before, seen } from './steps';
 import config from './generated/config.json';
 
 fita.init({
@@ -14,6 +15,10 @@ fita.init({
 	host: config.host,
 	release: config.release,
 	navigation: navigationRef,
+	// with the device traces on in Fita, the test sees each start and each screen that goes out
+	beforeSend: seen,
+	// recorded only if the project says so in Fita
+	replay: replay({ ignoreScreens: ['/pin-*'] }),
 	tracePropagationTargets: config.shop ? [config.shop] : []
 });
 // right after init, before the flags arrive: the scenario checks this answer

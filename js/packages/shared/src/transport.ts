@@ -16,7 +16,11 @@ import { wellFormedJson } from './text.ts';
 
 export type SendResult =
 	| { ok: true }
-	| { ok: false; retry: true; retryAfterMs?: number }
+	/**
+	 * `keptAlive`: the request had `keepalive` and got no answer. If the page is going away, the browser still delivers
+	 * it (`Lane`).
+	 */
+	| { ok: false; retry: true; retryAfterMs?: number; keptAlive?: true }
 	| { ok: false; retry: false; status: number; code: string };
 
 export type Request = { url: string; headers: Record<string, string>; body: string };
@@ -75,6 +79,8 @@ export function fetchTransport(options: {
 	 */
 	cancel?: () => AbortSignal;
 }): Transport {
+	// the browser's cap on `keepalive` is for all the requests in flight together
+	let keptAlive = 0;
 	return async ({ url, headers, body }) => {
 		const doFetch = options.fetch ?? globalThis.fetch;
 		const sendHeaders: Record<string, string> = { ...headers };
@@ -87,6 +93,9 @@ export function fetchTransport(options: {
 				payload = body;
 			}
 		}
+		const bytes = options.keepalive ? new TextEncoder().encode(body).length : 0;
+		const keepalive = options.keepalive === true && keptAlive + bytes <= MAX_KEEPALIVE;
+		if (keepalive) keptAlive += bytes;
 		let response: Response;
 		try {
 			response = await doFetch(url, {
@@ -101,12 +110,12 @@ export function fetchTransport(options: {
 				redirect: 'manual',
 				// above the cap, the browser always refuses `keepalive`: the queue would try again forever, with the
 				// rest stuck behind it
-				...(options.keepalive && new TextEncoder().encode(body).length <= MAX_KEEPALIVE
-					? { keepalive: true }
-					: {})
+				...(keepalive ? { keepalive } : {})
 			});
 		} catch {
-			return { ok: false, retry: true };
+			return keepalive ? { ok: false, retry: true, keptAlive: true } : { ok: false, retry: true };
+		} finally {
+			if (keepalive) keptAlive -= bytes;
 		}
 		const status = response.type === 'opaqueredirect' ? 302 : response.status;
 		const result = resultOf(status, response.headers.get('retry-after'));
@@ -125,6 +134,8 @@ export type LaneOptions = {
 	maxBytes: number;
 	maxBuffer: number;
 	intervalMs: number;
+	/** How many requests may be in flight at once: 1 by default. */
+	parallel?: number;
 	send: (items: string[]) => Promise<SendResult>;
 	onRefused: (status: number, code: string) => void;
 	onDropped?: (count: number) => void;
@@ -144,7 +155,10 @@ function timer(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
 export class Lane {
 	protected items: Item[] = [];
 	private bytes = 0;
-	private sending = false;
+	/** The requests in flight, besides the ones of `leave`. */
+	private active = 0;
+	/** How many failures so far: what a request does with its answer depends on whether another failed meanwhile. */
+	private failures = 0;
 	protected closed = false;
 	private backoffMs = 0;
 	private wakeAt = 0;
@@ -180,12 +194,12 @@ export class Lane {
 	 * process is ending, and there is no time to try again.
 	 */
 	flush(timeoutMs: number, hold = false, once = false): Promise<boolean> {
-		if (this.items.length === 0 && !this.sending) return Promise.resolve(true);
+		if (this.items.length === 0 && this.active === 0) return Promise.resolve(true);
 		this.wakeAt = 0;
 		if (this.scheduled) clearTimeout(this.scheduled);
 		this.scheduled = null;
 		// now, and not through a timer: the timer is unref'd, and in `beforeExit` the process would end before it
-		void this.drain();
+		this.drain();
 		return new Promise((resolve) => {
 			let done = false;
 			const finish = (value: boolean) => {
@@ -266,7 +280,7 @@ export class Lane {
 		this.scheduled = timer(
 			() => {
 				this.scheduled = null;
-				void this.drain();
+				this.drain();
 			},
 			Math.max(0, at - Date.now())
 		);
@@ -289,20 +303,33 @@ export class Lane {
 	/** Sends a batch. `false`: it didn't work, and should be tried again (`wakeAt` says when). */
 	private async ship(batch: Item[]): Promise<boolean> {
 		for (const item of batch) this.flying.add(item);
+		const before = this.failures;
 		let result: SendResult;
 		try {
 			result = await this.o.send(batch.map((item) => item.text));
 		} catch {
 			result = { ok: false, retry: true };
 		}
+		// As the page goes away, the browser rejects the request in flight right before `pagehide`, and still delivers
+		// it when it had `keepalive`. Back in the queue now, `leave` would send it a second time; after a task, the page
+		// that left runs nothing more, and the one that stayed tries again as always.
+		if (!result.ok && result.retry && result.keptAlive)
+			await new Promise((resolve) => setTimeout(resolve, 0));
 		for (const item of batch) this.flying.delete(item);
 		if (!result.ok && result.retry) {
-			this.backoffMs = Math.min(MAX_BACKOFF_MS, this.backoffMs ? this.backoffMs * 2 : 1000);
-			this.wakeAt = Date.now() + (result.retryAfterMs ?? this.backoffMs);
+			// requests that went together and failed together are one failure: the wait doubles once
+			if (this.failures === before) {
+				this.failures++;
+				this.backoffMs = Math.min(MAX_BACKOFF_MS, this.backoffMs ? this.backoffMs * 2 : 1000);
+			}
+			this.wakeAt = Math.max(this.wakeAt, Date.now() + (result.retryAfterMs ?? this.backoffMs));
 			return false;
 		}
-		this.backoffMs = 0;
-		this.wakeAt = 0;
+		// one that worked doesn't undo the wait another one was told to make in the meantime
+		if (this.failures === before) {
+			this.backoffMs = 0;
+			this.wakeAt = 0;
+		}
 		const sent = new Set(batch);
 		this.filter((item) => !sent.has(item));
 		if (!result.ok) this.o.onRefused(result.status, result.code);
@@ -317,23 +344,31 @@ export class Lane {
 		for (const waiter of waiters) waiter.done(true);
 	}
 
-	private async drain(): Promise<void> {
-		if (this.sending) return;
-		this.sending = true;
-		try {
-			while (this.items.length > 0) {
-				const batch = this.take();
-				if (batch.length === 0) break;
-				if (!(await this.ship(batch))) {
-					for (const waiter of this.waiters.filter((w) => w.once)) waiter.done(false);
-					this.waiters = this.waiters.filter((w) => !w.once);
-					this.schedule(0);
-					return;
-				}
-			}
-		} finally {
-			this.sending = false;
-			this.wake();
+	/**
+	 * Sends what is waiting, up to `parallel` requests at once. After a failure a single one goes, to find out whether
+	 * Fita is back, and the others follow it.
+	 */
+	private drain(): void {
+		while (this.active < (this.backoffMs > 0 ? 1 : (this.o.parallel ?? 1))) {
+			const batch = this.take();
+			if (batch.length === 0) break;
+			this.active++;
+			const before = this.failures;
+			void this.ship(batch).then(() => {
+				this.active--;
+				if (this.failures === before) this.drain();
+				if (this.active === 0) this.settled(this.failures !== before);
+			});
 		}
+	}
+
+	/** Nothing in flight: whoever waits hears how it went, and what failed is scheduled again. */
+	private settled(failed: boolean): void {
+		if (this.items.length > 0 && (failed || this.wakeAt > Date.now())) {
+			for (const waiter of this.waiters.filter((w) => w.once)) waiter.done(false);
+			this.waiters = this.waiters.filter((w) => !w.once);
+			this.schedule(0);
+		}
+		this.wake();
 	}
 }

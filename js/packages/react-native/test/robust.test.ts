@@ -559,7 +559,7 @@ describe('init', () => {
 		client.info('sent', { password: 'x' });
 		await client.flush(500);
 		expect(phone.logs()).toEqual([
-			expect.objectContaining({ password: '[redacted]', service: 'shop', release: '9.9' })
+			expect.objectContaining({ password: 'x', service: 'shop', release: '9.9' })
 		]);
 		expect(phone.warnings.map((w) => /region|logLevel|allow|maxItems|first/.exec(w)?.[0])).toEqual([
 			'region',

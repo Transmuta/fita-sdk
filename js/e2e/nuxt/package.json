@@ -1,0 +1,20 @@
+{
+	"name": "fita-e2e-nuxt",
+	"private": true,
+	"type": "module",
+	"description": "The end-to-end scenario (e2e/README.md) in a Nuxt app built with `nuxt build` (Nitro's node-server), as a customer's app runs: @fita-sh/node in a Nitro plugin, @fita-sh/node-tracing, and @fita-sh/browser in a Nuxt plugin.",
+	"scripts": {
+		"build": "nuxt build"
+	},
+	"dependencies": {
+		"@fita-sh/browser": "workspace:*",
+		"@fita-sh/node": "workspace:*",
+		"@fita-sh/node-tracing": "workspace:*",
+		"@opentelemetry/api": "1.10.0"
+	},
+	"devDependencies": {
+		"nuxt": "4.7.1",
+		"vue": "3.5.47",
+		"vue-router": "5.7.2"
+	}
+}

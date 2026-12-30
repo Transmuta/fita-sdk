@@ -135,6 +135,96 @@ describe('the send queue', () => {
 		expect(l.size).toBe(0);
 	});
 
+	describe('with several requests at once', () => {
+		/** A send that answers when told to. */
+		function held(parallel: number) {
+			const answers: ((r: SendResult) => void)[] = [];
+			const made = lane([], {
+				maxItems: 1,
+				intervalMs: 0,
+				parallel,
+				send: () => new Promise((resolve) => answers.push(resolve))
+			});
+			return { ...made, answers };
+		}
+		const down: SendResult = { ok: false, retry: true };
+
+		test('up to the limit go together, and the next one goes when one is answered', async () => {
+			const { l, answers } = held(3);
+			for (const n of [1, 2, 3, 4, 5]) l.push(`"${n}"`, 3);
+			const done = l.flush(1000);
+			expect(answers).toHaveLength(3);
+			answers[1]!({ ok: true });
+			await vi.waitFor(() => expect(answers).toHaveLength(4));
+			for (let i = 0; i < 5; i++) {
+				await vi.waitFor(() => expect(answers.length).toBeGreaterThan(i));
+				answers[i]!({ ok: true });
+			}
+			expect(await done).toBe(true);
+			expect(l.size).toBe(0);
+		});
+
+		test('one pushed with a request in flight does not wait for its answer', async () => {
+			vi.useFakeTimers();
+			const { l, answers } = held(3);
+			l.push('"a"', 3);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(answers).toHaveLength(1);
+			l.push('"b"', 3);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(answers).toHaveLength(2);
+		});
+
+		test('failing together counts once: the wait is 1 s, then a single request finds out', async () => {
+			vi.useFakeTimers();
+			const { l, answers } = held(3);
+			for (const n of [1, 2, 3, 4]) l.push(`"${n}"`, 3);
+			await vi.advanceTimersByTimeAsync(1);
+			for (const answer of answers.splice(0)) answer(down);
+			await vi.advanceTimersByTimeAsync(900);
+			expect(answers).toHaveLength(0);
+			await vi.advanceTimersByTimeAsync(150);
+			expect(answers).toHaveLength(1);
+			answers.splice(0)[0]!({ ok: true });
+			await vi.advanceTimersByTimeAsync(1);
+			expect(answers).toHaveLength(3);
+			for (const answer of answers.splice(0)) answer({ ok: true });
+			await vi.advanceTimersByTimeAsync(1);
+			expect(l.size).toBe(0);
+		});
+
+		test('on the way out, one failure does not give up on those still in flight', async () => {
+			const { l, answers } = held(2);
+			l.push('"a"', 3);
+			l.push('"b"', 3);
+			let result: boolean | undefined;
+			const done = l.flush(1000, false, true).then((r) => (result = r));
+			answers[0]!(down);
+			await new Promise((r) => setTimeout(r, 20));
+			expect(result).toBeUndefined();
+			answers[1]!({ ok: true });
+			await done;
+			expect(result).toBe(false);
+			expect(l.size).toBe(1);
+		});
+
+		test("one that works doesn't undo the wait another was told to make", async () => {
+			vi.useFakeTimers();
+			const { l, answers } = held(2);
+			l.push('"a"', 3);
+			l.push('"b"', 3);
+			await vi.advanceTimersByTimeAsync(1);
+			const [a, b] = answers.splice(0);
+			a!({ ok: false, retry: true, retryAfterMs: 30_000 });
+			await vi.advanceTimersByTimeAsync(1);
+			b!({ ok: true });
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(answers).toHaveLength(0);
+			await vi.advanceTimersByTimeAsync(10_100);
+			expect(answers).toHaveLength(1);
+		});
+	});
+
 	test('once closed, takes nothing more', async () => {
 		const { l, sent } = lane([]);
 		l.close();
@@ -161,6 +251,37 @@ test('a send that throws counts as a network failure: the queue keeps the item a
 });
 
 describe('sending through fetch', () => {
+	test("keepalive stops at the browser's cap for all the requests in flight, not for each one", async () => {
+		const kept: (boolean | undefined)[] = [];
+		const answers: ((r: Response) => void)[] = [];
+		const send = fetchTransport({
+			timeoutMs: 1000,
+			keepalive: true,
+			fetch: ((_url: string, init: RequestInit) => {
+				kept.push(init.keepalive);
+				return new Promise((resolve) => answers.push(resolve));
+			}) as typeof fetch
+		});
+		const request = { url: 'https://in-br.fita.sh/x', headers: {}, body: 'x'.repeat(40_000) };
+		const first = send(request);
+		const second = send(request);
+		for (const answer of answers) answer(new Response('{}'));
+		await Promise.all([first, second]);
+		void send(request);
+		expect(kept).toEqual([true, undefined, true]);
+	});
+
+	test('a keepalive request without an answer says so: the browser may still deliver it', async () => {
+		const send = (keepalive: boolean) =>
+			fetchTransport({
+				timeoutMs: 1000,
+				keepalive,
+				fetch: () => Promise.reject(new TypeError('Failed to fetch'))
+			})({ url: 'https://in-br.fita.sh/x', headers: {}, body: 'x' });
+		expect(await send(true)).toEqual({ ok: false, retry: true, keptAlive: true });
+		expect(await send(false)).toEqual({ ok: false, retry: true });
+	});
+
 	const call = (status: number, init: { body?: string; headers?: Record<string, string> } = {}) => {
 		const seen: { url: string; init: RequestInit }[] = [];
 		const fetch = (async (url: string, req: RequestInit) => {

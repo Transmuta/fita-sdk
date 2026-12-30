@@ -115,6 +115,9 @@ for chunk in chunks:
             touches.setdefault(name, []).append(event["data"]["payload"])
 
 
+print("  pictures: " + ", ".join(f"{name} {len(found)}" for name, found in pictures.items()))
+
+
 def opened(name, raw, n=""):
     file = real / f"{name}{n}-sent.jpg"
     file.write_bytes(raw)

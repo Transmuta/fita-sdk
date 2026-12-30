@@ -1,16 +1,13 @@
 /** The package's public types: the `init` options and what `fita` offers. */
 
 import type { BatchOptions, Region } from '../../shared/src/options.ts';
+import type { Traits } from '../../shared/src/person.ts';
 import type { RedactOptions, RedactRule } from '../../shared/src/redact.ts';
 
 export type Fields = Record<string, unknown>;
 export type Level = 'debug' | 'info' | 'warn' | 'error';
-export type Traits = {
-	email?: string | undefined;
-	name?: string | undefined;
-	company?: string | undefined;
-};
-export type SendItem = { type: 'log' | 'error' | 'event'; data: Record<string, unknown> };
+export type { Device, PropertyValue, Traits } from '../../shared/src/person.ts';
+export type SendItem = { type: 'log' | 'error' | 'event' | 'span'; data: Record<string, unknown> };
 export type Consent = 'granted' | 'pending';
 
 /** A React Navigation route: only the name matters. */
@@ -28,6 +25,18 @@ export type NavigationRef =
 	  }
 	| { current: NavigationRef | null | undefined };
 
+/** The session recording, from `@fita-sh/react-native-replay`: what `init` takes in `replay`. */
+export type Replay = {
+	/** Is its native half in this app? */
+	readonly isHere: boolean;
+	start(): void;
+	/** Whose visit it is. `null`: without consent. */
+	visit(of: { visitorId: string; sessionId: string; startedAt: number } | null): void;
+	/** An error on its way to Fita, already redacted, and the place in the code. */
+	failed(message: string, where: string): void;
+	off(): void;
+};
+
 export type Options = {
 	/** The project's **public** key (`fita_br_pub_…`). The secret one is rejected. */
 	key: string;
@@ -37,7 +46,7 @@ export type Options = {
 	env?: string | undefined;
 	/** The region (`br`, `us`, `de`). The key already carries its own, and the key's applies. */
 	region?: Region | undefined;
-	/** The batch: `{ intervalMs: 1000, maxItems: 500, maxBytes: 1048576 }`. The maximums can only go down. */
+	/** The batch: `{ intervalMs: 1000, maxItems: 100, maxBytes: 61440 }`. The maximums can only go down (what Fita takes at once from a public key). */
 	batch?: BatchOptions | undefined;
 	/** The minimum log level: `info` in production, `debug` outside it. */
 	logLevel?: Level | undefined;
@@ -49,6 +58,11 @@ export type Options = {
 	navigation?: NavigationRef | undefined;
 	/** `pending` holds back Analytics until `fita.consent(true)`. `granted` by default. */
 	consent?: Consent | undefined;
+	/**
+	 * The user's properties (`identify(id, { properties })`) that Fita keeps, shown on the person's page and usable in
+	 * cohorts: a list of names (`['plan', 'country']`). The others only decide flags. None by default.
+	 */
+	keepProperties?: string[] | undefined;
 	/** What is sent from the console: `warn` (warnings and errors, the default), `all` or `false`. */
 	console?: 'warn' | 'all' | false | undefined;
 	/** Sends the app's unhandled JavaScript errors and promises rejected without a `catch`. On by default. */
@@ -57,8 +71,28 @@ export type Options = {
 	nativeCrashes?: boolean | undefined;
 	/** Where the `traceparent` goes: the host of the app's API (subdomains included), the start of the URL or a regular expression. Empty by default. */
 	tracePropagationTargets?: (string | RegExp)[] | undefined;
-	/** What to hide besides what is never sent. */
+	/**
+	 * `false` turns off device traces (the start, the screens and the requests) in this app. Without it, they are turned on, and
+	 * their fraction chosen, in Fita (off by default). The `traceparent` goes to the targets either way.
+	 */
+	traces?: boolean | undefined;
+	/**
+	 * The session recording: `replay: replay()`, from `@fita-sh/react-native-replay` (Android and iOS). It is turned
+	 * on, and its fraction chosen, in Fita (off by default); without this, it is not in the app.
+	 */
+	replay?: Replay | false | undefined;
+	/** What to hide besides what is hidden by default, or what to let through. */
 	redact?: RedactRule[] | RedactOptions | undefined;
+	/**
+	 * The burst cap on logs: at most `max` logs per `periodMs`, so a loop that logs without stopping doesn't spend the
+	 * plan. Logs at `warn` and above count apart. `false` turns it off. Default: `{ max: 10000, periodMs: 5000 }`.
+	 */
+	burst?: { max?: number; periodMs?: number } | false | undefined;
+	/**
+	 * Errors never sent, by a text or a regular expression found in the message or in `Type: message`, as in Sentry:
+	 * `ignoreErrors: ['Network request failed', /^AbortError/]`.
+	 */
+	ignoreErrors?: (string | RegExp)[] | undefined;
 	/** Receives each item and returns it changed, or `null` not to send it. Redaction runs afterwards. */
 	beforeSend?: ((item: SendItem) => SendItem | null) | undefined;
 	/** `false` turns everything off without removing the calls from the code. */
@@ -68,10 +102,10 @@ export type Options = {
 /** Contract 1 in React Native. */
 export interface Fita {
 	init(options: Options): void;
-	debug(message: string, fields?: Fields): void;
-	info(message: string, fields?: Fields): void;
-	warn(message: string, fields?: Fields): void;
-	error(message: string, fields?: Fields): void;
+	debug(message: string, fields?: Fields | Error): void;
+	info(message: string, fields?: Fields | Error): void;
+	warn(message: string, fields?: Fields | Error): void;
+	error(message: string, fields?: Fields | Error): void;
 	captureError(error: unknown, fields?: Fields): string | undefined;
 	identify(id: string | number, traits?: Traits): void;
 	track(event: string, properties?: Fields): void;

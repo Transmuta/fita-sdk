@@ -19,6 +19,7 @@ export interface Spec extends TurboModule {
 	setContext(context: string): void;
 	send(url: string, headers: string, body: string, maxResponseBytes: number): Promise<string>;
 	close(): void;
+	nextStart(): Promise<string>;
 }
 
 const NativeFita: Spec | null = TurboModuleRegistry.get<Spec>('FitaReactNative');
