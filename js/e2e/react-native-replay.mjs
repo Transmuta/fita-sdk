@@ -62,7 +62,7 @@ function hear(line) {
 		const { name, at } = JSON.parse(json);
 		if (screens.has(name)) screens.get(name).to = at;
 	}
-	if (what === 'FITA_TOUCHED') made.push({ at: Date.now(), ...JSON.parse(json) });
+	if (what === 'FITA_TOUCHED') made.push(JSON.parse(json));
 	if (what === 'FITA_E2E') result = JSON.parse(json);
 	return what === 'FITA_E2E';
 }

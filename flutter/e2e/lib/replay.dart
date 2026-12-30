@@ -33,9 +33,10 @@ import 'package:flutter/services.dart';
 
 // the same digits in another order, in each half: in the iPhone's font they are not all of the same width
 const _secrets = ['47119034', '17414309'];
-// past the longest the SDK waits between two pictures, which it does while they cost much: in debug, and on an emulator while
-// something moves
-const _look = Duration(milliseconds: 6500);
+// Past the longest the SDK waits between two pictures (6 s), which it does while they cost much: in debug, and on an emulator
+// while something moves. The simulator only runs debug, where reading a screen takes up to 40 ms: there, past two of them,
+// for the picture that is on its way when the screen changes is thrown away.
+final _look = Duration(milliseconds: Platform.isIOS ? 13000 : 6500);
 const _move = Duration(seconds: 8);
 const _channel = MethodChannel('scenario');
 final _isIOS = defaultTargetPlatform == TargetPlatform.iOS;
@@ -376,25 +377,10 @@ class ReplaySteps {
   final void Function(String line) _say;
   final _real = <String, _Pixels>{};
   final _when = <String, (int, int)>{};
-  final _turns = <String, int>{};
-  String _path = 'the start';
-  bool _isOver = false;
   Offset _pay = Offset.zero;
   String _folder = '';
 
-  // How long the recording waits for its turn, which is the last one of the device: without it there are no pictures.
-  Future<void> _watchTurns() async {
-    const channel = MethodChannel('sh.fita/flutter_replay');
-    while (!_isOver) {
-      final path = _path, watch = Stopwatch()..start();
-      await channel.invokeMethod<bool>('wifi');
-      _turns[path] = max(_turns[path] ?? 0, watch.elapsedMilliseconds);
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    }
-  }
-
   Future<void> run() async {
-    if (_isIOS) unawaited(_watchTurns());
     _folder = (await _channel.invokeMethod<String>('folder'))!;
     await Future<void>.delayed(const Duration(seconds: 2));
     await _still(0, 'a');
@@ -405,7 +391,6 @@ class ReplaySteps {
       n = _fita.chunks.length;
       await Future<void>.delayed(const Duration(seconds: 8));
     }
-    _isOver = true;
     await _weigh();
     _expect('close(20000): true', await Fita.close(const Duration(seconds: 20)));
     await Future<void>.delayed(const Duration(seconds: 1));
@@ -527,7 +512,6 @@ class ReplaySteps {
 
   void _screen(String name) {
     Fita.screen(name);
-    _path = name;
     _when.putIfAbsent(name, () => (DateTime.now().millisecondsSinceEpoch, 1 << 52));
   }
 
@@ -726,7 +710,6 @@ class ReplaySteps {
     for (final MapEntry(key: path, value: at) in moments.entries) {
       _say('pictures of $path, in ms after it came: ${at.join(', ')}');
     }
-    if (_turns.isNotEmpty) _say('the longest wait for a turn, in ms: $_turns');
     _expect('the largest picture has $largest bytes', largest > 0 && largest < 60000);
     for (final name in [
       'shop',
