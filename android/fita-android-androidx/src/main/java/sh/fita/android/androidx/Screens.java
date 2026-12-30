@@ -3,6 +3,7 @@ package sh.fita.android.androidx;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.Window;
 import androidx.navigation.NavController;
@@ -12,7 +13,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
-import sh.fita.android.Fita;
 import sh.fita.android.FitaBridge;
 
 /**
@@ -91,7 +91,7 @@ final class Screens implements FitaBridge.ScreenHost {
     }
 
     private void watch(Activity activity) {
-        if (watched.add(activity)) Fragments.watch(activity, () -> changed(activity));
+        if (watched.add(activity)) Fragments.watch(activity, () -> changed(activity), what -> later.run(activity, what));
     }
 
     // ----- what is inside it -----
@@ -117,7 +117,9 @@ final class Screens implements FitaBridge.ScreenHost {
             String route = Routes.template(destination.getRoute());
             if (route == null) return;
             own = null;
-            Fita.screen(route);
+            // what Compose composes for it may only be in the second drawing
+            FitaBridge.screenBegan(owner, SystemClock.elapsedRealtime(), 2);
+            FitaBridge.screen(route);
         });
     }
 
@@ -148,7 +150,7 @@ final class Screens implements FitaBridge.ScreenHost {
         if (name == null) name = own;
         own = null;
         // null: a Fragment left, and nothing took its place yet
-        if (name != null) Fita.screen(name);
+        if (name != null) FitaBridge.screen(name);
     }
 
     private String route(Activity activity) {

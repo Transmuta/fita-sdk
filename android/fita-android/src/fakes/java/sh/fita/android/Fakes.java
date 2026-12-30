@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 
 /** The tests' fake device and network. */
@@ -23,6 +24,8 @@ final class Fakes {
         final List<String> printed = Collections.synchronizedList(new ArrayList<String>());
 
         volatile String symbolsId;
+        volatile boolean offline;
+        volatile boolean wifi = true;
 
         FakePlatform(File dir) {
             this.dir = dir;
@@ -60,6 +63,16 @@ final class Fakes {
             Map<String, Object> c = new LinkedHashMap<>();
             c.put("os", os);
             return c;
+        }
+
+        @Override
+        public boolean isOffline() {
+            return offline;
+        }
+
+        @Override
+        public boolean isOnWifi() {
+            return wifi;
         }
 
         @Override
@@ -126,6 +139,41 @@ final class Fakes {
                 throw new IOException(e);
             }
             return new Response(flagsStatus, flagsBody.getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** What Fita says of the session recording, in JSON. */
+        volatile String replay;
+        /** What Fita says of the device's traces: null (and nothing of the recording), and the question itself is refused. */
+        volatile Double traces;
+        volatile int tracesStatus = 200;
+        final AtomicInteger asked = new AtomicInteger();
+
+        @Override
+        Response get(String url, int limit) throws IOException {
+            asked.incrementAndGet();
+            if (offline) throw new IOException("offline");
+            Double rate = traces;
+            String recording = replay;
+            if (rate == null && recording == null) return new Response(404, new byte[0]);
+            return new Response(tracesStatus, ("{\"traces\":{\"sample_rate\":" + (rate == null ? 0 : rate) + "},\"replay\":" + (recording == null ? "{}" : recording) + "}").getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** The spans that left, one by one: its name, its ids and its attributes together. */
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> spans() throws Json.ParseException {
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Sent s : to("/v1/traces")) {
+                Map<String, Object> body = (Map<String, Object>) ((List<Object>) ((Map<String, Object>) s.json()).get("resourceSpans")).get(0);
+                Map<String, Object> scope = (Map<String, Object>) ((List<Object>) body.get("scopeSpans")).get(0);
+                for (Map<String, Object> span : (List<Map<String, Object>>) scope.get("spans")) {
+                    Map<String, Object> flat = new LinkedHashMap<>(span);
+                    for (Map<String, Object> a : (List<Map<String, Object>>) flat.remove("attributes")) {
+                        flat.put((String) a.get("key"), ((Map<String, Object>) a.get("value")).values().iterator().next());
+                    }
+                    out.add(flat);
+                }
+            }
+            return out;
         }
 
         List<Sent> to(String path) {

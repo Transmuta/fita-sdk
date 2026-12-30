@@ -20,6 +20,7 @@ final class Visit {
 
     private final Store store;
     private volatile boolean consented;
+    private volatile boolean outer; // of the outer SDK, which keeps it: nothing is saved here
     private volatile String visitorId = randomId();
     private volatile String sessionId = randomId();
     private volatile long started = System.currentTimeMillis();
@@ -43,6 +44,23 @@ final class Visit {
 
     String sessionId() {
         return sessionId;
+    }
+
+    /** When the visit began, in ms. */
+    long started() {
+        return started;
+    }
+
+    /** The outer SDK's visit ({@link FitaBridge#visit}); {@code null} without consent. */
+    void replace(String visitor, String session, long since) {
+        outer = true;
+        if (visitor != null && session != null) {
+            visitorId = visitor;
+            sessionId = session;
+            started = since;
+        }
+        consented = visitor != null && session != null;
+        lastSeen = System.currentTimeMillis();
     }
 
     boolean consented() {
@@ -98,7 +116,9 @@ final class Visit {
 
     /** The app came back to the foreground at {@code now}. {@code true} if another visit starts. */
     boolean resume(long now) {
-        boolean another = idle(lastSeen, now);
+        boolean isOver = idle(lastSeen, now);
+        if (outer && isOver) consented = false; // until the outer SDK says which one it is now
+        boolean another = !outer && isOver;
         if (another) {
             sessionId = randomId();
             started = now;
@@ -109,7 +129,7 @@ final class Visit {
 
     /** Saves the visit, with the last time the app did something. */
     void save() {
-        if (!consented) return;
+        if (!consented || outer) return;
         Map<String, Object> s = new LinkedHashMap<>();
         s.put("id", sessionId);
         s.put("started", started);

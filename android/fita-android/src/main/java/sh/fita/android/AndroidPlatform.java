@@ -1,8 +1,14 @@
 package sh.fita.android;
 
+import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.TrafficStats;
 import android.os.Build;
 import android.os.Process;
@@ -11,7 +17,11 @@ import android.util.Log;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -132,6 +142,51 @@ final class AndroidPlatform implements Platform {
         runtime.put("version", Build.VERSION.RELEASE);
         contexts.put("runtime", runtime);
         return contexts;
+    }
+
+    /**
+     * With the app's permission to look at the network ({@code ACCESS_NETWORK_STATE}), Android answers. Without it, there
+     * is none when no interface but the loopback has an address that reaches somewhere.
+     */
+    @Override
+    public boolean isOffline() {
+        try {
+            if (mayAskOfTheNetwork()) {
+                return hasNoNetwork((ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE));
+            }
+            for (NetworkInterface each : Collections.list(NetworkInterface.getNetworkInterfaces())) if (reaches(each)) return false;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean mayAskOfTheNetwork() {
+        return app.checkCallingOrSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Only with the app's permission to look at the network: there is no other way to tell one from the other. */
+    @Override
+    @SuppressLint("MissingPermission") // checked: the app has it, and not this package
+    public boolean isOnWifi() {
+        if (Build.VERSION.SDK_INT < 23 || !mayAskOfTheNetwork()) return false;
+        ConnectivityManager manager = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+        NetworkCapabilities now = manager.getNetworkCapabilities(manager.getActiveNetwork());
+        return now != null && (now.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || now.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+    }
+
+    @SuppressLint("MissingPermission") // isOffline checked it: the app has it, and not this package
+    @SuppressWarnings("deprecation")
+    private static boolean hasNoNetwork(ConnectivityManager manager) {
+        if (Build.VERSION.SDK_INT >= 23) return manager.getActiveNetwork() == null;
+        NetworkInfo active = manager.getActiveNetworkInfo();
+        return active == null || !active.isConnected();
+    }
+
+    static boolean reaches(NetworkInterface each) throws SocketException {
+        if (!each.isUp() || each.isLoopback()) return false;
+        for (InetAddress address : Collections.list(each.getInetAddresses())) if (!address.isLinkLocalAddress()) return true;
+        return false;
     }
 
     @Override

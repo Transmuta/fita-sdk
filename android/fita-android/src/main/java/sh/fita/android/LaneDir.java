@@ -103,6 +103,12 @@ final class LaneDir {
         return found;
     }
 
+    /** Deletes everything in the folder. */
+    void clear() {
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files != null) for (File f : files) f.delete();
+    }
+
     /** The queue's order: from oldest to newest. */
     static void sort(List<Batch> batches) {
         Collections.sort(batches, (a, b) -> Long.compare(a.createdAt, b.createdAt));

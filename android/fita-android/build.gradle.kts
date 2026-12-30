@@ -7,7 +7,7 @@ plugins {
 
 group = "sh.fita"
 version = "0.1.0"
-description = "The Fita SDK for Android: logs, errors, Analytics and Flags, with no dependencies."
+description = "The Fita SDK for Android: logs, errors, Analytics, Flags and device traces, with no dependencies."
 
 android {
     namespace = "sh.fita.android"

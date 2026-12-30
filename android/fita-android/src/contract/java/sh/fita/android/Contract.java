@@ -2,9 +2,11 @@ package sh.fita.android;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -62,7 +64,7 @@ final class Contract {
         Result r = new Result();
         redact(load(source, "redact.json"), r);
         driverText(load(source, "driver_text.json"), r);
-        spaces(r);
+        spaces(load(source, "redact.json"), r);
         keys(load(source, "keys.json"), r);
         errors(load(source, "errors.json"), r);
         errorDetails(load(source, "error_details.json"), r);
@@ -70,6 +72,7 @@ final class Contract {
         text(load(source, "text.json"), r);
         person(load(source, "person.json"), r);
         burst(load(source, "burst.json"), r);
+        deviceSpans(load(source, "device_spans.json"), r);
         r.expect(((Number) load(source, "sending.json").get("errors_at_once_device")).intValue(), Lanes.ERRORS_AT_ONCE, "errors at once");
         return r;
     }
@@ -108,28 +111,78 @@ final class Contract {
         r.expectTrue(ran >= 8, "the broken text cases");
     }
 
+    /** From what happened in the app to the span, the two cleanings, how much Fita asks for and which ones go. */
+    private static void deviceSpans(Map<String, Object> c, Result r) throws Exception {
+        for (Map<String, Object> k : list(c, "cases")) {
+            Map<String, Object> want = (Map<String, Object>) k.get("span");
+            long at = Long.parseLong((String) want.get("startTimeUnixNano")) / 1_000_000;
+            Span span = happened((Map<String, Object>) k.get("happened"), at);
+            Map<String, Object> clean = Redact.redactItem("span", span.data(), Redact.Policy.defaults());
+            r.expect(want, Json.parse(span.otlp(clean, (String) want.get("traceId"), (String) want.get("spanId")), 1 << 16, 16), "span: " + k.get("name"));
+        }
+        for (Map<String, Object> k : list(c, "urls")) {
+            SpanAddress got = SpanAddress.of((String) k.get("input"));
+            r.expect(k.get("expected"), got == null ? "" : got.url, "a span's address: " + k.get("input"));
+        }
+        for (Map<String, Object> k : list(c, "screens")) r.expect(k.get("expected"), SpanAddress.screen((String) k.get("input")), "a span's screen: " + k.get("input"));
+        for (Map<String, Object> k : list((Map<String, Object>) c.get("settings"), "cases")) {
+            boolean on = Boolean.TRUE.equals(k.get("consent")) && ((Map<String, Object>) k.get("code")).isEmpty();
+            // consent and the option of the code are the client's (TracesTest)
+            if (on) r.expect(((Number) k.get("rate")).doubleValue(), AppSettings.rate(AppSettings.part(k.get("answer"), "traces").get("sample_rate")), "how much: " + k.get("name"));
+        }
+        for (Map<String, Object> k : list((Map<String, Object>) c.get("sending"), "cases")) {
+            boolean[] sent = new boolean[1];
+            Tracer tracer = new Tracer(new Visit(new Store(null), true), (ids, span) -> sent[0] = true);
+            tracer.rate(((Number) k.get("rate")).doubleValue());
+            int status = Boolean.TRUE.equals(k.get("error")) ? 503 : 200;
+            tracer.finish(new Tracer.Ids((String) k.get("trace_id"), "f17af17a00000001"), Span.request("GET", "https://api.example.com/", null, status, null, 0, 0, ""));
+            r.expect(k.get("sent"), sent[0], "is it sent: " + k);
+        }
+        r.expectTrue(new Tracer.Ids().span.matches(c.get("span_id_prefix") + "[0-9a-f]{8}"), "the mark of a device's span");
+    }
+
+    private static Span happened(Map<String, Object> what, long at) {
+        long nanos = ((Number) what.get("ms")).longValue() * 1_000_000;
+        String session = "visit0001";
+        if ("app.start".equals(what.get("kind"))) return Span.start("cold".equals(what.get("start")), at, nanos, session);
+        String screen = (String) what.get("screen");
+        if ("screen".equals(what.get("kind"))) return Span.screen(screen, at, nanos, session);
+        int status = ((Number) or(what, "status", 0)).intValue();
+        return Span.request((String) what.get("method"), (String) what.get("url"), screen, status, (String) what.get("failure"), at, nanos, session);
+    }
+
     // the same text, if it has no half of a character
     private static String fixed(String s) {
         return new String(s.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
     }
 
-    /** Texts built to hang the search: the best time of three. */
-    private static void cost(List<Map<String, Object>> cases, long max, Redact.Policy policy, Result r) {
+    /** Texts built to hang the search: the time grows with the text, and no faster ({@link Growth}). */
+    private static void cost(Map<String, Object> c, List<Map<String, Object>> cases, Redact.Policy policy, Result r) {
+        Growth growth = new Growth((Map<String, Object>) c.get("cost_growth"));
         for (Map<String, Object> k : cases) {
-            String input = join((List<Object>) k.get("input"));
-            String want = join((List<Object>) k.get("expected"));
-            long best = Long.MAX_VALUE;
-            String got = null;
-            for (int i = 0; i < 3 && best > max; i++) {
-                long start = System.nanoTime();
-                got = Redact.redactText(input, policy);
-                best = Math.min(best, (System.nanoTime() - start) / 1_000_000);
-            }
+            List<Object> pieces = (List<Object>) k.get("input");
             // without the text in the message: it is 33 KB
-            r.expectTrue(want.equals(got), "time, the result: " + k.get("name"));
-            r.times.add(best + " ms, of " + max + ": " + k.get("name"));
-            r.expectTrue(best <= max, "time: " + k.get("name") + " took " + best + " ms, and the cap is " + max);
+            r.expectTrue(Growth.build((List<Object>) k.get("expected"), 1).equals(Redact.redactText(Growth.build(pieces, 1), policy)),
+                    "cost, the result: " + k.get("name"));
+            boolean linear = growth.isLinear(pieces, text -> Redact.redactText(text, policy));
+            String times = String.format(Locale.ROOT, "%.1f times longer, %.2f ms", growth.ratio, growth.millis);
+            r.times.add(times + ": " + k.get("name"));
+            r.expectTrue(linear, "cost: " + k.get("name") + " took " + times);
         }
+    }
+
+    /** The measure itself: a rule that is quadratic on purpose fails, each {@code ab} looking for an end that is not there. */
+    private static void growth(Map<String, Object> c, Result r) {
+        Growth growth = new Growth((Map<String, Object>) c.get("cost_growth"));
+        List<Object> pieces = Collections.singletonList(Arrays.asList("ab", 16_000L));
+        int[] ends = new int[1];
+        boolean linear = growth.isLinear(pieces, text -> {
+            for (int i = text.indexOf("ab"); i >= 0; i = text.indexOf("ab", i + 1)) {
+                for (int end = i; end < text.length(); end++) if (text.charAt(end) == '!') ends[0]++;
+            }
+        });
+        r.times.add(String.format(Locale.ROOT, "%.1f times longer: the quadratic rule, which fails", growth.ratio));
+        r.expectTrue(!linear && ends[0] == 0, "a quadratic rule is not told from a linear one: " + growth.ratio);
     }
 
     /** What a driver writes in a text. No option lets it through. The {@code steps} and the {@code queries} are left out: this SDK keeps no trail and sends no spans. */
@@ -137,37 +190,78 @@ final class Contract {
         Redact.Policy policy = new Redact.Policy(null, null, Collections.singletonList("password"), false);
         List<Map<String, Object>> cases = new ArrayList<>(list(c, "passwords"));
         cases.addAll(list(c, "rows"));
-        cases.addAll(list(c, "statements"));
-        r.expectTrue(cases.size() >= 154 && list(c, "statements").size() >= 50 && list(c, "cost").size() >= 17, "the cases of what a driver writes");
+        // what says that the text has a database's log is a command of MongoDB's, which only a server writes: the rule of
+        // command_log.json is not on Android
+        for (Map<String, Object> k : list(c, "statements")) if (!"a statement after a log of MongoDB's, in a list".equals(k.get("name"))) cases.add(k);
+        // the ones with a logger are a log's, and the others are in any text
+        for (Map<String, Object> k : list(c, "query_logs")) if (!k.containsKey("logger")) cases.add(k);
+        r.expectTrue(cases.size() >= 305 && list(c, "statements").size() >= 78 && list(c, "query_logs").size() >= 128 && list(c, "cost").size() >= 40,
+                "the cases of what a driver writes");
         for (Map<String, Object> k : cases) {
             String clean = Redact.redactText((String) k.get("input"), policy);
             r.expect(k.get("expected"), clean, "driver: " + k.get("name"));
             r.expect(clean, Redact.redactText(clean, policy), "driver, again on the redacted text: " + k.get("name"));
         }
-        cost(list(c, "cost"), ((Number) c.get("cost_max_ms")).longValue(), policy, r);
+        queries(c, policy, r);
+        cost(c, list(c, "cost"), policy, r);
+        growth(c, r);
+    }
+
+    /** What only the rest of the item says: the logger, the field with the parameters, the database. */
+    private static void queries(Map<String, Object> c, Redact.Policy policy, Result r) {
+        r.expect(c.get("query_loggers"), Arrays.asList(QueryFields.LOGGERS), "the loggers of queries");
+        for (Map<String, Object> k : list(c, "query_logs")) {
+            Map<String, Object> log = new LinkedHashMap<>();
+            log.put("logger", or(k, "logger", "app"));
+            log.put("message", k.get("input"));
+            r.expect(k.get("expected"), Redact.redactItem("log", log, policy).get("message"), "query, in a log: " + k.get("name"));
+        }
+        List<Map<String, Object>> items = list(c, "items");
+        r.expectTrue(items.size() >= 22, "the items with a query");
+        for (Map<String, Object> k : items) {
+            r.expect(k.get("expected"), Redact.redactItem(k.get("type"), (Map<String, Object>) k.get("input"), policy), "item: " + k.get("name"));
+        }
     }
 
     /**
      * Besides the contract: a secret with an unusual space around it. What a space is depends on the version of the
      * system, and so this also runs on the device.
      */
-    static void spaces(Result r) {
+    static void spaces(Map<String, Object> c, Result r) {
         Redact.Policy policy = Redact.Policy.defaults();
-        for (char c : "\t\n\u000b\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".toCharArray()) {
-            for (String[] k : new String[][] {
-                {"a~token=abc~b", "a~token=[redacted]~b"}, {"~key=abc&id=7", "~key=[redacted]&id=7"}, {"code=[redacted]~b", "code=[redacted]~b"},
-                {"a~Bearer abcdefgh12~b", "a~Bearer [redacted]~b"}, {"a~eyJhbGci.eyJzdWIi.abc~b", "a~[redacted]~b"}, {"a~52998224725~b", "a~[redacted]~b"},
-                {"a~{password=abc}~b", "a~{password=[redacted]}~b"}, {"postgres://shop:test@db/shop~x@y", "postgres://shop:[redacted]@db/shop~x@y"},
-                {"x insert~into~t~values~('ana') - y", "x insert~into~t~values~('[redacted]') - y"},
-            }) {
-                r.expect(k[1].replace('~', c), Redact.redactText(k[0].replace('~', c), policy), "U+" + Integer.toHexString(c) + ": " + k[0]);
-            }
+        List<Object> spaces = (List<Object>) ((Map<String, Object>) c.get("v2")).get("spaces");
+        r.expectTrue(spaces.size() >= 24, "the spaces");
+        for (Object hex : spaces) {
+            char space = (char) Integer.parseInt((String) hex, 16);
+            boolean usual = space == ' ' || space == '\t';
+            // an unusual one is part of the value of a parameter
+            every(space, r, policy, new String[][] {
+                {"~key=abc&id=7", "~key=[redacted]&id=7"}, {"a~token=abc~b", usual ? "a~token=[redacted]~b" : "a~token=[redacted]"},
+                {"a~Bearer~abcdefgh12~b", "a~Bearer~[redacted]~b"}, {"a~eyJhbGci.eyJzdWIi.abc~b", "a~[redacted]~b"},
+                {"a~52998224725~b", "a~[redacted]~b"}, {"a~{password~:~'abc'}~b", "a~{password~:~'[redacted]'}~b"},
+                {"{id=7,~password~=~abc}", "{id=7,~password~=~[redacted]}"},
+            });
         }
-        // these are not spaces, and so are part of the value
-        for (char c : "\u0085\u001c\u001d\u001e\u001f\u180e\u200b".toCharArray()) {
-            r.expect("a token=[redacted] b", Redact.redactText("a token=abc" + c + "def b", policy), "U+" + Integer.toHexString(c) + " in a value");
-            r.expect("a token=[redacted] b", Redact.redactText("a token=[redacted]" + c + "def b", policy), "U+" + Integer.toHexString(c) + " after what is hidden");
-            r.expect("http://a:[redacted]@db", Redact.redactText("http://a:b" + c + "c@db", policy), "U+" + Integer.toHexString(c) + " in an address");
+        // what a database writes has the ones of JavaScript
+        for (char space : "\t\n\u000b\f\r \u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".toCharArray()) {
+            every(space, r, policy, new String[][] {
+                {"postgres://shop:test@db/shop~x@y", "postgres://shop:[redacted]@db/shop~x@y"},
+                {"x insert~into~t~values~('ana') - y", "x insert~into~t~values~('[redacted]') - y"},
+                {"DEBUG:~select~a~from~t~where~b~=~'ana'", "DEBUG:~select~a~from~t~where~b~=~'[redacted]'"},
+            });
+        }
+        // these are not spaces anywhere
+        for (char other : "\u001c\u001d\u001e\u001f\u180e\u200b".toCharArray()) {
+            every(other, r, policy, new String[][] {
+                {"a token=abc~def b", "a token=[redacted] b"}, {"a token=[redacted]~def b", "a token=[redacted] b"},
+                {"http://a:b~c@db", "http://a:[redacted]@db"}, {"a~token=abc", "a~token=abc"},
+            });
+        }
+    }
+
+    private static void every(char c, Result r, Redact.Policy policy, String[][] cases) {
+        for (String[] k : cases) {
+            r.expect(k[1].replace('~', c), Redact.redactText(k[0].replace('~', c), policy), "U+" + Integer.toHexString(c) + ": " + k[0]);
         }
     }
 
@@ -182,7 +276,7 @@ final class Contract {
                     "text, version 2: " + k.get("name"));
         }
         List<Map<String, Object>> objects = v2(c, "objects", r);
-        r.expectTrue(objects.size() >= 50, "the cases of an object turned into text");
+        r.expectTrue(objects.size() >= 52, "the cases of an object turned into text");
         for (Map<String, Object> k : objects) {
             Redact.Policy policy = policy((Map<String, Object>) or(k, "options", new LinkedHashMap<String, Object>()));
             String clean = Redact.redactText((String) k.get("input"), policy);
@@ -192,7 +286,7 @@ final class Contract {
         List<Map<String, Object>> cost = new ArrayList<>(list(c, "cost"));
         cost.addAll(list(c, "objects_cost"));
         r.expectTrue(cost.size() >= 20, "the time cases");
-        cost(cost, ((Number) c.get("cost_max_ms")).longValue(), Redact.Policy.defaults(), r);
+        cost(c, cost, Redact.Policy.defaults(), r);
         for (Map<String, Object> k : v2(c, "fields", r)) {
             Redact.Policy policy = policy((Map<String, Object>) k.get("options"));
             r.expect(k.get("expected"), Redact.redact(k.get("input"), policy), "fields: " + k.get("name"));
@@ -230,16 +324,6 @@ final class Contract {
         }
         return new Redact.Policy(fields, expressions, (List<String>) or(o, "allow", new ArrayList<>()),
                 !Boolean.FALSE.equals(o.get("patterns")));
-    }
-
-    // a text written as repeated pieces: [[text, times], ...]
-    private static String join(List<Object> parts) {
-        StringBuilder sb = new StringBuilder();
-        for (Object p : parts) {
-            List<Object> part = (List<Object>) p;
-            for (long i = ((Number) part.get(1)).longValue(); i > 0; i--) sb.append((String) part.get(0));
-        }
-        return sb.toString();
     }
 
     static void keys(Map<String, Object> c, Result r) {

@@ -85,6 +85,32 @@ class FitaScreensTest {
         public Context getApplicationContext() {
             return this;
         }
+
+        final Content content = new Content();
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T extends View> T findViewById(int id) {
+            return (T) content;
+        }
+    }
+
+    /** What the core looks at to know if the Activity already appeared, and how many times it did. */
+    static class Content extends ViewGroup {
+        int asked;
+
+        Content() {
+            super(null);
+        }
+
+        @Override
+        public boolean isLaidOut() {
+            asked++;
+            return true;
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {}
     }
 
     static class BrokenActivity extends FragmentActivity {
@@ -233,8 +259,12 @@ class FitaScreensTest {
     }
 
     private void start(FitaOptions options) {
+        start(options, null);
+    }
+
+    private void start(FitaOptions options, Double traces) {
         if (fita != null) fita.close();
-        fita = new Recorder(new File(tmp, "fita"), options);
+        fita = new Recorder(new File(tmp, "fita" + traces), options, traces);
         FitaScreens.use(new Screens((activity, what) -> layouts.add(what)));
     }
 
@@ -396,6 +426,52 @@ class FitaScreensTest {
         add(host.getChildFragmentManager(), new OrdersFragment(), "feed");
         layout();
         screens("/screen", "/feed");
+    }
+
+    // ----- how long a screen took: what begins one -----
+
+    // what the core is told, by what it asks the window: with the traces off, or for what is no screen, nothing
+    int asked(MainActivity main, Runnable what) {
+        int before = main.content.asked;
+        what.run();
+        layout();
+        return main.content.asked - before;
+    }
+
+    @Test
+    void aFragmentThatComesAndAppearsBeginsAScreen() throws Exception {
+        start(new FitaOptions(), 1.0);
+        assertTrue(FitaScreens.install());
+        MainActivity main = new MainActivity();
+        FragmentManager fm = main.getSupportFragmentManager();
+        Fragment orders = new OrdersFragment();
+        add(fm, orders, "orders");
+        open(main);
+        assertEquals(1, asked(main, () -> add(fm, new OrderDetailFragment(), "detail")));
+        assertEquals(0, asked(main, () -> add(fm, new HeadlessFragment(), "headless")));
+        assertEquals(0, asked(main, () -> add(fm, new CouponFragment(), "dialog")));
+        assertEquals(0, asked(main, () -> add(orders.getChildFragmentManager(), new PlayerFragment(), "a part of it")));
+        // the page beside the one in front comes long before it appears
+        Fragment page = new PlayerFragment();
+        assertEquals(0, asked(main, () -> fm.beginTransaction().add(page, "page").setMaxLifecycle(page, Lifecycle.State.STARTED).commitNow()));
+        assertEquals(0, asked(main, () -> fm.beginTransaction().setMaxLifecycle(page, Lifecycle.State.RESUMED).commitNow()));
+        HostFragment host = new HostFragment();
+        assertEquals(0, asked(main, () -> add(fm, host, "host")));
+        assertEquals(1, asked(main, () -> add(host.getChildFragmentManager(), new OrdersFragment(), "in the host")));
+    }
+
+    @Test
+    void aRouteOfComposeBeginsAScreen() throws Exception {
+        start(new FitaOptions(), 1.0);
+        assertTrue(FitaScreens.install());
+        MainActivity main = new MainActivity();
+        Nav nav = new Nav(new Composition());
+        open(main);
+        FitaScreens.follow(nav);
+        graph(nav, "home", "orders", "dialog:coupon");
+        assertEquals(1, asked(main, () -> nav.navigate(2)));
+        assertEquals(0, asked(main, () -> nav.navigate(3)));
+        screens("/main", "/home", "/orders");
     }
 
     // ----- a NavController of Compose -----

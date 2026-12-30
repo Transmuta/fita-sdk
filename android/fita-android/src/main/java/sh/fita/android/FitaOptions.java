@@ -19,7 +19,7 @@ public final class FitaOptions {
     /** Sees each item before the queue and returns it changed, or {@code null} not to send it. */
     public interface BeforeSend {
         /**
-         * Receives {@code {"type": "log" | "error" | "event", "data": {...}}}. Redaction runs afterwards,
+         * Receives {@code {"type": "log" | "error" | "event" | "span", "data": {...}}}. Redaction runs afterwards,
          * always: not even what comes back from here takes a password out of the app.
          */
         Map<String, Object> apply(Map<String, Object> item);
@@ -35,6 +35,7 @@ public final class FitaOptions {
     boolean captureUncaught = true;
     boolean anr = true;
     boolean screens = true;
+    boolean traces = true;
     RedactOptions redact;
     BeforeSend beforeSend;
     Boolean enabled;
@@ -110,6 +111,16 @@ public final class FitaOptions {
     /** Whether each {@code Activity} that appears becomes a screen view. Default: yes. */
     public FitaOptions screens(boolean on) {
         this.screens = on;
+        return this;
+    }
+
+    /**
+     * {@code false} keeps the device's traces (the app's start, the screens and the requests) off in this app. Without it,
+     * they are turned on, and how many of them go is chosen, in Fita, where they are off by default. The
+     * {@code traceparent} goes to the targets either way.
+     */
+    public FitaOptions traces(boolean on) {
+        this.traces = on;
         return this;
     }
 

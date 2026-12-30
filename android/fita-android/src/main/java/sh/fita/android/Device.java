@@ -44,6 +44,16 @@ final class Device {
         return ask(platform::contexts, new LinkedHashMap<>());
     }
 
+    /** Is there surely no network now? In doubt, no. */
+    boolean isOffline() {
+        return ask(platform::isOffline, false);
+    }
+
+    /** Is the network in use surely Wi-Fi, or a cable? */
+    boolean isOnWifi() {
+        return ask(platform::isOnWifi, false);
+    }
+
     void print(int priority, String message) {
         ask(() -> {
             platform.print(priority, message);

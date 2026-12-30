@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
@@ -83,15 +84,17 @@ final class Redact {
     private static final String[] SECRET_WORDS = {
         "token", "key", "senha", "secret", "password", "passwd", "code", "signature", "sig", "auth",
     };
+    // a colour of the terminal, also written out: it ends in a letter, which is not of the word after it
+    private static final String COLOUR = "(?:\u001b|\\\\(?:[uU]001[bB]|[xX]1[bB]|[eE]|033))\\[[0-9;]{0,20}[mM]";
     // "Bearer <token>": 8 token characters or more. What is only letters, and short, is a word ("Bearer
     // authentication failed"), and stays.
-    private static final Pattern BEARER = Pattern.compile(
-            "(?:^|[^A-Za-z0-9])[Bb][Ee][Aa][Rr][Ee][Rr][ \\t]++([A-Za-z0-9._~+/=-]{8,}+)");
+    private static final Pattern BEARER = Pattern.compile("(?:^|[^A-Za-z0-9]|" + COLOUR + ")[Bb][Ee][Aa][Rr][Ee][Rr](?:" + COLOUR + ")?"
+            + Space.CLASS + "++(?:" + COLOUR + ")?([A-Za-z0-9._~+/=-]{8,}+)");
     private static final Pattern WORD = Pattern.compile("[A-Za-z]{1,19}\\.?");
     // A bare JWT. What comes before it cannot be from its alphabet: without this, a repeated "eyJ" would
     // restart the search every three letters.
-    private static final Pattern JWT =
-            Pattern.compile("(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]++\\.eyJ[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]*+)");
+    private static final Pattern JWT = Pattern.compile(
+            "(?:^|[^A-Za-z0-9_-]|" + COLOUR + ")(eyJ[A-Za-z0-9_-]++\\.eyJ[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]*+)");
 
     // of the names in the lists above: cvv, cpf
     private static final int SHORTEST = 3;
@@ -232,6 +235,8 @@ final class Redact {
             return n.length() >= SHORTEST && (isCredential(n) || isPersonal(name)) && !harmless(name, value, Redact::isCredential);
         }
 
+        private static final Pattern TIME = Pattern.compile("[0-9]+(?:\\.[0-9]+)?(?:ms|[u\u00b5\u03bcn]?s)");
+
         private static boolean isPersonal(String name) {
             for (String word : words(name)) if (PERSONAL.contains(word)) return true;
             return false;
@@ -240,8 +245,15 @@ final class Redact {
         /** The same for a parameter in a text ({@code ?code=…}), whose list of names is longer. */
         boolean isSecretParam(String name, String value) {
             if (!secretParam(name)) return false;
-            Boolean app = chosen(name, normalize(name));
-            return app != null ? app : !harmless(name, bareValue(value), Redact::secretParam);
+            String n = normalize(name);
+            Boolean app = chosen(name, n);
+            if (app != null) return app;
+            return !(n.equals("decode") && isTime(value)) && !harmless(name, bareValue(value), Redact::secretParam);
+        }
+
+        /** Ecto's time to read the rows, {@code decode=1.5ms}: the name has "code" in it. */
+        private static boolean isTime(String value) {
+            return TIME.matcher(value).matches();
         }
     }
 
@@ -355,7 +367,7 @@ final class Redact {
      * <p>From each equals sign back to where its name starts, and with no expression: what {@code \s} is depends on
      * the device, and a space it does not know would let the secret through.
      */
-    private static String hideParams(String text, Policy policy) {
+    static String hideParams(String text, Policy policy, WholeSecrets.Cover cover) {
         DriverText.Copy out = new DriverText.Copy(text);
         for (int from = 0, equals = text.indexOf('='); equals >= 0; equals = text.indexOf('=', from)) {
             int start = equals;
@@ -369,18 +381,19 @@ final class Redact {
             int end = from;
             while (end < text.length() && !endsValue(text.charAt(end))) end++;
             if (!policy.isSecretParam(name, text.substring(from, end))) continue;
-            out.hide(from, end);
+            out.put(from, end, cover.of(text.substring(from, end)));
             from = end;
         }
         return out.end();
     }
 
     private static boolean opensParam(char c) {
-        return c == '?' || c == '&' || c == ';' || DriverText.isSpace(c);
+        return c == '?' || c == '&' || c == ';' || c == '\n' || c == '\r' || Space.is(c);
     }
 
+    // an unusual space is part of the value: nobody knows which side of it the secret is on
     private static boolean endsValue(char c) {
-        return c == '&' || c == '#' || c == '"' || c == '\'' || DriverText.isSpace(c);
+        return "&# \t\n\r\"'".indexOf(c) >= 0;
     }
 
     private static boolean hasBearer(String s) {
@@ -398,22 +411,34 @@ final class Redact {
      * {@code authorization:Bearer abc} the field and the parameter only go up to the space.
      */
     static String redactText(String value, Policy policy) {
+        return redactText(value, policy, Known.NOTHING);
+    }
+
+    private static String redactText(String value, Policy policy, Known known) {
         String out = value;
         if (out.length() > MAX_STRING && out.codePointCount(0, out.length()) > MAX_STRING) {
             out = out.substring(0, out.offsetByCodePoints(0, MAX_STRING)) + "…";
         }
-        String cut = out;
-        out = DriverText.clean(out);
-        // what each search needs is looked for in the text as it came, which what is hidden only makes longer
-        if (hasBearer(cut)) {
-            out = hide(out, BEARER, 1, token -> !WORD.matcher(token).matches());
-        }
-        if (cut.contains("eyJ")) out = hide(out, JWT, 1, null);
-        if (cut.indexOf(':') >= 0 || cut.indexOf('=') >= 0) out = ObjectText.hide(out, policy);
-        if (policy.patterns && hasDigit(cut)) {
-            out = hide(out, DIGIT_RUN, 2, Redact::isDocument);
-        }
-        return cut.indexOf('=') >= 0 ? hideParams(out, policy) : out;
+        out = WholeSecrets.around(out, policy, text -> DriverText.clean(text, known));
+        // the tokens again: the colours that left with the query may have been in the middle of one
+        return hideSecrets(hideTokens(out), policy);
+    }
+
+    /** {@code Bearer …} and the JWT, which no option lets through. */
+    static String hideTokens(String text) {
+        String out = hasBearer(text) ? hide(text, BEARER, 1, token -> !WORD.matcher(token).matches()) : text;
+        return out.contains("eyJ") ? hide(out, JWT, 1, null) : out;
+    }
+
+    /** The secrets of a text, by the name of the field or of the parameter, and the documents. */
+    static String hideSecrets(String text, Policy policy) {
+        String out = hasFields(text) ? ObjectText.hide(text, policy, null) : text;
+        if (policy.patterns && hasDigit(out)) out = hide(out, DIGIT_RUN, 2, Redact::isDocument);
+        return hasFields(out) ? WholeSecrets.hideLong(hideParams(out, policy, value -> REDACTED), policy) : out;
+    }
+
+    private static boolean hasFields(String text) {
+        return text.indexOf(':') >= 0 || text.indexOf('=') >= 0;
     }
 
     /**
@@ -422,13 +447,13 @@ final class Redact {
      * a strange type) becomes text.
      */
     static Object redact(Object value, Policy policy) {
-        return redact(value, policy, false);
+        return redact(value, policy, false, Known.NOTHING);
     }
 
     // log: the value is the data of a log, and the fields the SDK puts in it do not count towards the cap
-    private static Object redact(Object value, Policy policy, boolean log) {
+    private static Object redact(Object value, Policy policy, boolean log, Known known) {
         try {
-            return new Walker(policy, log).walk(value, 0);
+            return new Walker(policy, log).walk(value, 0, known);
         } catch (Throwable e) {
             return "[unreadable]";
         }
@@ -436,8 +461,8 @@ final class Redact {
 
     /** The redacted copy of a map, always a map (empty if it failed). */
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> redactMap(Map<String, ?> value, Policy policy, boolean log) {
-        Object out = redact(value, policy, log);
+    private static Map<String, Object> redactMap(Map<String, ?> value, Policy policy, boolean log, Known known) {
+        Object out = redact(value, policy, log, known);
         return out instanceof Map ? (Map<String, Object>) out : new LinkedHashMap<>();
     }
 
@@ -471,10 +496,21 @@ final class Redact {
         return node;
     }
 
+    /**
+     * Goes through one log, for nothing: the first one loads the classes and compiles their patterns, and that would be
+     * on the thread of whoever writes it.
+     */
+    static void warmUp(Policy policy) {
+        Map<String, Object> log = new LinkedHashMap<>();
+        log.put("message", "select a from b where c = 'd'");
+        log.put("params", Collections.singletonList("e"));
+        redactItem("log", log, policy);
+    }
+
     /** The data of an item ({@code type}: "log", "error", "event"…) redacted, with the SDK's ids untouched. */
     @SuppressWarnings("unchecked")
     static Map<String, Object> redactItem(Object type, Map<String, ?> data, Policy policy) {
-        Map<String, Object> clean = redactMap(data, policy, "log".equals(type));
+        Map<String, Object> clean = redactMap(data, policy, "log".equals(type), Known.of(type, data));
         Object[][] ids = type instanceof String ? IDS.get(type) : null;
         if (ids == null) return clean;
         for (Object[] entry : ids) {
@@ -502,7 +538,7 @@ final class Redact {
             this.log = log;
         }
 
-        Object walk(Object v, int depth) {
+        Object walk(Object v, int depth, Known known) {
             if (v == null || v instanceof Boolean) return v;
             if (v instanceof Integer || v instanceof Long || v instanceof Short || v instanceof Byte
                     || v instanceof BigInteger || v instanceof BigDecimal) {
@@ -513,12 +549,12 @@ final class Redact {
                 double d = ((Number) v).doubleValue();
                 return Json.finite(d) ? (Object) d : String.valueOf(d);
             }
-            if (v instanceof CharSequence || v instanceof Character) return redactText(Text.of(v), policy);
+            if (v instanceof CharSequence || v instanceof Character) return redactText(Text.of(v), policy, known);
             if (v instanceof Enum) return ((Enum<?>) v).name();
             if (depth >= MAX_DEPTH || ++objects > MAX_OBJECTS) return "[…]";
             if (!seen.add(v)) return "[circular]";
             try {
-                return container(v, depth);
+                return container(v, depth, known);
             } catch (Throwable e) {
                 return "[unreadable]";
             } finally {
@@ -526,43 +562,76 @@ final class Redact {
             }
         }
 
-        private Object container(Object v, int depth) {
+        private Object container(Object v, int depth, Known known) {
             if (v instanceof byte[]) return "[" + ((byte[]) v).length + " bytes]";
             if (v instanceof ByteBuffer) return "[" + ((ByteBuffer) v).remaining() + " bytes]";
             // the java.time dates (API 26) fall through to toString, which is already ISO 8601
             if (v instanceof Date) return Clock.iso(((Date) v).getTime());
             if (v instanceof Calendar) return Clock.iso(((Calendar) v).getTimeInMillis());
-            if (v instanceof Throwable) return walk(Errors.field((Throwable) v), depth);
-            if (v instanceof Map) {
-                Map<String, Object> out = new LinkedHashMap<>();
-                int count = 0;
-                for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
-                    String key = e.getKey() instanceof String ? (String) e.getKey() : Text.of(e.getKey());
-                    boolean ours = log && depth == 0 && (LOG_FIELDS.contains(key) || key.startsWith("flag."));
-                    if (!ours && ++count > MAX_KEYS) {
-                        if (log && depth == 0) continue; // the SDK's come at the end
-                        break;
-                    }
-                    // the name is app text just as much as the value; what decides whether to hide the value is
-                    // the name from before
-                    Object clean = policy.isSecret(key, e.getValue()) ? REDACTED : walk(e.getValue(), depth + 1);
-                    out.put(redactText(key, policy), clean);
-                }
-                return out;
-            }
+            if (v instanceof Throwable) return walk(Errors.field((Throwable) v), depth, known);
+            if (v instanceof Map) return fields(fieldsOf((Map<?, ?>) v, depth), depth, known);
             if (v instanceof Iterable && !isJsonTree(v)) {
                 List<Object> out = new ArrayList<>();
                 Iterator<?> it = ((Iterable<?>) v).iterator();
-                while (it.hasNext() && out.size() < MAX_ITEMS) out.add(walk(it.next(), depth + 1));
+                while (it.hasNext() && out.size() < MAX_ITEMS) out.add(walk(it.next(), depth + 1, known));
                 return out;
             }
             if (v.getClass().isArray()) {
                 List<Object> out = new ArrayList<>();
                 int n = Math.min(Array.getLength(v), MAX_ITEMS);
-                for (int i = 0; i < n; i++) out.add(walk(Array.get(v, i), depth + 1));
+                for (int i = 0; i < n; i++) out.add(walk(Array.get(v, i), depth + 1, known));
                 return out;
             }
-            return redactText(Text.of(v), policy);
+            return redactText(Text.of(v), policy, known);
+        }
+
+        // the ones that go, up to the cap, as they are
+        private Map<String, Object> fieldsOf(Map<?, ?> map, int depth) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            int count = 0;
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                String key = e.getKey() instanceof String ? (String) e.getKey() : Text.of(e.getKey());
+                boolean ours = log && depth == 0 && (LOG_FIELDS.contains(key) || key.startsWith("flag."));
+                if (!ours && ++count > MAX_KEYS) {
+                    if (log && depth == 0) continue; // the SDK's come at the end
+                    break;
+                }
+                out.put(key, e.getValue());
+            }
+            return out;
+        }
+
+        private Map<String, Object> fields(Map<String, Object> fields, int depth, Known known) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            Known inside = !known.mysql && Mysql.isError(fields) ? known.withMysql() : known;
+            boolean query = known.query || QueryFields.hasQuery(fields);
+            boolean listed = depth == 0 && QueryFields.waitsForParameters(fields);
+            boolean gorm = QueryFields.isGorm(fields);
+            for (Map.Entry<String, Object> e : fields.entrySet()) {
+                String key = e.getKey();
+                Object value = e.getValue();
+                boolean parameters = ((query || listed) && QueryFields.isBind(key)) || (listed && QueryFields.isListed(key, value));
+                boolean hidden = (parameters && !isEmpty(value)) || ObjectText.isConsidered(key)
+                        || policy.isSecret(key, value);
+                if (query && key.equals("where") && value instanceof String) {
+                    // a database's sentence in it is read before the piece takes the number that tells which database it is
+                    Known plain = inside.withoutQuery();
+                    value = WholeSecrets.around((String) value, policy, text -> StatementValues.hideIn(DriverText.clean(text, plain), false));
+                }
+                // only the query's own fields are read as one, and in an ORM's logger the message too
+                Known its = query && QueryFields.isQuery(key) ? inside.withQuery(gorm) : inside;
+                // the name is app text just as much as the value; what decides whether to hide the value is the name
+                // from before
+                Object clean = hidden ? REDACTED : walk(value, depth + 1, its);
+                out.put(redactText(key, policy), clean);
+            }
+            return out;
+        }
+
+        // says nothing of a parameter
+        private boolean isEmpty(Object value) {
+            if (value instanceof Collection) return ((Collection<?>) value).isEmpty();
+            return value == null || value instanceof Boolean || (value.getClass().isArray() && Array.getLength(value) == 0);
         }
 
         // Jackson's JsonNode is walked only by its values, without the names, and nothing would hide the

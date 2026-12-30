@@ -39,7 +39,7 @@ class StatementTest {
             "insert a b c d into t ('b')", "insert " + "a".repeat(21) + " into t ('b')", "insert into t asked 'b'", "insert into " + LONG + "a ('b')", "insert into (a) 'b'", "insertinto t ('b')", "insert into t" + SPACES + " ('b')",
             "insert into \"" + "a".repeat(101) + "\" values 'b'", "insert into \"\" values 'b'", "insert into \"a\nb\" values 'b'", "insert into a\"b\"" + "c".repeat(299) + " ('b')", "insert" + SPACES + " into t ('b')",
             "merge into t x y using 'b'", "merge into t " + "a".repeat(61) + " using 'b'", "merge t using 'b'", "merge into t usings 'b'",
-            "update set a = 'b'", "update  set a = 'b'", "update " + LONG + "a set a = 'b'", "update a\nb set a = 'b'", "update t set " + LONG + "a = 'b'", "update t set a b = 'b'", "update t set = 'b'", "update t set" + SPACES + " a = 'b'", "insert into" + SPACES + " t ('b')", "update t reset a = 'b'", "update t tset a = 'b'", "update t" + "\n".repeat(21) + "set a = 'b'", "updated t set a = 'b'",
+            "update set a = 'b'", "update  set a = 'b'", "update " + LONG + "a set a = 'b'", "update a\nb c set a = 'b'", "update t set " + LONG + "a = 'b'", "update t set a b = 'b'", "update t set = 'b'", "update t set" + SPACES + " a = 'b'", "insert into" + SPACES + " t ('b')", "update t reset a = 'b'", "update t tset a = 'b'", "update t" + "\n".repeat(21) + "set a = 'b'", "updated t set a = 'b'",
             "delete from t for 'b'", "delete t where 'b'", "delete from t wherever 'b'",
             "with a like ('b')", "with a () as ('b')", "with a (" + "b".repeat(1001) + ") as ('b')", "with a (b as ('b')", "with a as not ('b')", "with a as notmaterialized ('b')", "with a as b ('b')",
             "call f ('b')", "call me 'b'", "call " + LONG + "a('b')", "call ('b')",
@@ -67,6 +67,9 @@ class StatementTest {
             {"select 'ana' - a - 'b' - c 'd'", "select '[redacted]' - a - '[redacted]' - c 'd'"},
             {"select 'ana' - a\\n  at b\nselect 1, 'ana' - 5\n" + SPACES + " at 'b' - c", "select '[redacted]' - a\\n  at b\nselect [redacted], '[redacted]' - [redacted]\n" + SPACES + " at '[redacted]' - c"},
             {"select 'ana - a\n at b", "select '[redacted] - a\n at b"}, {"select $a$ana - a", "select [redacted] - a"},
+            // or up to the last thing a database says, and what looks like one in a value is not the end
+            {"save insert into t values ('a: ERROR: b', 'ana') - c", "save insert into t values ('[redacted]', '[redacted]') - c"},
+            {"save insert into t values ('a - b', 'ana'): ERROR: c", "save insert into t values ('[redacted]', '[redacted]'): ERROR: c"},
             // a select of a number
             {"select 5 as 'ana' - x", "select [redacted] as '[redacted]' - x"}, {"select 5) 'ana' - x", "select [redacted]) '[redacted]' - x"}, {"select 5::int 'ana' - x", "select [redacted]::int '[redacted]' - x"},
             {"select 5 - 'ana' - x", "select [redacted] - '[redacted]' - x"}, {"select 5 / 5 'ana' - x", "select [redacted] / [redacted] '[redacted]' - x"}, {"select " + "5".repeat(301) + ", 'ana' - x", "select [redacted], '[redacted]' - x"},
@@ -82,6 +85,47 @@ class StatementTest {
             {"` invocation" + "a".repeat(1998) + "{\nb\n\nc", "` invocation" + "a".repeat(1998) + "{\n[redacted]\n\nc"}, {"` invocation" + "a".repeat(1999) + "{\nb\n\nc", "` invocation" + "a".repeat(1999) + "{\nb\n\nc"},
         }) {
             assertEquals(k[1], DriverText.clean(k[0]));
+        }
+    }
+
+    /** Where a statement ends is not always certain, and what any of the readings of the text hides is hidden. */
+    @Test
+    void whatAnyReadingHidesLeaves() {
+        for (String[] k : new String[][] {
+            // two logs in one text: the dash in a value of the second is not the end of the first
+            {"boom: update t set a = 'ana' where b = 7: pq: x; update t set a = ' - ', b = 'ana'", "boom: update t set a = '[redacted]' where b = [redacted]: pq: x; update t set a = '[redacted]', b = '[redacted]'"},
+            {"x - no such table: y, delete quick from t where a = 'ana'", "x - no such table: y, delete quick from t where a = 'ana'"},
+            {"Duplicate entry 'ana' for key 'b' caused by delete quick from t where a = 'ana'", "Duplicate entry '[redacted]' for key 'b' caused by delete quick from t where a = '[redacted]'"},
+            {"[\"Duplicate entry 'ana' for key 'b'\",\"delete from t where a = 'ana'\"]", "[\"Duplicate entry '[redacted]' for key 'b'\",\"delete from t where a = '[redacted]'\"]"},
+            // with nothing of a database's in it, a dash starts no statement in the app's own text
+            {"job 7 - insert into people (a) values (5)", "job 7 - insert into people (a) values (5)"},
+        }) {
+            assertEquals(k[1], DriverText.clean(k[0]));
+        }
+    }
+
+    @Test
+    void theColoursOfALogAreTakenOutOnce() {
+        String query = "QUERY OK db=0.5ms SELECT a FROM t WHERE b = 'ana' ";
+        assertEquals("QUERY OK db=0.5ms SELECT a FROM t WHERE b = '[redacted]' x", DriverText.clean(query + "\u001b[0mx"));
+        String nested = query + "\u001b".repeat(3000) + "[0m".repeat(3000);
+        assertEquals("[redacted]", assertTimeoutPreemptively(Duration.ofSeconds(5), () -> DriverText.clean(nested)));
+    }
+
+    @Test
+    void aStatementWithMoreWordsIsBlanked() {
+        for (String word : new String[] {
+            "merge into t", "update or ignore t", "update low_priority t", "update only t", "update  join", "update t a inner join b on", "delete quick from t", "delete from only t",
+            "replace delayed into t", "insert into t as b", "insert or ignore into t\\n as b", "MERGE\\ninto t",
+        }) {
+            int end = word.replace('\\', ' ').indexOf(' ');
+            assertEquals("a " + "x".repeat(end) + word.substring(end), ExtraWords.blank("a " + word));
+        }
+        for (String plain : new String[] {
+            "merge t", "amerge into t", "update t set a", "update ort", "update t\n join b", "update " + LONG + "a join b", "update join", "updates or", "update", "delete from t", "replace into t",
+            "insert into t (as)", "insert a b c d into t as b", "insert into " + LONG + "a as b", "insert into t", "select a", "with a as",
+        }) {
+            assertEquals(plain, ExtraWords.blank(plain));
         }
     }
 

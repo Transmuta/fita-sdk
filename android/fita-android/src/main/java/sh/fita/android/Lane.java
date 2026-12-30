@@ -86,6 +86,7 @@ final class Lane {
     private long diskBytes;
     private boolean loaded;
     private int sending; // requests that have not come back
+    private int clears; // what was taken from memory or read from the device before one of them does not come back
     private int persisting; // batches taken from memory that are not in the device's queue yet
     private boolean closed;
     private double backoff;
@@ -95,6 +96,8 @@ final class Lane {
     private Thread thread;
     private boolean idle; // the first thread is waiting for something to do
     private int extra; // the threads besides the first one
+    private long gap; // nanoseconds between two requests, while there is more to send
+    private Lane[] shared = {}; // those that take their part of the cap on the device first
 
     Lane(String name, LaneDir dir, Limits limits, Joiner joiner, Sender sender, Watcher watcher, Device device) {
         this.name = name;
@@ -104,6 +107,22 @@ final class Lane {
         this.sender = sender;
         this.watcher = watcher;
         this.device = device;
+    }
+
+    /** Leaves {@code millis} between two requests: what was kept offline does not leave all at once. */
+    void slowly(long millis) {
+        gap = millis * 1_000_000;
+    }
+
+    /** The cap on the device is for this queue and {@code others} together, and they come first. */
+    void after(Lane... others) {
+        shared = others;
+    }
+
+    private long onDevice() {
+        synchronized (lock) {
+            return diskBytes;
+        }
     }
 
     /** Starts the queue's thread, which begins by sending what was left on the device from last time. */
@@ -133,6 +152,22 @@ final class Lane {
             lock.notifyAll();
         }
         report(dropped);
+    }
+
+    /** Throws away everything, also what is on the device. What is in a request already left. */
+    void clear() {
+        synchronized (lock) {
+            clears++;
+            items = new ArrayList<>();
+            memoryBytes = 0;
+            due = null;
+            for (LaneDir.Batch b : batches) b.discard();
+            batches.clear();
+            diskBytes = 0;
+            loaded = true;
+            lock.notifyAll();
+        }
+        dir.clear();
     }
 
     /** Asks to send now (what is in memory becomes a batch, and the backoff before the next attempt ends). */
@@ -189,12 +224,14 @@ final class Lane {
     void persistNow() {
         while (true) {
             List<Item> batch;
+            int before;
             synchronized (lock) {
                 if (items.isEmpty()) return;
                 batch = take();
+                before = clears;
                 persisting++;
             }
-            persist(batch);
+            persist(batch, before);
         }
     }
 
@@ -254,7 +291,9 @@ final class Lane {
     // with the lock.
     private int shedDisk() {
         int dropped = 0;
-        while (diskBytes > limits.disk && batches.size() > 1) {
+        long room = limits.disk;
+        for (Lane other : shared) room -= other.onDevice();
+        while (diskBytes > room && batches.size() > 1) {
             LaneDir.Batch victim = null;
             for (LaneDir.Batch b : batches) if (!b.flying && (victim == null || b.priority < victim.priority)) victim = b;
             if (victim == null) break;
@@ -335,9 +374,9 @@ final class Lane {
     }
 
     /** The batch becomes a file (or stays in memory, without a folder) and enters the send queue. */
-    private void persist(List<Item> batch) {
+    private void persist(List<Item> batch, int before) {
         try {
-            store(batch);
+            store(batch, before);
         } catch (Throwable e) {
             // no memory to join the batch: it is lost, and the queue carries on with the next ones
         } finally {
@@ -348,7 +387,7 @@ final class Lane {
         }
     }
 
-    private void store(List<Item> batch) {
+    private void store(List<Item> batch, int before) {
         List<byte[]> data = new ArrayList<>(batch.size());
         int priority = 0;
         for (Item item : batch) {
@@ -358,6 +397,10 @@ final class Lane {
         LaneDir.Batch saved = dir.save(joiner.join(data), priority, batch.size());
         int dropped;
         synchronized (lock) {
+            if (clears != before) {
+                saved.discard();
+                return;
+            }
             batches.add(saved);
             diskBytes += saved.size;
             dropped = shedDisk();
@@ -369,6 +412,10 @@ final class Lane {
     /** Puts in the queue the batches left on the device from last time, from oldest to newest. */
     private void load() {
         List<LaneDir.Batch> found = new ArrayList<>();
+        int before;
+        synchronized (lock) {
+            before = clears;
+        }
         try {
             found = dir.load();
         } catch (Throwable e) {
@@ -376,6 +423,7 @@ final class Lane {
         }
         int dropped;
         synchronized (lock) {
+            if (clears != before) return;
             for (LaneDir.Batch b : found) {
                 // one saved since the app opened (it closed on launch) is already here: read again, it would go twice
                 if (isKnown(b)) continue;
@@ -412,11 +460,13 @@ final class Lane {
             List<Item> toPersist = null;
             LaneDir.Batch next = null;
             int seen;
+            int before = 0;
             synchronized (lock) {
                 while (true) {
                     long now = System.nanoTime();
                     if (isDue(now)) {
                         toPersist = take();
+                        before = clears;
                         persisting++;
                         break;
                     }
@@ -447,7 +497,7 @@ final class Lane {
                 seen = failures;
                 help();
             }
-            if (toPersist != null) persist(toPersist);
+            if (toPersist != null) persist(toPersist, before);
             else deliver(next, seen);
         }
     }
@@ -480,7 +530,7 @@ final class Lane {
                     if (wakeAt == 0) wakeAt = 1;
                 } else if (result != null && result.ok) {
                     backoff = 0;
-                    wakeAt = 0;
+                    wakeAt = gap == 0 || batches.isEmpty() ? 0 : System.nanoTime() + gap;
                 }
             }
             lock.notifyAll();

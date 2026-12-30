@@ -30,7 +30,7 @@ final class Config {
     final boolean consented;
     final FitaOptions.BeforeSend beforeSend;
     final Redact.Policy policy;
-    /** The cap on what waits on the device, in bytes, for the three queues together. */
+    /** The cap on what waits on the device, in bytes, for the queues of logs, errors and events together. */
     final long bufferBytes;
     /** When what is collected leaves. */
     final BatchOptions.Batch batch;
@@ -39,6 +39,8 @@ final class Config {
     final long burstPeriodMs;
     /** The errors the app does not want in Fita. */
     final IgnoredErrors ignored;
+    /** May the device's traces go, if Fita wants them? */
+    final boolean traces;
     /** The user's properties Fita keeps; the others only decide flags. */
     final List<String> keepProperties;
 
@@ -109,6 +111,7 @@ final class Config {
         burstMax = burstOk && o.burstMax != null ? o.burstMax : Burst.MAX;
         burstPeriodMs = burstOk && o.burstPeriodMs != null ? o.burstPeriodMs : Burst.PERIOD_MS;
         ignored = new IgnoredErrors(o.ignoreErrors, guard);
+        traces = o.traces && !o.hybrid;
         keepProperties = new ArrayList<>();
         for (String name : o.keepProperties) if (name != null && !name.trim().isEmpty()) keepProperties.add(name.trim());
     }

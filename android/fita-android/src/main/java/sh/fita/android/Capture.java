@@ -22,6 +22,7 @@ final class Capture {
     private final Scope scope;
     private final Device device;
     private final IdentityMemory<String> sent = new IdentityMemory<>();
+    private volatile Failed failed = event -> {};
     private volatile String symbolsId; // null before the first read; empty when the app has none
 
     Capture(Config config, Outbox outbox, Lane lane, Scope scope, Device device) {
@@ -30,6 +31,15 @@ final class Capture {
         this.lane = lane;
         this.scope = scope;
         this.device = device;
+    }
+
+    /** Who wants to know of an error that is on its way, already without what never leaves the app. */
+    interface Failed {
+        void event(Map<String, Object> clean);
+    }
+
+    void onFailed(Failed next) {
+        failed = next;
     }
 
     /**
@@ -63,7 +73,7 @@ final class Capture {
         event.put("sdk", Errors.sdk());
         if (config.release != null) event.put("release", config.release);
         scope.putUser(event);
-        enqueue(event, mapping());
+        enqueue(event, mapping(), failed);
         return id;
     }
 
@@ -102,7 +112,7 @@ final class Capture {
         Object release = then.isEmpty() ? config.release : then.get("release");
         if (release != null) event.put("release", release);
         if (then.get("user") instanceof Map) event.put("user", then.get("user"));
-        enqueue(event, images);
+        enqueue(event, images, clean -> {});
         // the caller deletes the record right after: the error must already be on the device
         lane.persistNow();
     }
@@ -122,9 +132,10 @@ final class Capture {
      * The error into the queue. The images (what links the stack to the build's symbols) come in after
      * {@code beforeSend} and redaction: an id with many digits would look like a card.
      */
-    private void enqueue(Map<String, Object> event, List<Map<String, Object>> images) {
+    private void enqueue(Map<String, Object> event, List<Map<String, Object>> images, Failed next) {
         outbox.send(lane, "error", event, 3, clean -> {
             if (!images.isEmpty()) clean.put("debug_meta", Collections.singletonMap("images", images));
+            next.event(clean);
             return Errors.envelope(clean);
         });
     }

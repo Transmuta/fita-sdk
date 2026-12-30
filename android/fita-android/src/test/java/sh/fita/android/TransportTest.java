@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -78,6 +79,20 @@ class TransportTest {
         assertFalse(r.retry);
         assertEquals("redirect", r.code);
         assertEquals(List.of("/redirect"), paths);
+    }
+
+    @Test
+    void asksWithoutFollowingTheRedirectNorReadingWhatIsTooLong() throws Exception {
+        Transport t = new Transport();
+        Transport.Response ok = t.get(url + "/v1/app?key=x", 100);
+        assertEquals(202, ok.status);
+        assertArrayEquals(new byte[] {'{', '}'}, ok.body);
+        assertEquals(307, t.get(url + "/redirect", 100).status);
+        assertNull(t.get(url + "/large", 100).body);
+        assertEquals(5000, t.get(url + "/large", 5000).body.length);
+        assertEquals(List.of("/v1/app?key=x", "/redirect", "/large", "/large"), paths);
+        // port 9 is closed. The one of a server that has just closed may be another program's by now
+        assertThrows(IOException.class, () -> t.get("http://127.0.0.1:9/v1/app", 100));
     }
 
     @Test

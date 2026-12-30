@@ -105,12 +105,17 @@ class Transport {
         return out.toByteArray();
     }
 
-    private static HttpURLConnection open(String url, Map<String, String> headers, int length) throws IOException {
+    private static HttpURLConnection open(String url) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(TIMEOUT_MS);
         c.setReadTimeout(TIMEOUT_MS);
         c.setUseCaches(false);
+        return c;
+    }
+
+    private static HttpURLConnection open(String url, Map<String, String> headers, int length) throws IOException {
+        HttpURLConnection c = open(url);
         c.setRequestMethod("POST");
         c.setDoOutput(true);
         c.setFixedLengthStreamingMode(length);
@@ -130,6 +135,11 @@ class Transport {
         try (InputStream in = open) {
             return read(in, limit);
         }
+    }
+
+    /** Is it an answer that may be another one later? */
+    static boolean isWorthRepeating(int status) {
+        return status == 408 || status == 429 || (status >= 500 && status != 501);
     }
 
     /** A {@code POST} with a timeout and gzip from 1 KB up. Never throws. */
@@ -159,7 +169,7 @@ class Transport {
                 // repeating does not change the destination: warn and throw away, like a 4xx
                 return new Result(false, false, -1, status, REDIRECT);
             }
-            if (status == 408 || status == 429 || (status >= 500 && status != 501)) {
+            if (isWorthRepeating(status)) {
                 return new Result(false, true, retryAfter(c.getHeaderField("retry-after")), status, "");
             }
             return new Result(false, false, -1, status, refusalCode(status, raw));
@@ -176,6 +186,20 @@ class Transport {
             try (OutputStream out = c.getOutputStream()) {
                 out.write(body);
             }
+            int status = c.getResponseCode();
+            byte[] raw = body(c, status, limit + 1);
+            return new Response(status, raw.length > limit ? null : raw);
+        } catch (IOException | RuntimeException e) {
+            c.disconnect();
+            throw e;
+        }
+    }
+
+    /** A {@code GET} that reads the response up to {@code limit} bytes. Throws the network error. */
+    Response get(String url, int limit) throws IOException {
+        HttpURLConnection c = open(url);
+        try {
+            c.setRequestProperty("user-agent", USER_AGENT);
             int status = c.getResponseCode();
             byte[] raw = body(c, status, limit + 1);
             return new Response(status, raw.length > limit ? null : raw);

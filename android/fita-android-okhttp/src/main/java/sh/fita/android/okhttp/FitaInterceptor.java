@@ -1,6 +1,7 @@
 package sh.fita.android.okhttp;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,10 +10,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
 import okhttp3.Request;
 import okhttp3.Response;
+import sh.fita.android.FitaBridge;
 
 /**
  * The {@code traceparent} (W3C Trace Context) in OkHttp calls (and in Retrofit's, which uses OkHttp) to the
@@ -29,6 +32,10 @@ import okhttp3.Response;
  * where a part of the URL ends) or, in a list, an expression over the whole URL. Sent to another server, it would
  * hand over the trace id to someone outside the app. A call that already has the {@code traceparent} goes as it came, and any defect
  * here lets the call leave without the header.
+ *
+ * <p>With the device's traces turned on in Fita, each call through here also becomes a request there, to any address:
+ * how long it took until the answer began, its status, or why there was none. {@code new FitaInterceptor()}, with no
+ * address, does only that.
  */
 public final class FitaInterceptor implements Interceptor {
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -40,6 +47,9 @@ public final class FitaInterceptor implements Interceptor {
      * from the Requests list.
      */
     private static final String SPAN_ID_PREFIX = "f17af17a";
+
+    /** The call's clock starts a little before this interceptor. */
+    private static final long CLOSE_NANOS = 50_000_000;
 
     private final List<String> hosts = new ArrayList<>();
     private final List<String> domains = new ArrayList<>(); // .shop.com
@@ -112,14 +122,39 @@ public final class FitaInterceptor implements Interceptor {
     @Override
     public Response intercept(Chain chain) throws IOException {
         Request request = chain.request();
+        FitaBridge.Call measured = FitaBridge.request(request.method(), request.url().toString());
         Request out = request;
         try {
             if (request.header("traceparent") == null && allowed(request.url())) {
-                out = request.newBuilder().header("traceparent", traceparent()).build();
+                out = request.newBuilder().header("traceparent", measured == null ? traceparent() : measured.traceparent()).build();
             }
         } catch (RuntimeException e) {
             out = request;
         }
-        return chain.proceed(out);
+        if (measured == null) return chain.proceed(out);
+        long from = System.nanoTime();
+        try {
+            Response response = chain.proceed(out);
+            if (!isFromCache(response)) measured.answered(response.code());
+            return response;
+        } catch (IOException e) {
+            Call call = chain.call();
+            boolean late = isLate(call, System.nanoTime() - from);
+            measured.failed(late ? new InterruptedIOException("timeout") : e, !late && call.isCanceled());
+            throw e;
+        }
+    }
+
+    /** Nothing went to the network: it is no request. */
+    private static boolean isFromCache(Response response) {
+        if (response.networkResponse() != null) return false;
+        // 504: the app only wanted what was in the cache, and it wasn't
+        return response.cacheResponse() != null || (response.code() == 504 && response.request().cacheControl().onlyIfCached());
+    }
+
+    /** OkHttp cancels the call that goes past its {@code callTimeout}, and it looks like one the app gave up on. */
+    private static boolean isLate(Call call, long tookNanos) {
+        long limit = call.timeout().timeoutNanos();
+        return limit > 0 && tookNanos >= limit - CLOSE_NANOS;
     }
 }

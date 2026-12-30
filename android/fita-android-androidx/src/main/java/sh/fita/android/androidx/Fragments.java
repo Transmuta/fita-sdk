@@ -1,11 +1,15 @@
 package sh.fita.android.androidx;
 
 import android.app.Activity;
+import android.content.Context;
+import android.os.SystemClock;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import sh.fita.android.FitaBridge;
 
 /**
@@ -18,25 +22,48 @@ import sh.fita.android.FitaBridge;
 final class Fragments {
     private Fragments() {}
 
+    /** Runs something in the next turn of the main thread. */
+    interface Next {
+        void run(Runnable what);
+    }
+
     /** Calls {@code changed} each time a Fragment of the {@code Activity}, at any depth, appears or leaves. */
-    static void watch(Activity activity, Runnable changed) {
+    static void watch(Activity activity, Runnable changed, Next next) {
         try {
             if (!(activity instanceof FragmentActivity)) return;
-            ((FragmentActivity) activity).getSupportFragmentManager().registerFragmentLifecycleCallbacks(new Watcher(changed), true);
+            ((FragmentActivity) activity).getSupportFragmentManager().registerFragmentLifecycleCallbacks(new Watcher(activity, changed, next), true);
         } catch (LinkageError e) {
             // the app does not have Fragment
         }
     }
 
     private static final class Watcher extends FragmentManager.FragmentLifecycleCallbacks {
+        private final Activity activity;
         private final Runnable changed;
+        private final Next next;
+        // the ones that came in this turn of the main thread, and when
+        private final Map<Fragment, Long> coming = new WeakHashMap<>();
 
-        Watcher(Runnable changed) {
+        Watcher(Activity activity, Runnable changed, Next next) {
+            this.activity = activity;
             this.changed = changed;
+            this.next = next;
+        }
+
+        /**
+         * A new Fragment appears in the same turn it comes. One that does not is the page beside the one in front (a
+         * {@code ViewPager2}), and it is not known when the user asks for it.
+         */
+        @Override
+        public void onFragmentPreAttached(FragmentManager manager, Fragment fragment, Context context) {
+            if (coming.isEmpty()) next.run(coming::clear);
+            coming.put(fragment, SystemClock.elapsedRealtime());
         }
 
         @Override
         public void onFragmentResumed(FragmentManager manager, Fragment fragment) {
+            Long from = coming.remove(fragment);
+            if (from != null && isScreen(fragment)) FitaBridge.screenBegan(activity, from, 1);
             changed.run();
         }
 
@@ -65,7 +92,7 @@ final class Fragments {
         List<Fragment> all = manager.getFragments();
         for (int i = all.size() - 1; i >= 0; i--) {
             Fragment f = all.get(i);
-            if (shows(f) && f.getView() != null && !Routes.isHost(f)) return f;
+            if (isView(f)) return f;
         }
         return null;
     }
@@ -80,6 +107,16 @@ final class Fragments {
             if (inside != null) return inside;
         }
         return null;
+    }
+
+    /** Could it be the screen? What is inside one that is not a host is only a part of it. */
+    private static boolean isScreen(Fragment f) {
+        Fragment parent = f.getParentFragment();
+        return isView(f) && (parent == null || Routes.isHost(parent));
+    }
+
+    private static boolean isView(Fragment f) {
+        return shows(f) && f.getView() != null && !Routes.isHost(f);
     }
 
     private static boolean shows(Fragment f) {

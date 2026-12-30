@@ -1,5 +1,7 @@
 package sh.fita.android;
 
+import android.app.Activity;
+import android.content.Context;
 import java.io.File;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -9,12 +11,12 @@ import java.util.Map;
 /**
  * A Fita client in the app, with contract 1 and the public key. {@link Fita} exposes the functions of a
  * single one; the tests create their own, with a fake {@link Platform} and {@link Transport}. Nothing here
- * touches the Android framework: what belongs to the device comes through {@link Platform}, and the hooks
- * (screens, the unhandled error, the ANR) call the methods here.
+ * touches the Android framework: what belongs to the device comes through {@link Platform}, the hooks
+ * (screens, the unhandled error, the ANR) call the methods here, and {@link FirstDraw} sees the drawing.
  *
  * <p>Here are the life cycle ({@code init}, foreground and background, {@code flush} and {@code close}) and
  * the entry point of each call; the work is done by the parts {@code init} puts together ({@link Logs},
- * {@link Capture}, {@link Analytics}, {@link Flags}, {@link Lanes}), with what is known about whoever is in
+ * {@link Capture}, {@link Analytics}, {@link Flags}, {@link Tracing}, {@link Lanes}), with what is known about whoever is in
  * the app ({@link Scope}, {@link Visit}).
  *
  * <p>The rules that hold for everything here, the same as in the browser:
@@ -51,6 +53,9 @@ final class Client {
     private Capture capture;
     private Analytics analytics;
     private Lanes lanes;
+    private AppSettings settings;
+    private Replays replays;
+    private volatile Tracing tracing; // null: off in the code
     // this one still works after close, with the last response that arrived: it does not depend on config
     private volatile Flags flags;
     private volatile boolean closing;
@@ -88,10 +93,21 @@ final class Client {
         capture = new Capture(c, outbox, lanes.errors, scope, device);
         analytics = new Analytics(c, outbox, lanes.events, scope, visit);
         flags = new Flags(c, transport, guard, device, store, visit, scope, analytics);
+        settings = new AppSettings(c, transport, store, guard, device);
+        replays = new Replays(c, guard, device, store, lanes, scope, visit, settings);
+        capture.onFailed(replays::failed);
+        if (c.traces) tracing = new Tracing(settings, guard, device, outbox, lanes, scope, visit);
         config = c;
         device.onDisk(visit::load);
         lanes.start();
-        if (!c.hybrid) flags.load();
+        if (tracing != null) settings.listen(tracing);
+        if (!c.hybrid) {
+            flags.load();
+            Threads.start(() -> {
+                Redact.warmUp(c.policy);
+                if (!c.traces) lanes.closeSpans(); // what a version of the app that had them left
+            }, "fita-warm-up");
+        }
         return true;
     }
 
@@ -106,16 +122,21 @@ final class Client {
         return guard.call("flush", false, () -> {
             if (config == null) return false;
             logs.sayDropped();
-            return lanes.flush(timeoutMs);
+            long deadline = Clock.after(timeoutMs);
+            if (tracing != null) tracing.settle(deadline);
+            return lanes.flush(deadline);
         });
     }
 
     synchronized boolean close(long timeoutMs) {
         if (closed) return true;
+        if (config != null) quietly(replays::close); // before the queues: it still has its last chunk
         boolean done = flush(timeoutMs);
         closed = true;
         if (config != null) {
             outbox.close();
+            settings.stop();
+            if (tracing != null) quietly(tracing::close);
             quietly(lanes::close);
             flags.close();
         }
@@ -147,6 +168,9 @@ final class Client {
             if (visit.resume(System.currentTimeMillis())) analytics.forgetScreen();
             device.onDisk(visit::save);
             lanes.wake();
+            settings.refresh();
+            replays.changed();
+            replays.foreground(true);
         });
     }
 
@@ -155,6 +179,8 @@ final class Client {
         run("background", () -> {
             visit.touch();
             logs.sayDropped();
+            if (tracing != null) tracing.drawing.cancel();
+            replays.foreground(false);
             device.onDisk(() -> {
                 visit.save();
                 lanes.persist();
@@ -226,14 +252,25 @@ final class Client {
         run("track", () -> analytics.track(event, properties));
     }
 
-    /** The screen that appeared. */
+    /** The screen the app says it is on. How long it took to appear is not known. */
     void screen(String name) {
         if (name == null || name.isEmpty()) return;
+        run("screen", () -> count(Scope.path(name)));
+    }
+
+    /** The screen the SDK saw appear. */
+    void appeared(String name) {
         run("screen", () -> {
             String path = Scope.path(name);
-            scope.show(path);
-            analytics.screen(path);
+            count(path);
+            if (tracing != null) tracing.drawing.named(path);
         });
+    }
+
+    private void count(String path) {
+        scope.show(path);
+        replays.screen();
+        analytics.screen(path);
     }
 
     /** Do the {@code Activity}s count by themselves? */
@@ -262,7 +299,12 @@ final class Client {
         FitaBridge.ScreenHost host = screenHost;
         if (host == null) return false;
         try {
-            if (name != null) run("screen", () -> scope.show(Scope.path(name)));
+            if (name != null) {
+                run("screen", () -> {
+                    scope.show(Scope.path(name));
+                    replays.screen();
+                });
+            }
             what.to(host);
             return true;
         } catch (Throwable e) {
@@ -295,16 +337,60 @@ final class Client {
                     visit.withdraw();
                     flags.forget();
                 });
+                if (tracing != null) tracing.withdraw();
+                replays.withdraw();
                 return;
             }
             boolean[] now = new boolean[1];
             device.onDisk(() -> now[0] = visit.grant());
+            settings.refresh();
+            replays.changed();
             String screen = scope.screen();
             if (!now[0] || screen == null) return;
             // the screen the user is on counts: it appeared before the event was allowed to leave
             analytics.forgetScreen();
             analytics.screen(screen);
         });
+    }
+
+    // ----- the device's traces -----
+
+    /** {@code null}: off in the code. How many go, Fita says. */
+    Tracing tracing() {
+        return tracing;
+    }
+
+    /** The app started, and the first drawing is over ({@link Tracing#started}). */
+    void started(boolean cold, long from, long to, long now, Context app) {
+        run("started", () -> tracing.started(cold, from, to, now, app));
+    }
+
+    /** Something brings a screen, since {@code from}. */
+    void screenBegan(long from) {
+        run("screenBegan", () -> {
+            if (tracing != null && tracing.measures()) tracing.drawing.begin(from, scope.screen());
+        });
+    }
+
+    /** The same, for what is inside an {@code Activity} that already appeared ({@link FitaBridge#screenBegan}). */
+    void screenBegan(Activity activity, long from, int draws) {
+        if (tracing == null || !FirstDraw.isLaidOut(activity)) return;
+        screenBegan(from);
+        watchDrawing(activity, draws);
+    }
+
+    /** Waits for the drawing of the screen that is on its way, if there is one. */
+    void watchDrawing(Activity activity, int draws) {
+        run("watchDrawing", () -> {
+            Drawing.Wait wait = tracing == null ? null : tracing.drawing.watch();
+            if (wait != null) FirstDraw.watch(activity, draws, now -> run("drawn", () -> tracing.drawing.drawn(wait, now)));
+        });
+    }
+
+    /** A request is about to go out. {@code null}: nobody measures it. */
+    FitaBridge.Call request(String method, String url) {
+        Tracing t = config == null ? null : tracing;
+        return t == null || !t.measures() ? null : guard.call("request", null, () -> t.request(method, url));
     }
 
     // ----- for the Fita packages that run on top of this one (FitaBridge) -----
@@ -314,7 +400,35 @@ final class Client {
      * sending any event.
      */
     void scope(String userId, Map<String, String> seen, String screenName) {
-        run("scope", () -> scope.replace(userId, seen, screenName));
+        run("scope", () -> {
+            scope.replace(userId, seen, screenName);
+            replays.screen();
+        });
+    }
+
+    /** The outer SDK's visit. */
+    void visit(String visitorId, String sessionId, long startedAt) {
+        run("visit", () -> {
+            visit.replace(visitorId, sessionId, startedAt);
+            if (visitorId == null) replays.withdraw();
+            settings.refresh();
+            replays.changed();
+        });
+    }
+
+    /** An error of the outer SDK's. */
+    void failed(String message, String where) {
+        run("failed", () -> replays.failedOutside(message, where));
+    }
+
+    /** Whoever takes the pictures of the session recording. */
+    FitaBridge.ReplayLink onReplay(FitaBridge.ReplayListener listener) {
+        if (config == null || closed) return null;
+        return guard.call("replay", null, () -> {
+            if (!replays.listen(listener)) return null;
+            replays.screen();
+            return replays;
+        });
     }
 
     /** Would a log at this level leave? */

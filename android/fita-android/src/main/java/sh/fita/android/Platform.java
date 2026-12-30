@@ -26,6 +26,12 @@ interface Platform {
     /** The system, the device and the app, for the error's {@code contexts}. */
     Map<String, Object> contexts();
 
+    /** Is there surely no network now? */
+    boolean isOffline();
+
+    /** Is the network in use Wi-Fi (or a cable)? In doubt, no. */
+    boolean isOnWifi();
+
     /** Allows reading and writing files on the caller's thread; returns what to restore. */
     Object allowDisk();
 

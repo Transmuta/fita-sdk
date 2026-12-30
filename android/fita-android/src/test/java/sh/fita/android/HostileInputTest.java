@@ -322,6 +322,16 @@ class HostileInputTest {
             }
 
             @Override
+            public boolean isOffline() {
+                return fail();
+            }
+
+            @Override
+            public boolean isOnWifi() {
+                return fail();
+            }
+
+            @Override
             public Object allowDisk() {
                 return fail();
             }

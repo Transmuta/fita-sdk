@@ -1,0 +1,4 @@
+# What Android compiles when it installs the app: without it, the SDK runs interpreted for the first hundreds of logs,
+# and each one takes about a hundred times longer on the thread that writes it.
+HSPLsh/fita/android/**;->**(**)**
+Lsh/fita/android/**;

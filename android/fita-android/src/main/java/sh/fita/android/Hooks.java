@@ -3,7 +3,9 @@ package sh.fita.android;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.Application;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 
 /**
  * What the SDK catches by itself on the device, through the framework (without AndroidX): screens and the app
@@ -18,6 +20,7 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
     private int started;
     private boolean opening;
     private boolean cold = true;
+    private boolean recreating; // one went away to come back with another configuration
 
     private Hooks(Client client, boolean screens, Watchdog watchdog) {
         this.client = client;
@@ -38,6 +41,12 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
                 hooks.started = 1;
                 hooks.cold = false;
                 if (watchdog != null) watchdog.resume();
+            }
+            if (client.tracing() != null) {
+                FitaStartProvider.listen((cold, from, to) -> client.started(cold, from, to, SystemClock.elapsedRealtime(), app));
+                client.onClose(() -> FitaStartProvider.listen(null));
+            } else {
+                FitaStartProvider.stop();
             }
             app.registerActivityLifecycleCallbacks(hooks);
             client.onClose(() -> app.unregisterActivityLifecycleCallbacks(hooks));
@@ -137,8 +146,21 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
         }
         if (screens) {
             String name = screenName(activity.getClass().getSimpleName());
-            if (!client.host(name, host -> host.resumed(activity, name))) client.screen(name);
+            if (!client.host(name, host -> host.resumed(activity, name))) client.appeared(name);
+            client.watchDrawing(activity, 1);
         }
+    }
+
+    // before the activity's own onCreate, from API 29 on
+    @Override
+    public void onActivityPreCreated(Activity activity, Bundle savedInstanceState) {
+        created();
+    }
+
+    /** Another {@code Activity} over the one in front is a new screen. The first one is the app's start, which has its own time. */
+    private void created() {
+        if (screens && started > 0 && !recreating) client.screenBegan(SystemClock.elapsedRealtime());
+        recreating = false;
     }
 
     @Override
@@ -151,6 +173,7 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+        if (Build.VERSION.SDK_INT < 29) created();
         client.host(null, host -> host.created(activity));
     }
 
@@ -163,5 +186,7 @@ final class Hooks implements Application.ActivityLifecycleCallbacks {
     public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
 
     @Override
-    public void onActivityDestroyed(Activity activity) {}
+    public void onActivityDestroyed(Activity activity) {
+        if (activity.isChangingConfigurations()) recreating = true;
+    }
 }

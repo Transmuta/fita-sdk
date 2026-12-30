@@ -2,6 +2,7 @@ package sh.fita.android;
 
 import android.app.Application;
 import java.io.File;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,12 @@ public final class Recorder implements AutoCloseable {
     }
 
     public Recorder(File dir, FitaOptions options) {
+        this(dir, options, null);
+    }
+
+    /** {@code traces}: how much of the device's traces Fita wants. */
+    public Recorder(File dir, FitaOptions options, Double traces) {
+        net.traces = traces;
         client = new Client(new Fakes.FakePlatform(dir), net);
         client.init(options.key("fita_br_pub_test1234567890").host("http://127.0.0.1:9").captureUncaught(false).anr(false));
         Fita.swap(client);
@@ -30,6 +37,18 @@ public final class Recorder implements AutoCloseable {
                 hooks = callback;
             }
         }, client, options);
+    }
+
+    /** One file of {@code contract/}, for the packages that follow it. */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> contract(String name) throws Exception {
+        byte[] raw = Files.readAllBytes(new File(System.getProperty("fita.contract"), name).toPath());
+        return (Map<String, Object>) Json.parse(raw, 16 * 1024 * 1024, 64);
+    }
+
+    /** {@code value} as it goes in a request. */
+    public static String json(Object value) {
+        return Json.write(value);
     }
 
     /** The logs that left. */
@@ -50,6 +69,17 @@ public final class Recorder implements AutoCloseable {
         List<Object> out = new ArrayList<>();
         for (Map<String, Object> e : net.items("/v1/events")) if ("pageview".equals(e.get("type"))) out.add(e.get("path"));
         return out;
+    }
+
+    /** The spans that left. */
+    public List<Map<String, Object>> spans() throws Exception {
+        client.flush(3000);
+        return net.spans();
+    }
+
+    /** Waits for Fita to say whether it wants the traces. */
+    public boolean asked() throws Exception {
+        return Fakes.eventually(() -> net.asked.get() > 0) && client.flush(3000);
     }
 
     /** The app's {@code Activity}s, as Android would report them. */

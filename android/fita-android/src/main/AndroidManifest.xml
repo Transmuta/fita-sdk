@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The SDK sends over the network; no other permission. -->
+<!-- The SDK sends over the network; no other permission. The provider only takes note of when and why the process was
+     born, before the app's own code (FitaStartProvider). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <application>
+        <provider
+            android:name="sh.fita.android.FitaStartProvider"
+            android:authorities="${applicationId}.fita-start"
+            android:exported="false" />
+    </application>
 </manifest>

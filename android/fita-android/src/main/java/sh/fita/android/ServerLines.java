@@ -12,6 +12,7 @@ final class ServerLines {
         "DETAIL", "DETALHE", "DETALLE", "CONTEXT", "CONTEXTO", "QUERY", "CONSULTA", "STATEMENT", "COMANDO", "SENTENCIA",
     };
     private static final String[] NUMBERED = {"LINE", "LINHA", "LINEA", "LÍNEA"};
+    private static final String NO_NUMBER = " " + Redact.REDACTED;
     // what DriverText's sentences leave
     private static final String[] HIDDEN = {")=(" + Redact.REDACTED, "contains (" + Redact.REDACTED};
     // how far a sentence goes before its value
@@ -49,8 +50,10 @@ final class ServerLines {
         }
         for (String label : NUMBERED) {
             if (!text.startsWith(label, at)) continue;
-            int end = number(text, at + label.length());
-            if (end > at + label.length() && text.startsWith(": ", end)) return end + 2;
+            int from = at + label.length();
+            // the number may be hidden already, with the ones of the statement before it
+            int end = text.startsWith(NO_NUMBER, from) ? from + NO_NUMBER.length() : number(text, from);
+            if (end > from && text.startsWith(": ", end)) return end + 2;
         }
         return -1;
     }

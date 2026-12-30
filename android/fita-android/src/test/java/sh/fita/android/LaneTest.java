@@ -64,6 +64,49 @@ class LaneTest {
         return lane(dir, new Lane.Limits(3, MB, MB, MB, 60_000, 1), LaneTest::comma);
     }
 
+    @Test
+    void clearedNothingIsLeftNorComesBack() throws Exception {
+        File dir = new File(tmp, "spans");
+        result = Transport.RETRY;
+        Lane offline = lane(dir);
+        offline.start();
+        offline.push(bytes("a"), 1);
+        assertFalse(offline.flush(Clock.after(200)));
+        offline.push(bytes("b"), 1);
+        offline.clear();
+        assertEquals(0, dir.list().length);
+        assertTrue(offline.flush(Clock.after(1000)), "there is nothing to wait for");
+        result = Transport.SENT;
+        sent.clear();
+        offline.push(bytes("c"), 1);
+        assertTrue(offline.flush(Clock.after(3000)));
+        assertEquals(List.of("c"), sent);
+    }
+
+    @Test
+    void whatWasBeingWrittenWhenItWasClearedDoesNotStay() throws Exception {
+        File dir = new File(tmp, "spans");
+        CountDownLatch writing = new CountDownLatch(1);
+        CountDownLatch cleared = new CountDownLatch(1);
+        Lane slow = lane(dir, new Lane.Limits(1, MB, MB, MB, 60_000, 1), items -> {
+            writing.countDown();
+            try {
+                cleared.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return comma(items);
+        });
+        slow.start();
+        slow.push(bytes("a"), 1);
+        writing.await();
+        slow.clear();
+        cleared.countDown();
+        assertTrue(slow.flush(Clock.after(3000)));
+        assertEquals(List.of(), sent);
+        assertEquals(0, dir.list().length);
+    }
+
     static void sleep(long ms) {
         try {
             Thread.sleep(ms);
