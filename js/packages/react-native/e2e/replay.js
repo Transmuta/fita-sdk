@@ -27,7 +27,8 @@ import { navigationRef } from './navigation';
 import { PHOTOS } from './photos';
 import config from './generated/config.json';
 
-const SECRETS = { a: '47119034', b: '82605517' };
+// the same digits in another order, in each half: in the iPhone's font they are not all of the same width
+const SECRETS = { a: '47119034', b: '17414309' };
 const STILL = [
 	'shop',
 	'answers',

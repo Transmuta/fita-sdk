@@ -78,7 +78,10 @@ enum Replay {
         screens.show("kinds", secret)
         await during("animating") { t in
             let far = CGAffineTransform(translationX: sin(t * 6) * 200, y: 0)
-            screens.moving?.transform = far.rotated(by: t * 2).scaledBy(x: 1 + sin(t * 5) / 2, y: 1)
+            var turned = CATransform3DMakeAffineTransform(far.rotated(by: t * 2).scaledBy(x: 1 + sin(t * 5) / 2, y: 1))
+            // as React Native's `scale` does
+            turned.m33 = 1.5
+            screens.moving?.layer.transform = turned
             screens.moving?.alpha = 0.5 + cos(t * 3) / 2
         }
         screens.show("shown", secret)

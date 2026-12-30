@@ -49,7 +49,9 @@ function summary(clean: Record<string, unknown>): [message: string, where: strin
 	const own = stacktrace?.frames?.filter((each) => each.in_app).pop();
 	// a bundle has everything in its first line: there, the column is what tells one place from another
 	const column = own?.lineno === 1 && own.colno ? `:${own.colno}` : '';
-	const where = own ? `${own.filename}${own.lineno ? `:${own.lineno}` : ''}${column}` : '';
+	// on iOS, the whole path of the app on the device comes with it
+	const file = String(own?.filename).replace(/^.*\//, '');
+	const where = own ? `${file}${own.lineno ? `:${own.lineno}` : ''}${column}` : '';
 	return [value ? `${type}: ${value}` : type, where];
 }
 

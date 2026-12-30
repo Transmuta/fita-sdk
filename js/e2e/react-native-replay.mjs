@@ -17,7 +17,7 @@ import { chromium } from 'playwright-core';
 
 const [system, one, two, sent, folder] = process.argv.slice(2);
 const isIos = system === 'ios';
-const SECRETS = ['47119034', '82605517'];
+const SECRETS = ['47119034', '17414309'];
 mkdirSync(folder, { recursive: true });
 const run = (file, ...args) =>
 	execFileSync(file, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 });
