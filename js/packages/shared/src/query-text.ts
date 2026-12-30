@@ -6,7 +6,10 @@
  * It goes forward over the text, once, and an end that isn't there takes everything up to the end.
  */
 
-import { after, closes, isName, numberEnd } from './driver-text.ts';
+import { document, isMongo, MAX_OUT, type Read, rewrite, WORD } from './document.ts';
+import { aroundSecrets, makePolicy } from './redact.ts';
+import { WIDE } from './space.ts';
+import { after, closes, hasTableIn, isEscapeMark, isName, numberEnd } from './statement.ts';
 
 /** The systems by how their name starts, as in the contract. */
 const starts = (names: string[]) => (system: string) => names.some((n) => system.startsWith(n));
@@ -34,18 +37,12 @@ const isDocument = starts([
 ]);
 const isCommand = starts(['redis', 'valkey', 'memcached']);
 
-/** What goes out is at most this size, and what comes after it isn't read (MAX_STRING, in redact.ts). */
-const MAX_OUT = 32 * 1024;
-
-const WORD_CHAR = /[A-Za-z0-9_\u0080-\uffff]/;
-const WORD = /[A-Za-z0-9_$@#\u0080-\uffff]+/y;
+const WORD_CHAR = new RegExp(`[A-Za-z0-9_${WIDE}]`);
 const PLACEHOLDER = /[$?:]\d+/y;
-const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y;
+const DOLLAR_TAG = new RegExp(String.raw`\$(?:[A-Za-z_${WIDE}][\w${WIDE}]*)?\$`, 'y');
 const PREFIX = /^(?:[enxb]|n?q)$/i;
 const TEXT_STOP = /['"\\]/g;
 const COMMENT_MARK = /\/\*|\*\//g;
-const VALUE = /\s*:\s*(["'])/y;
-const FIELD = /\s*:/y;
 const PAIRS: Record<string, string> = { '[': ']', '(': ')', '<': '>', '{': '}' };
 
 /** After the first `mark` from `from` on, or the end of the text. */
@@ -58,6 +55,7 @@ type Backslash = 'escapes' | 'plain' | 'unknown';
 
 /** After the quote that closes the text that starts at `from`. */
 function textEnd(text: string, from: number, quote: string, backslash: Backslash): number {
+	if (isEscapeMark(text, from, quote)) return from + 2;
 	TEXT_STOP.lastIndex = from;
 	for (let m = TEXT_STOP.exec(text); m; m = TEXT_STOP.exec(text)) {
 		const next = text[m.index + 1];
@@ -85,40 +83,23 @@ function commentEnd(text: string, from: number): number {
 	return text.length;
 }
 
-/** A piece of the query: where it ends and, when it isn't to stay, what goes in its place. */
-type Piece = [end: number, instead?: string];
-type Read = (text: string, at: number) => Piece;
-
-/** The text with each piece as `read` says. */
-function rewrite(text: string, read: Read): string {
-	let out = '';
-	let done = 0;
-	for (let at = 0; at < text.length && out.length + at - done <= MAX_OUT;) {
-		const [end, instead] = read(text, at);
-		if (instead !== undefined) {
-			out += text.slice(done, at) + instead;
-			done = end;
-		}
-		at = end;
-	}
-	return out + text.slice(done, done + MAX_OUT + 1);
-}
-
-function sql(system: string): Read {
+function sql(system: string, query: string): Read {
 	const mysql = likeMysql(system);
+	// SQLite takes a text between double quotes, and GORM writes its values so
+	const isText = mysql || hasTableIn(query, '`');
 	const backslash = mysql ? 'escapes' : plainBackslash(system) ? 'plain' : 'unknown';
 
 	return (text, at) => {
 		const c = text[at]!;
 		const next = text[at + 1];
 		const before = at > 0 ? text[at - 1]! : '';
-		if (c === "'" || (c === '"' && mysql)) return [textEnd(text, at + 1, c, backslash), '?'];
+		if (c === "'" || (c === '"' && isText)) return [textEnd(text, at + 1, c, backslash), '?'];
 		if (c === '"' || c === '`') {
 			const end = text.indexOf(c, at + 1);
 			if (end < 0) return [text.length, '?'];
 			return end === at + 1 || isName(text, at + 1, end) ? [end + 1] : [end + 1, '?'];
 		}
-		if (c === '-' && next === '-' && (!mysql || !/\S/.test(text[at + 2] ?? ''))) {
+		if (c === '-' && next === '-' && (!mysql || !/[^\s\u0085]/.test(text[at + 2] ?? ''))) {
 			return [past(text, '\n', at) - (text.includes('\n', at) ? 1 : 0), mysql ? '-- ?' : '--?'];
 		}
 		if (c === '#' && mysql) {
@@ -139,7 +120,7 @@ function sql(system: string): Read {
 		if (/\d/.test(c)) return [numberEnd(text, at), '?'];
 		if (c === '.' && next !== undefined && /\d/.test(next)) {
 			// `users.2fa`: the name goes on
-			if (/[\w\u0080-\uffff"`\]]/.test(before)) return [after(WORD, text, at + 1)];
+			if (WORD_CHAR.test(before) || /["`\]]/.test(before)) return [after(WORD, text, at + 1)];
 			return [numberEnd(text, at), '?'];
 		}
 		const end = after(WORD, text, at);
@@ -156,25 +137,6 @@ function sql(system: string): Read {
 	};
 }
 
-/** The commands whose first field has the name of the collection: `{"find":"users"}`. */
-const ON_COLLECTION = new Set(
-	(
-		'aggregate collmod collstats compact count create createindexes delete distinct drop dropindexes find ' +
-		'findandmodify insert listindexes mapreduce reindex update validate'
-	).split(' ')
-);
-/** The other commands of MongoDB, and the names its drivers give to an operation. */
-const MONGO = new Set([
-	...ON_COLLECTION,
-	...(
-		'aborttransaction authenticate buildinfo bulkwrite committransaction connectionstatus countdocuments createcollection ' +
-		'createindex createuser currentop dbstats deletemany deleteone dropcollection dropdatabase dropindex endsessions ' +
-		'estimateddocumentcount explain findone findoneanddelete findoneandreplace findoneandupdate getmore getparameter ' +
-		'hello hostinfo insertmany insertone ismaster killcursors killop listcollections listdatabases ping remove ' +
-		'renamecollection replaceone rungetmore runcommand save saslcontinue saslstart serverstatus startsession updatemany ' +
-		'updateone usersinfo watch'
-	).split(' ')
-]);
 /** The commands of Redis, Valkey and Memcached, and the names their clients give to an operation. */
 const REDIS = new Set(
 	(
@@ -210,43 +172,8 @@ const OF_MODULE = /^(?:bf|cf|cms|ft|graph|json|tdigest|topk|ts|vset)\.[a-z_]{1,2
 
 const isRedis = (word: string) =>
 	REDIS.has(word.toLowerCase()) || OF_MODULE.test(word.toLowerCase());
-const isMongo = (word: string) => MONGO.has(word.toLowerCase());
-
-/** The field that ends at `end` is a command, and its value is the collection: where that value ends, or `end`. */
-function collectionEnd(text: string, field: string, end: number): number {
-	const from = after(VALUE, text, end);
-	if (from === end || !ON_COLLECTION.has(field.toLowerCase())) return end;
-	const close = text.indexOf(text[from - 1]!, from);
-	return close > from && isName(text, from, close) ? close + 1 : end;
-}
-
-/** `operation` is what the span says it does, when it says it. */
-function document(mongodb: boolean, operation?: string): Read {
-	let isFirst = mongodb;
-	return (text, at) => {
-		const c = text[at]!;
-		if (c === '"' || c === "'") {
-			let end = at + 1;
-			while (end < text.length && text[end] !== c) end += text[end] === '\\' ? 2 : 1;
-			if (end >= text.length) return [text.length, '"?"'];
-			const isField = after(FIELD, text, end + 1) > end + 1 && isName(text, at + 1, end);
-			const field = isField && isFirst ? text.slice(at + 1, end) : '';
-			isFirst = false;
-			if (!isField) return [end + 1, '"?"'];
-			if (!field || (operation && operation !== field)) return [end + 1];
-			// a command that isn't one is what somebody sent
-			if (operation && !isMongo(field)) return [end + 1, '"?"'];
-			return [collectionEnd(text, field, end + 1)];
-		}
-		const digit = c === '-' || c === '.' ? text[at + 1] : c;
-		if (digit !== undefined && /\d/.test(digit))
-			return [numberEnd(text, c === '-' ? at + 1 : at), '"?"'];
-		if (!/[\s{[]/.test(c)) isFirst = false;
-		return [Math.max(after(WORD, text, at), at + 1)];
-	};
-}
-
-const COMMAND = /^\s*([A-Za-z][\w.-]{0,29})(?!\S)(?:\s+([A-Za-z][A-Za-z_-]{0,39}:)?)?/;
+const COMMAND =
+	/^[\s\u0085]*([A-Za-z][\w.-]{0,29})(?![^\s\u0085])(?:[\s\u0085]+([A-Za-z][A-Za-z_-]{0,39}:)?)?/;
 const HIDDEN_COMMAND = /^([A-Za-z][\w.-]{0,29})(?: \?)*$/;
 
 function command(text: string): string {
@@ -258,7 +185,7 @@ function command(text: string): string {
 	return `${name} ${/^auth$/i.test(name) ? '' : prefix}?`;
 }
 
-const FIRST_WORD = /^\s*([^\s{[]+)/;
+const FIRST_WORD = /^[\s\u0085]*([^\s\u0085{[]+)/;
 
 /** MongoDB, as a text: `find users {…}`, `users.find({…})`. What is not a command becomes `?`. */
 function mongoText(text: string): string {
@@ -270,13 +197,19 @@ function mongoText(text: string): string {
 }
 
 /** The query without the values in it. `system` is the span's `db.system.name`, or `db.system`. */
-export function hideQueryValues(query: string, system: string, operation?: string): string {
+export const hideQueryValues = (query: string, system: string, operation?: string): string =>
+	aroundSecrets(query, BY_NAME, (text) => withoutValues(text, system, operation), '?');
+
+/** The secrets by the names the SDK knows: the app's own go in the redaction, after this. */
+const BY_NAME = makePolicy();
+
+function withoutValues(query: string, system: string, operation?: string): string {
 	const name = system.toLowerCase();
 	if (isCommand(name)) return command(query);
 	const mongodb = name.startsWith('mongodb');
-	if (/^\s*[{[]/.test(query)) return rewrite(query, document(mongodb, operation));
+	if (/^[\s\u0085]*[{[]/.test(query)) return rewrite(query, document(mongodb, operation));
 	if (mongodb) return mongoText(query);
-	return rewrite(query, isDocument(name) ? document(false) : sql(name));
+	return rewrite(query, isDocument(name) ? document(false) : sql(name, query));
 }
 
 const QUERIES = ['db.query.text', 'db.statement'];
@@ -317,11 +250,13 @@ export function hideSpanQuery(
 	// a command nobody knows is what somebody sent, and goes to the operation and to the name
 	const unknown = new Set<string>();
 	for (const key of operations)
-		for (const word of (attributes[key] as string).split(/\s+/))
+		for (const word of (attributes[key] as string).split(/[\s\u0085]+/))
 			if (word && word !== '?' && !isKnown!(word)) unknown.add(word);
 	if (isKnown === isRedis)
 		for (const key of own) {
-			const word = /^\s*(\S+)/.exec((attributes[key] as string).slice(0, MAX_OUT))?.[1];
+			const word = /^[\s\u0085]*([^\s\u0085]+)/.exec(
+				(attributes[key] as string).slice(0, MAX_OUT)
+			)?.[1];
 			if (word && word !== '?' && !isRedis(word)) unknown.add(word);
 		}
 	for (const word of unknown) {

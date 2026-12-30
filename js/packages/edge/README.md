@@ -58,7 +58,7 @@ Without a `waitUntil`, call `await fita.flush()` before returning.
 
 ## What is hidden before it leaves the app
 
-Passwords, tokens, keys, `authorization` and cookies are replaced by `[redacted]` before anything is sent, in fields, in messages and in URLs. `true`, `false` and a count of tokens (`prompt_tokens: 812`) stay, and `redact: { allow: ['token_count'] }` lets an exact name through, in the clear (never `Bearer …` or a JWT). More fields with `redact: ['badge', /^internal_/]`, and the last word with `beforeSend(item)`.
+Passwords, tokens, keys, `authorization` and cookies are replaced by `[redacted]` before anything is sent, in fields, in messages and in URLs. `true`, `false` and a count of tokens (`prompt_tokens: 812`) stay, and `redact: { allow: ['token_count'] }` lets an exact name through, in the clear (never `Bearer …` or a JWT). The values in what a database driver or an ORM's debug log writes are hidden too, except one with no quotes in a query and what your own code writes. More fields with `redact: ['badge', /^internal_/]`, and the last word with `beforeSend(item)`.
 
 ## Configuration
 

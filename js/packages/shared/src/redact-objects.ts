@@ -7,13 +7,19 @@
  * The text comes from outside: every search here only moves forward, and the cost is linear in its size.
  */
 
+import { SPACE } from './space.ts';
+
 export const REDACTED = '[redacted]';
 
 // A name, what closes it (the quote, with the backslashes of a JSON inside another, or the `]` of PHP's `[name] =>`),
 // the separator and the spaces after it. `Token::create` is a code name, and `token == x`, a comparison. The
 // character before is part of the expression, with no lookbehind: in an old Safari that is a syntax error and would
 // take down the whole bundle.
-const FIELD = /(^|[^\w-])([\w-]+)(\\*["']|\])? *(=>|:|=(?!>))(?![:=])( *)/g;
+const FIELD = new RegExp(
+	String.raw`(^|[^\w-])([\w-]+)(\\*["']|\])?${SPACE}*(=>|:|=(?!>))(?![:=])(${SPACE}*)`,
+	'g'
+);
+const OPENED = new RegExp(`[{[(,]${SPACE}?$`);
 const MARK = /\\*["']/y;
 // backslashes with no quote go all at once: one by one, each would read the remaining ones again
 const TOKEN = /\\+["']?|["'{}[\]]/g;
@@ -27,7 +33,7 @@ const PHRASE = /[^,}\])\r\n]*/y;
  * Where the quoted text that starts at `from` closes: the same quote, with the same backslashes before it. -1 if it
  * doesn't.
  */
-function closing(text: string, from: number, mark: string): number {
+export function closing(text: string, from: number, mark: string): number {
 	for (let i = from; (i = text.indexOf(mark.slice(-1), i)) >= 0; from = ++i) {
 		let bars = i;
 		while (bars > from && text[bars - 1] === '\\') bars--;
@@ -39,7 +45,7 @@ function closing(text: string, from: number, mark: string): number {
 /**
  * Where the list or object that opens at `start` closes, not counting what is inside quotes; or the end of the text.
  */
-function endOfGroup(text: string, start: number): number {
+export function endOfGroup(text: string, start: number): number {
 	let depth = 0;
 	TOKEN.lastIndex = start;
 	for (let m = TOKEN.exec(text); m; m = TOKEN.exec(text)) {
@@ -77,16 +83,20 @@ export function bareValue(text: string): unknown {
 	return NUMBER.test(value) ? Number(value) : text;
 }
 
+/** What goes in the place of a value, instead of the mark. */
+export type Cover = (value: string) => string;
+
 /** The text without the value of the fields whose name is secret. */
 export function hideFields(
 	text: string,
-	isSecretName: (name: string, value?: unknown) => boolean
+	isSecretName: (name: string, value?: unknown) => boolean,
+	cover?: Cover
 ): string {
 	let out = '';
 	let from = 0;
 	FIELD.lastIndex = 0;
 	for (let m = FIELD.exec(text); m; m = FIELD.exec(text)) {
-		const [, before = '', name = '', close, separator, blanks] = m;
+		const [, before = '', name = '', close, separator, blanks = ''] = m;
 		const start = FIELD.lastIndex;
 		// what comes after the name may be another name
 		FIELD.lastIndex = m.index + before.length + name.length;
@@ -96,13 +106,13 @@ export function hideFields(
 		MARK.lastIndex = start;
 		const mark = MARK.exec(text)?.[0];
 		// `name:value` is how Go writes a map and a struct; `name://`, an address
-		const glued = separator === ':' && !blanks && !text.startsWith('//', start);
+		const glued = separator === ':' && blanks[0] !== ' ' && !text.startsWith('//', start);
 		const isField =
 			close ||
 			mark ||
 			glued ||
 			// after the object opens, or after a comma, with or without a space in between
-			/[{[(,] ?$/.test(text.slice(Math.max(0, m.index - 1), m.index + 1));
+			OPENED.test(text.slice(Math.max(0, m.index - 1), m.index + 1));
 		// the name last: it is the most expensive check
 		if (!isField || !isSecretName(name)) continue;
 
@@ -119,10 +129,22 @@ export function hideFields(
 			if (!isSecretName(name, bareValue(text.slice(start, end)))) continue;
 		}
 		if (end === start) continue;
-		out += text.slice(from, start) + hidden;
+		out += text.slice(from, start) + (cover ? cover(text.slice(start, end)) : hidden);
 		from = end;
 		// the quote that closed the value may be the character before the next name
 		FIELD.lastIndex = end - 1;
 	}
 	return from === 0 ? text : out + text.slice(from);
+}
+
+/** Where the value of a field that starts at `start` ends, whatever it is: quoted, a list, an object or bare. */
+export function endOfValue(text: string, start: number): number {
+	MARK.lastIndex = start;
+	const mark = MARK.exec(text)?.[0];
+	if (mark) {
+		const end = closing(text, start + mark.length, mark);
+		return end < 0 ? text.length : end;
+	}
+	if (text[start] === '{' || text[start] === '[') return endOfGroup(text, start);
+	return endOfBare(text, start, PHRASE);
 }

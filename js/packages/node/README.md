@@ -56,6 +56,8 @@ Passwords, tokens, keys, `authorization` and cookies become `[redacted]` before 
 
 What can't be a secret stays: `hasPassword: true`, and a count of tokens (`prompt_tokens: 812`, `maxTokens: 4096`). To let another field through, name it exactly: `redact: { allow: ['token_count'] }`. Its value then goes to Fita in the clear, and the SDK warns once when the name is a credential's. `Bearer …` and a JWT are hidden even then. Fita masks fields by name on its side too: let the same field through there, in the project's Logs, under "O que guardar".
 
+What a database driver or an ORM writes in a text loses its values too, and no option lets them through: the password of a connection address, the row a database quotes in its error, and the query an ORM logs in debug (Prisma, Drizzle, knex, Sequelize, TypeORM), which keeps its shape. Some values can't be told from the rest, and are sent: one written with no quotes in a query (`where name = ana`), one between double quotes when nothing says that the database is MySQL, the names of the fields of a MongoDB document, and what your own code writes in an error or a log.
+
 CPF and CNPJ (the Brazilian taxpayer ids) and card numbers also become `[redacted]` by default, by field name and by format; `patterns: false` turns off the search by format. An email the app writes in a log is sent, and the Fita dashboard masks it; to keep it from being sent, `redact: ['email']` hides the field, and `beforeSend` changes the text.
 
 The full documentation is at https://fita.sh/docs/sdk.

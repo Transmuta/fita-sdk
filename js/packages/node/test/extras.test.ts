@@ -238,12 +238,13 @@ describe('heartbeats (the Sentry check-in, contract/heartbeats.json)', () => {
 		const bodies = envelopes()
 			.filter((e) => (e[1] as { type?: string }).type === 'check_in')
 			.map((e) => e[2] as Record<string, any>);
-		expect(bodies.map((b) => [b['monitor_slug'], b['status']])).toEqual([
-			['import', 'ok'],
-			['import', 'error'],
-			['sync', 'ok']
+		// they go several at a time, and may arrive out of order
+		expect(bodies.map((b) => `${b['monitor_slug']} ${b['status']}`).sort()).toEqual([
+			'import error',
+			'import ok',
+			'sync ok'
 		]);
-		expect(typeof bodies[0]!['duration']).toBe('number');
+		for (const body of bodies) expect(typeof body['duration']).toBe('number');
 	});
 
 	test('a slug that is not text, empty or too long sends nothing, with a warning', async () => {

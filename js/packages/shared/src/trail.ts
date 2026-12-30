@@ -5,7 +5,6 @@
  * Before sending, everything still goes through the SDK's redaction with the rest of the event.
  */
 
-import { hideDriverText } from './driver-text.ts';
 import { cut } from './text.ts';
 
 export type Crumb = {
@@ -38,19 +37,10 @@ export class Trail {
 }
 
 /** The text without line breaks or extra spaces, up to a limit. */
-export function short(text: string, max: number = MAX_TEXT): string {
-	const clean = text.replace(/\s+/g, ' ').trim();
+export function short(text: string, max: number = MAX_TEXT, spaces: RegExp = /\s+/g): string {
+	const clean = text.replace(spaces, ' ').trim();
 	return clean.length > max ? `${cut(clean, max - 1)}…` : clean;
 }
-
-const MAX_READ = 32 * 1024;
-
-/**
- * The text of a log as a step. What a driver writes in it is hidden first: in one line and cut, a password would lose
- * the `@` that ends it, and Postgres's lines the break that starts them, and the redaction before sending would let
- * them through.
- */
-export const logStep = (text: string): string => short(hideDriverText(cut(text, MAX_READ)));
 
 /** The hosts that carry the secret in the path (contract/breadcrumbs.json, `secret_hosts`); `*.` takes the subdomains. */
 const SECRET_HOSTS = [
@@ -77,6 +67,15 @@ function secretSegment(segment: string): boolean {
 	return segment.length >= MIN_MIXED && /[0-9]/.test(segment) && /[A-Za-z]/.test(segment);
 }
 
+/** The path of an address at `host`, without what can be a secret: the whole of it on a webhook or bot host. */
+export function cleanPath(host: string, path: string): string {
+	if (secretHost(host)) return path === '/' ? path : `/${HIDDEN}`;
+	return path
+		.split('/')
+		.map((segment) => (secretSegment(segment) ? HIDDEN : segment))
+		.join('/');
+}
+
 export type CleanUrlOptions = { fullPaths?: boolean };
 
 /**
@@ -92,13 +91,7 @@ export function cleanUrl(raw: string, options: CleanUrlOptions = {}): string {
 		if (url.protocol !== 'http:' && url.protocol !== 'https:') return url.protocol;
 		const origin = `${url.protocol}//${url.host}`;
 		if (options.fullPaths) return `${origin}${url.pathname}`;
-		if (secretHost(url.hostname))
-			return url.pathname === '/' ? `${origin}/` : `${origin}/${HIDDEN}`;
-		const path = url.pathname
-			.split('/')
-			.map((segment) => (secretSegment(segment) ? HIDDEN : segment))
-			.join('/');
-		return `${origin}${path}`;
+		return `${origin}${cleanPath(url.hostname, url.pathname)}`;
 	} catch {
 		return '';
 	}

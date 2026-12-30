@@ -86,6 +86,13 @@ async function errors(): Promise<Record<string, any>[]> {
 		.map((r) => JSON.parse(r.body.split('\n')[2]!) as Record<string, any>);
 }
 
+/** The error with this mechanism: they are sent several at once, and may arrive out of order. */
+const errorBy = (got: Record<string, any>[], mechanism: string): Record<string, any> => {
+	const found = got.find((event) => event.exception.values.at(-1).mechanism.type === mechanism);
+	if (!found) throw new Error(`no error with the mechanism ${mechanism}`);
+	return found;
+};
+
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
 async function listen(handler: unknown): Promise<string> {
@@ -277,8 +284,8 @@ describe('the frameworks', () => {
 		expect((await fetch(`${url}/handled`)).status).toBe(500);
 		const got = await errors();
 		expect(got).toHaveLength(2);
-		expectServerError(got[0]!, 'express', '/order');
-		expect(got[1]!.exception.values.at(-1).mechanism).toEqual({ type: 'generic', handled: true });
+		expectServerError(errorBy(got, 'express'), 'express', '/order');
+		expect(errorBy(got, 'generic').exception.values.at(-1).mechanism.handled).toBe(true);
 	});
 
 	test('Express with no handler from the app: Express answers its own 500, as without Fita', async () => {
@@ -332,6 +339,8 @@ describe('the frameworks', () => {
 		await app.close();
 		const got = await errors();
 		expect(got).toHaveLength(2);
+		// both have the same mechanism: here it is the address that tells which is which
+		got.sort((a, b) => b.request.url.localeCompare(a.request.url));
 		expectServerError(got[0]!, 'fastify', '/order');
 		expect(got[1]!.request.url).toBe('/inside');
 	});

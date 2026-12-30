@@ -6,14 +6,13 @@ import { describe, expect, test } from 'vitest';
 
 import { envelope, exceptionValues } from '../src/errors.ts';
 import { parseKey, regionHost, safeHost } from '../src/keys.ts';
+import { SPACE } from '../src/space.ts';
+import { build as join, growthOf, type Growth, type Pieces } from './cost.ts';
 import { makePolicy, redact, redactItem, redactText, type RedactRule } from '../src/redact.ts';
 
 const read = <T>(name: string): T =>
 	JSON.parse(readFileSync(new URL(`../../../../contract/${name}`, import.meta.url), 'utf8')) as T;
 
-/** Text in repeated pieces: `[text, times]`. */
-type Pieces = [string, number][];
-const join = (pieces: Pieces) => pieces.map(([text, times]) => text.repeat(times)).join('');
 type Options = { fields?: (string | { regex: string })[]; allow?: string[]; patterns?: boolean };
 const R = read<{
 	text: { name: string; input: string; patterns: boolean; expected: string }[];
@@ -24,7 +23,7 @@ const R = read<{
 		expected: unknown;
 		released?: string[];
 	}[];
-	cost_max_ms: number;
+	cost_growth: Growth;
 	cost: { name: string; input: Pieces; expected: Pieces }[];
 	objects: { name: string; options?: Options; input: string; expected: string }[];
 	objects_cost: { name: string; input: Pieces; expected: Pieces }[];
@@ -32,6 +31,7 @@ const R = read<{
 	ids: { name: string; type: string; input: unknown; expected: unknown }[];
 	v2: {
 		replaces: string[];
+		spaces: string[];
 		text: { name: string; options?: Options; input: string; expected: string }[];
 		objects: { name: string; options?: Options; input: string; expected: string }[];
 		fields: {
@@ -82,14 +82,18 @@ describe('contract: redaction', () => {
 	);
 
 	test.each([...R.cost, ...R.objects_cost])('time: $name', ({ input, expected }) => {
-		const text = join(input);
-		let best = Infinity;
-		for (let i = 0; i < 3; i++) {
-			const started = performance.now();
-			expect(redactText(text, makePolicy())).toBe(join(expected));
-			best = Math.min(best, performance.now() - started);
-		}
-		expect(best).toBeLessThan(R.cost_max_ms);
+		const policy = makePolicy();
+		expect(redactText(join(input), policy)).toBe(join(expected));
+		const ratio = growthOf((text) => redactText(text, policy), input, R.cost_growth);
+		expect(ratio).toBeLessThanOrEqual(R.cost_growth.max_ratio);
+	});
+
+	test('the spaces', () => {
+		const isSpace = new RegExp(`^${SPACE}$`);
+		const all = Array.from({ length: 0x10000 }, (_, code) => code);
+		expect(all.filter((code) => isSpace.test(String.fromCharCode(code)))).toEqual(
+			R.v2.spaces.map((code) => parseInt(code, 16)).sort((a, b) => a - b)
+		);
 	});
 
 	test.each([...current(R.fields), ...R.v2.fields])(

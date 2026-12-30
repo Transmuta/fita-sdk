@@ -265,6 +265,28 @@ describe('an endless value does not hang the app', () => {
 	});
 });
 
+test('a name one policy has already seen is still decided by the options of another', () => {
+	const [plain, open, closed] = [
+		makePolicy(),
+		makePolicy({ allow: ['api_token'] }),
+		makePolicy({ fields: ['order'] })
+	];
+	for (let round = 0; round < 2; round++) {
+		expect([plain, open, closed].map((p) => p.isSecretName('api_token', 'x'))).toEqual([
+			true,
+			false,
+			true
+		]);
+		expect([plain, open, closed].map((p) => p.isSecretName('order', 'x'))).toEqual([
+			false,
+			false,
+			true
+		]);
+		// more names than are kept, and the answers don't change
+		for (let i = 0; i < 1500; i++) expect(plain.isSecretName(`n${i}`, 'x')).toBe(false);
+	}
+});
+
 describe("textOf: the app's value as text", () => {
 	test('an object comes out redacted by field name, and the rest as JavaScript writes it', () => {
 		expect(textOf({ password: 'x', account: { order: 7, cvv: 1 } }, check)).toBe(

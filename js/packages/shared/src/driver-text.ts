@@ -9,7 +9,34 @@
  * Only searches that go forward, with no expression that can go back: the text comes from outside.
  */
 
-import { REDACTED } from './redact-objects.ts';
+import { commandEdits, elixirEdits } from './command-log.ts';
+import { blankHidden, hideAny, keepBoth } from './edits.ts';
+import { mongooseEdits } from './mongoose-log.ts';
+import {
+	type AfterSentence,
+	hideOpening,
+	hideQueryFields,
+	hideEachStatement,
+	hideQueryLog,
+	hideRow
+} from './query-log.ts';
+import { endOfValue, REDACTED } from './redact-objects.ts';
+import {
+	after,
+	closes,
+	find,
+	blankWords,
+	FIRST_WORD,
+	hideValues,
+	IN_VALUE,
+	lastIn,
+	NAME,
+	SAID,
+	seeker,
+	SHORT,
+	statements,
+	type Seek
+} from './statement.ts';
 
 /** The text with what is between each `from` and `to` hidden. `next` gives them in order, or `undefined` at the end. */
 function hide(text: string, next: (from: number) => [number, number] | undefined): string {
@@ -22,50 +49,19 @@ function hide(text: string, next: (from: number) => [number, number] | undefined
 	return done === 0 ? text : out + text.slice(done);
 }
 
-/** Where `mark` is from `from` on, or the end of the text. */
-type Seek = (mark: string, from: number) => number;
-
-/**
- * The search of one text, which only goes forward: a mark already found further on, or that is in no other place, isn't
- * looked for again. Without this, a text with the same beginning thousands of times would be read to the end each time.
- */
-function seeker(text: string): Seek {
-	const found = new Map<string, number>();
-	return (mark, from) => {
-		let at = found.get(mark) ?? -1;
-		if (at < from) {
-			at = text.indexOf(mark, from);
-			if (at < 0) at = text.length;
-			found.set(mark, at);
-		}
-		return at;
-	};
-}
-
 // ----- the address -----
 
 // what ends an address in a text
-const OUTSIDE = /[\s"'`<>]/g;
-const USER_END = /[\s"'`<>/?#@:]/g;
-const HOST_END = /[\s"'`<>/?#@]/g;
-const PORT = /\d*(?=$|[/?#,;)\]}\s"'`<>])/y;
+const OUTSIDE = /[\s\u0085"'`<>]/g;
+const USER_END = /[\s\u0085"'`<>/?#@:]/g;
+const HOST_END = /[\s\u0085"'`<>/?#@]/g;
+const PORT = /\d*(?=$|[/?#,;)\]}\s\u0085"'`<>])/y;
 
 // a password with a space in it, which only a wrong address has: up to the `@`, near and on the same line
 const WITH_SPACES = /[^\n"'`<>@]{1,100}@/y;
 
-function find(pattern: RegExp, text: string, from: number): number {
-	pattern.lastIndex = from;
-	return pattern.exec(text)?.index ?? text.length;
-}
-
-/** The end of what `pattern` (sticky) matches at `at`, or `at` when it doesn't. */
-export function after(pattern: RegExp, text: string, at: number): number {
-	pattern.lastIndex = at;
-	return pattern.test(text) ? pattern.lastIndex : at;
-}
-
 /** `scheme://user:password@host`: the password, which may have `/`, `:` and `@` in it when the app didn't encode it. */
-function hidePasswords(text: string): string {
+export function hidePasswords(text: string): string {
 	const seek = seeker(text);
 	let at = 0;
 	let end = 0;
@@ -104,8 +100,8 @@ const lineEnd = (from: number, seek: Seek) => Math.min(seek('\n', from), seek('\
 
 /** The last `mark` of the line of `from`, or the end of the text: a value may have a line break in it. */
 function lastOfLine(text: string, from: number, seek: Seek, mark: string): number {
-	const at = text.lastIndexOf(mark, lineEnd(from, seek) - 1);
-	return at >= from ? at : text.length;
+	const at = lastIn(text, mark, from, lineEnd(from, seek));
+	return at < 0 ? text.length : at;
 }
 
 /** Where the value that starts at `from` ends, or -1 when it isn't one. */
@@ -144,10 +140,60 @@ const unlessNamed: End = (text, from, seek) => {
 	return isAll ? -1 : to;
 };
 
-/** The value goes up to the last parenthesis of the text. */
-const toLastOfText: End = (text, from) => {
-	const at = text.lastIndexOf(')');
-	return at >= from ? at : text.length;
+/** The value goes up to the last `mark` of the text. */
+const toLastOf =
+	(mark: string): End =>
+	(text, from) => {
+		const at = text.lastIndexOf(mark);
+		return at >= from ? at : text.length;
+	};
+const toLastOfText = toLastOf(')');
+const toLastBracket = toLastOf(']');
+
+/** The same, where the value is written with its line breaks as `\n`, and only a real one ends the line. */
+const toLastWritten =
+	(mark: string): End =>
+	(text, from, seek) => {
+		const at = lastIn(text, mark, from, seek('\n', from));
+		return at < 0 ? text.length : at;
+	};
+
+const NOT_ADDRESS = ' does not appear to be an IPv4 or IPv6 ';
+/** The value goes up to the last ` (` of the line, which says what is wrong with it, and may repeat the value. */
+const toReason: End = (text, from, seek) => {
+	const at = lastIn(text, NOT_ADDRESS, from, seek('\n', from));
+	return at < 0 ? toLastWritten(' (')(text, from, seek) : at;
+};
+
+/**
+ * The last end mark of the line, because a value may have one, or the first one further on. With none the text was cut,
+ * and it goes to the end, unless EF Core hid the values itself: `@p='?'`.
+ */
+const toCommandType: End = (text, from, seek) => {
+	const mark = "], CommandType='";
+	const next = seek(mark, from);
+	if (next < text.length) return Math.max(next, lastIn(text, mark, from, seek('\n', from)));
+	return after(NO_VALUES, text, from) > from ? -1 : text.length;
+};
+const NO_VALUES = /(?:@?\w{1,100}='\?'(?: \([^()]{0,100}\))*(?:, )?){1,300}\]/y;
+
+const FORMATS = [' into binary format for ', ' into text format for '];
+/** The value goes up to the last ` into text format for ` of the line. */
+const toFormat: End = (text, from, seek) => {
+	const end = seek('\n', from);
+	const first = Math.min(...FORMATS.map((mark) => seek(mark, from)));
+	if (first >= end) return -1;
+	return Math.max(...FORMATS.map((mark) => lastIn(text, mark, from, end)));
+};
+
+const toSort: End = (_text, from, seek) =>
+	Math.min(seek('\nSort: ', from), seek('\\nSort: ', from), seek(' planner returned error', from));
+
+/** The bracket right before what only knex writes next. */
+const toKnexUid: End = (text, from, seek) => {
+	const uid = seek('__knexQueryUid', from);
+	// with none between the two, looking back for each one would read the text again
+	return uid < text.length && seek(']', from) < uid ? text.lastIndexOf(']', uid) : -1;
 };
 
 const keyEnd = upTo(
@@ -158,12 +204,9 @@ const keyEnd = upTo(
 );
 const ROW_END = /\)\.?(?=$|[\n"'\\\]])/g;
 // the quote that closes a piece of the query: the value can have quotes of its own
-const NEAR_END = /"(?=$|[\s\\),.:;'\]}])/g;
+const NEAR_END = /"(?=$|[\s\u0085\\),.:;'\]}])/g;
 const WORD = /^(?:[A-Za-z_]+|[^\w'"]+)$/;
-const NAME = /^[\w.$ -]+$/;
 const NAME_RUN = /[\w.$ -]*/y;
-/** How long what may be a word or a name is, at most. */
-const SHORT = 300;
 /** How far the columns of a key go: `Key (email)=(`. */
 const COLUMNS = 1000;
 /** How far the value is from the start of a sentence with something in between: `for type integer: "`. */
@@ -269,7 +312,7 @@ const SENTENCES: readonly Sentence[] = [
 	// what a library adds: Drizzle's and SQLAlchemy's parameters
 	{ sign: '\n', start: '\nparams: ', end: (text) => text.length },
 	{ sign: '\\', start: '\\nparams: ', end: (text) => text.length },
-	{ sign: '[', start: '[parameters: ', end: toLast(']') },
+	{ sign: '[', start: '[parameters: ', end: toLastWritten(']') },
 	// Go, about an address it could not read
 	{ sign: '"', start: 'invalid port ', quote: '"', end: upTo('" after host', '\\" after host') },
 	{ sign: '"', start: 'invalid URL escape ', quote: '"', end: toLast('"') },
@@ -339,6 +382,52 @@ const SENTENCES: readonly Sentence[] = [
 	{ sign: "'", start: 'Error in ACL SETUSER modifier ', quote: "'", end: upTo("': ") },
 	quoted('user_script:', "'", ' near '),
 	{ sign: '(', start: 'Command # ', then: ' (', end: upTo(') of pipeline caused error') },
+	// a number that does not fit, with the expression around it, in MySQL
+	quoted(' value is out of range in ', "'"),
+	// what Postgres says of a JSON, without the label of its line
+	{ sign: '"', start: 'Token ', quote: '"', end: upTo('" is invalid', '\\" is invalid') },
+	...[
+		'end of input',
+		'array element or "]"',
+		'"," or "]"',
+		'":"',
+		'JSON value',
+		'string',
+		'string or "}"',
+		'"," or "}"'
+	].map((what) => quoted(`Expected ${what}, but found `, '"')),
+	{ sign: ':', start: 'JSON data, line ', then: ': ', end: toLineEnd },
+	// asyncpg, which cuts the value: `$1: 'ana' ('str' object cannot be interpreted as an integer)`
+	{ sign: '(', start: 'invalid input for query argument $', then: ': ', end: toReason },
+	// pgx, which writes any value of Go there
+	{ sign: '(', start: 'unable to encode ', end: toFormat },
+	quoted('invalid UUID ', "'"),
+	quoted('invalid UUID ', '"'),
+	// a piece of the statement, in a database that says nothing after it
+	{
+		sign: '"',
+		start: 'near ',
+		quote: '"',
+		end(_text, from, seek) {
+			const to = seek(NEAR_END, from);
+			return seek("'", from) < to ? to : -1;
+		}
+	},
+	// MongoDB, the query it could not run
+	{ sign: ':', start: 'error processing query: ', then: 'Tree: ', within: CODE, end: toSort },
+	// Hibernate's parameters, and what it read
+	{ sign: '[', start: 'binding parameter ', then: '- [', end: toLastBracket },
+	{ sign: '[', start: 'extracted value ', then: '-> [', end: toLastBracket },
+	{ sign: '[', start: 'extracted value ', then: '- [', end: toLastBracket },
+	// EF Core's
+	{ sign: '[', start: '[Parameters=[', end: toCommandType },
+	// TypeORM's and Drizzle's, when the query is in a text of its own
+	{ sign: '[', start: '-- PARAMETERS: [', end: toLast(']') },
+	{ sign: '[', start: '-- params: [', end: toLast(']') },
+	// knex's
+	{ sign: '[', start: 'bindings: [', end: toKnexUid },
+	{ sign: '[', start: 'bindings":[', end: toKnexUid },
+	{ sign: '[', start: 'bindings\\":[', end: toKnexUid },
 	// Prisma: the object of the call, with the values in it, up to the blank line
 	{
 		sign: '{',
@@ -359,7 +448,7 @@ const SIGNS = [...new Set(SENTENCES.map(({ sign }) => sign))];
 
 // Postgres's lines, with the two spaces only it writes, in the languages of the server Fita's customers use
 const LINE =
-	/(?:\n|\\n)(?:(?:DETAIL|DETALHE|DETALLE|CONTEXT|CONTEXTO|QUERY|CONSULTA|STATEMENT|COMANDO|SENTENCIA): {2}|(?:LINE|LINHA|L[IÍ]NEA) \d{1,9}: )/g;
+	/(?:\n|\\n)(?:(?:DETAIL|DETALHE|DETALLE|CONTEXT|CONTEXTO|QUERY|CONSULTA|STATEMENT|COMANDO|SENTENCIA): {2}|(?:LINE|LINHA|L[IÍ]NEA) (?:\d{1,9}|\[redacted\]): )/g;
 // what may come after one: another of its lines, a library's, or the stack
 const AFTER_LINE =
 	/(?:\n|\\n)(?:[A-ZÇÃÉÍ]{4,12}(?: \d{1,9})?: |\[|\(|[ \t]+(?:at |\.\.\. )|Caused by: )/g;
@@ -381,15 +470,60 @@ function hideLines(text: string): string {
 	});
 }
 
+// what MongoDB puts in `errInfo` when a document does not pass the collection's validation
+const CONSIDERED =
+	/(?:failingDocumentId|consideredValues?)(?:\\*["'])?[\s\u0085]{0,20}(?:=>|[:=])[\s\u0085]{0,20}/g;
+
+function hideConsidered(text: string, rest: number): string {
+	return hide(text, (from) => {
+		for (;;) {
+			CONSIDERED.lastIndex = from;
+			if (!CONSIDERED.test(text) || CONSIDERED.lastIndex > text.length - rest) return undefined;
+			const start = CONSIDERED.lastIndex;
+			const end = endOfValue(text, start);
+			if (end > start) return [start, end];
+			from = start;
+		}
+	});
+}
+
+const QUOTED = /(^|[^\w])b?(['"])/g;
+
+/** Python's `'ana' does not appear to be an IPv4 or IPv6 interface`, where the value comes before the sentence. */
+function hideNotAddress(text: string, rest: number): string {
+	let at = 0;
+	return hide(text, (from) => {
+		for (let i = text.indexOf(NOT_ADDRESS, at); i >= 0; i = text.indexOf(NOT_ADDRESS, at)) {
+			const line = Math.max(from, at, lastIn(text, '\n', at, i) + 1);
+			at = i + NOT_ADDRESS.length;
+			// asyncpg's, whose sentence has the value twice
+			if (text.slice(line, i).includes('invalid input for query argument $')) continue;
+			let start = i;
+			while (start > line && /\d/.test(text[start - 1]!)) start--;
+			if (start < i) return [start, i];
+			// the first quote of the line that opens a value: this one may have others inside
+			// only up to the sentence, so that the text is not read to its end for each one
+			const base = Math.max(0, line - 1);
+			for (const m of text.slice(base, i).matchAll(QUOTED)) {
+				start = base + m.index + m[0].length;
+				if (rest > 0 && start > text.length - rest) break;
+				if (m[2] === text[i - 1] && start < i - 1) return [start, i - 1];
+			}
+		}
+		return undefined;
+	});
+}
+
 function hideSentence(
 	text: string,
-	{ start, then, within = BETWEEN, quote, end }: Sentence
+	{ start, then, within = BETWEEN, quote, end }: Sentence,
+	limit = text.length
 ): string {
 	const seek = seeker(text);
 	let at = 0;
 	return hide(text, (from) => {
 		at = Math.max(at, from);
-		for (let i = text.indexOf(start, at); i >= 0; i = text.indexOf(start, at)) {
+		for (let i = text.indexOf(start, at); i >= 0 && i < limit; i = text.indexOf(start, at)) {
 			at = i + start.length;
 			let value = at;
 			if (then) {
@@ -408,96 +542,43 @@ function hideSentence(
 	});
 }
 
-// ----- the statement -----
+// ----- the statement a library repeats -----
 
-// a space, or one written out, as in a `repr`
-const _ = String.raw`(?:\s|\\[nrt])`;
-const GAP = `${_}{1,20}`;
-const MAYBE = `${_}{0,20}`;
-// `"public"."full name"`, users, `shop`.`users`, [users]
-const TABLE = String.raw`(?:"[^"\n]{1,100}"|\x60[^\x60\n]{1,100}\x60|\[[^\]\n]{1,100}\]|[^\s"\x60([]){1,300}`;
-const ALIAS = String.raw`(?:${GAP}(?:as${GAP})?\w{1,60})?`;
+/** What comes before a statement, and what may come after it. */
+const WRITTEN: readonly [start: string, ...ends: string[]][] = [
+	['[SQL: ', ']\n', ']\\n'],
+	['Failed query: ', '\nparams: ', '\\nparams: '],
+	['### SQL: ', '\n###', '\\n###'],
+	[':\n'],
+	[':\\n']
+];
 
-/** The beginning of a statement. The first word is not enough: "select a plan" and "update the app" are not one. */
-const STATEMENT = new RegExp(
-	MAYBE +
-		`(?:${[
-			String.raw`(?:insert(?:${GAP}\w{1,20}){0,3}|replace)${GAP}into${GAP}${TABLE}${MAYBE}(?:\(|(?:as|values|select|with|default|set|overriding)\b)`,
-			String.raw`merge${GAP}into${GAP}${TABLE}${ALIAS}${GAP}using\b`,
-			String.raw`update${GAP}[^\n]{1,300}?${GAP}set${GAP}[^\s=]{1,300}${MAYBE}=`,
-			String.raw`delete${GAP}from${GAP}${TABLE}${ALIAS}${GAP}(?:where|using|order|limit|returning)\b`,
-			String.raw`with${GAP}(?:recursive${GAP})?${TABLE}${MAYBE}(?:\([^()]{1,1000}\)${MAYBE})?as${MAYBE}(?:(?:not${GAP})?materialized${MAYBE})?\(`,
-			String.raw`call${GAP}[\w.]{1,300}\(`,
-			String.raw`(?:create|alter)${GAP}(?:user|role)${GAP}[^\n]{1,300}?(?:password|identified)\b`,
-			String.raw`(select)(?=${_})`
-		].join('|')})`,
-	'iy'
-);
-/** What a `select` starts with when it reads from no table: a literal, a function or an operation. */
-const SELECTED = new RegExp(
-	GAP +
-		`(?:${[
-			String.raw`\\?['"$]`,
-			String.raw`\(${MAYBE}(?:['"\d(]|select\b)`,
-			String.raw`\d[\w.]{0,300}(?:${MAYBE}(?:[,)]|::)|${GAP}(?:as\b|[-+*/%]${GAP}['"\d]))`,
-			String.raw`[\w.]{1,300}(?:${MAYBE}(?:[,(=<>|]|!=|::)|${GAP}[+*/%~]${GAP})`
-		].join('|')})`,
-	'iy'
-);
-const FROM = new RegExp(String.raw`${_}from${GAP}["\x60[(\\A-Za-z_\u0080-\uffff]`, 'gi');
-const FIRST_WORD =
-	/(?:insert|replace|merge|update|delete|with|call|create|alter|select)(?=\s|\\[nrt])/gi;
-
-type IsStatement = (at: number, before?: number) => boolean;
-
-/** Does a statement start at `at`? The table of a `select` comes `before` what follows the statement. */
-function statements(text: string): IsStatement {
-	let table = -1;
-	return (at, before = text.length) => {
-		STATEMENT.lastIndex = at;
-		const found = STATEMENT.exec(text);
-		if (!found?.[1]) return found !== null;
-		const from = STATEMENT.lastIndex;
-		if (after(SELECTED, text, from) > from) return true;
-		if (table < from) table = find(FROM, text, from);
-		return table < before;
-	};
-}
-
-/** What a quote is part of the value before: `'O'Brien'`, which nobody escaped. */
-const IN_VALUE = /[A-Za-z0-9_\u0080-\uffff]/;
-const ANY_IN_VALUE = new RegExp(IN_VALUE, 'g');
-const VALUE_STOP = /['\\]/g;
-const NUMBER = /\.?\d[\w.]*/y;
-const EXPONENT = /[+-]\d+/y;
-/** The pieces of a statement: what opens a value, a placeholder, a number, and the words, whose digits stay. */
-const PIECE =
-	/['"[\]]|\\[nrt]|\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$|[$?:]\d+|#?\.?\d|[A-Za-z_$@#\u0080-\uffff][\w$@#\u0080-\uffff]*(?:\.\d\w*)?/g;
-
-/** Is it a name, and not the value of who mixed up the quotes? */
-export const isName = (text: string, from: number, to: number): boolean =>
-	to - from <= SHORT && NAME.test(text.slice(from, to));
-
-/** Does the quote at `at` close the value? */
-export const closes = (text: string, at: number): boolean => !IN_VALUE.test(text[at + 1] ?? '');
-
-/** The end of the number at `at`: `1.5`, `0xFF`, `1e-5`. */
-export function numberEnd(text: string, at: number): number {
-	const end = after(NUMBER, text, at);
-	const exponent = /e/i.test(text[end - 1]!) && !/^0x/i.test(text.slice(at, at + 2));
-	return exponent ? after(EXPONENT, text, end) : end;
-}
-
-/** The end of a value between single quotes: `''` and `\'` are part of it. */
-function valueEnd(text: string, from: number): number {
-	let at = find(VALUE_STOP, text, from);
-	while (at < text.length) {
-		if (text[at] === '\\' || text[at + 1] === "'") at += 2;
-		else if (closes(text, at)) return at;
-		else at++;
-		at = find(VALUE_STOP, text, at);
-	}
-	return text.length;
+/** The values in the statement a library wrote in the text, one kind of library at a time. */
+function hideWritten(
+	text: string,
+	[start, ...ends]: (typeof WRITTEN)[number],
+	mysql: boolean,
+	sentences?: AfterSentence
+): string {
+	const seek = seeker(text);
+	const isStatement = statements(text);
+	const isAfter = sentences?.(text);
+	return hideValues(
+		text,
+		(hideIn) => {
+			let last = 0;
+			for (let i = text.indexOf(start); i >= 0;) {
+				if (isAfter?.(last, i)) return;
+				let at = i + start.length;
+				// after a colon, only when it is a statement, or what SQLite did not understand
+				if (ends.length > 0 || isStatement(at) || text.endsWith('": syntax error', i))
+					at = hideIn(at, Math.min(text.length, ...ends.map((mark) => seek(mark, at))));
+				last = at;
+				i = text.indexOf(start, at);
+			}
+		},
+		mysql
+	);
 }
 
 /** For a quote that never closes: the statement goes up to the last bracket, and what the database said stays. */
@@ -510,177 +591,260 @@ function lastBracket(text: string, from: number): number {
 	return at < from || hidden ? text.length : at;
 }
 
-/** Where a value that never closes ends. */
-type Unclosed = (from: number) => number;
-/** Hides the values from `from` to `to`, or to the bracket that closes, and says where it stopped. */
-type HideIn = (from: number, to: number, unclosed?: Unclosed, bracket?: boolean) => number;
-
-/** The text with the values of its statements hidden, which `each` finds. */
-function hideValues(text: string, each: (hideIn: HideIn) => void): string {
-	let out = '';
-	let done = 0;
-	const cover = (from: number, to: number) => {
-		out += text.slice(done, from) + REDACTED;
-		done = to;
-	};
-
-	/** Hides the value of the quote at `open`, and says what comes after it. */
-	const hideQuoted = (open: number, unclosed: Unclosed): number => {
-		const from = open + 1;
-		const single = text[open] === "'";
-		let end = single
-			? valueEnd(text, from)
-			: text.indexOf(text[open - 1] === '\\' ? '\\"' : '"', from);
-		if (end < 0) end = text.length;
-		if (end === text.length) {
-			// the quote that ends an `inspect`, with nothing after it
-			if (find(ANY_IN_VALUE, text, from) === end) return end;
-			end = unclosed(from);
-		}
-		if (end > from && (single || !isName(text, from, end))) cover(from, end);
-		if (text.startsWith('\\"', end)) end++;
-		return text[end] === text[open] ? end + 1 : end;
-	};
-
-	each((from, to, unclosed = () => text.length, bracket = false) => {
-		let depth = 1;
-		PIECE.lastIndex = from;
-		for (let m = PIECE.exec(text); m && m.index < to; m = PIECE.exec(text)) {
-			const piece = m[0];
-			let at = m.index;
-			let end = PIECE.lastIndex;
-			if (piece === '[') depth++;
-			else if (piece === ']') {
-				if (--depth === 0 && bracket) return end;
-			} else if (piece === "'" || piece === '"') end = hideQuoted(at, unclosed);
-			else if (piece[0] === '$' && piece.endsWith('$')) {
-				if (piece.length === 1) continue;
-				const close = text.indexOf(piece, end);
-				end = close < 0 ? unclosed(end) : close + piece.length;
-				cover(at, end);
-			} else if (piece[0] === ':' && at > from && IN_VALUE.test(text[at - 1]!)) {
-				// `a[1:3]`
-				end = numberEnd(text, at + 1);
-				cover(at + 1, end);
-			} else if (/^#?\.?\d/.test(piece)) {
-				if (piece[0] === '#') at++;
-				end = numberEnd(text, at);
-				cover(at, end);
-			}
-			PIECE.lastIndex = end;
-		}
-		return Math.max(to, done);
-	});
-	return done === 0 ? text : out + text.slice(done);
-}
-
-/** What comes before a statement, and what may come after it. */
-const WRITTEN: readonly [start: string, ...ends: string[]][] = [
-	['[SQL: ', ']\n', ']\\n'],
-	['Failed query: ', '\nparams: ', '\\nparams: '],
-	['### SQL: ', '\n###', '\\n###'],
-	[':\n'],
-	[':\\n']
-];
-
-/** The values in the statement a library wrote in the text, one kind of library at a time. */
-function hideWritten(text: string, [start, ...ends]: (typeof WRITTEN)[number]): string {
-	const seek = seeker(text);
-	const isStatement = statements(text);
-	return hideValues(text, (hideIn) => {
-		for (let i = text.indexOf(start); i >= 0;) {
-			let at = i + start.length;
-			// after a colon, only when it is a statement, or what SQLite did not understand
-			if (ends.length > 0 || isStatement(at) || text.endsWith('": syntax error', i))
-				at = hideIn(at, Math.min(text.length, ...ends.map((mark) => seek(mark, at))));
-			i = text.indexOf(start, at);
-		}
-	});
-}
-
 /** Spring's `SQL […]` and `bad SQL grammar […]`, and Hibernate's `[ERROR: …] [select …]`. */
-function hideInBrackets(text: string): string {
+function hideInBrackets(text: string, mysql: boolean, sentences?: AfterSentence): string {
 	const isStatement = statements(text);
-	return hideValues(text, (hideIn) => {
-		for (let i = text.indexOf('['); i >= 0;) {
-			let at = i + 1;
-			const opens =
-				text.endsWith('SQL grammar ', i) ||
-				(text.endsWith('SQL ', i) && !text.endsWith('executing SQL ', i)) ||
-				(text.endsWith('] ', i) && isStatement(at));
-			if (opens) at = hideIn(at, text.length, (from) => lastBracket(text, from), true);
-			i = text.indexOf('[', at);
-		}
-	});
+	const isAfter = sentences?.(text);
+	return hideValues(
+		text,
+		(hideIn) => {
+			let last = 0;
+			for (let i = text.indexOf('['); i >= 0;) {
+				let at = i + 1;
+				const opens =
+					text.endsWith('SQL grammar ', i) ||
+					(text.endsWith('SQL ', i) && !text.endsWith('executing SQL ', i)) ||
+					(text.endsWith('] ', i) && isStatement(at));
+				if (opens) {
+					if (isAfter?.(last, i)) return;
+					at = last = hideIn(at, text.length, {
+						unclosed: (from) => lastBracket(text, from),
+						bracket: true
+					});
+				}
+				i = text.indexOf('[', at);
+			}
+		},
+		mysql
+	);
 }
 
 const DASH = ' - ';
 // the first line of the stack, or another one: what the driver said ends before it
-const FRAME = /(?:\n|\\n)\s{1,20}at /g;
+const FRAME = /(?:\n|\\n)[\s\u0085]{1,20}at /g;
 // a database that did not understand the statement repeats it from the word that is wrong
-const NEAR = /(?= - )[^\n'"]{2,250} near \\?['"]([A-Za-z_]{0,100})/g;
+const NEAR =
+	/(?= - |: (?:Error \d|ERROR|pq: |near ))[^\n'"]{1,250} near \\?['"]([A-Za-z_]{0,100})/g;
 
-/** knex's `insert into … values ('ana') - duplicate key …`, anywhere in the text. */
-function hideBeforeDash(text: string): string {
+/**
+ * knex's `insert into … values ('ana') - duplicate key …`, anywhere in the text, and the same with a colon in the
+ * place of the dash when what comes after it is a database's error.
+ */
+function hideBeforeError(
+	text: string,
+	mysql: boolean,
+	sentences?: AfterSentence,
+	toLast = false
+): string {
+	const isAfter = sentences?.(text);
 	const isStatement = statements(text);
 	const startsWord = (at: number) =>
 		!IN_VALUE.test(text[at - 1] ?? '') || /\\[nrt]$/.test(text.slice(Math.max(0, at - 2), at));
+	/** Where `word` is, whole, between `from` and `to`. */
+	const wordIn = (word: string, from: number, to: number): number => {
+		const piece = text.slice(from, to);
+		for (let i = word ? piece.indexOf(word) : -1; i >= 0; i = piece.indexOf(word, i + 1))
+			if (startsWord(from + i) && !IN_VALUE.test(piece[i + word.length] ?? '')) return from + i;
+		return to;
+	};
 	let near = find(NEAR, text, 0);
+	let said = find(SAID, text, 0);
 	let first = find(FIRST_WORD, text, 0);
-	return hideValues(text, (hideIn) => {
+	const hideBefore = (hideIn: Parameters<Parameters<typeof hideValues>[1]>[0]) => {
 		for (let at = 0; at < text.length;) {
 			const end = find(FRAME, text, at);
 			const next = Math.max(end, at) + 1;
 			const dash = at + text.slice(at, end).lastIndexOf(DASH);
-			if (dash < at) {
+			let colon = -1;
+			for (; said < end; said = find(SAID, text, said + 1)) if (said >= at) colon = said;
+			const last = Math.max(dash, colon);
+			if (last < at) {
 				at = next;
 				continue;
 			}
 			if (near < at) near = find(NEAR, text, at);
 			// with the database's word that it is a statement, its first word is enough, or the wrong one
-			const isSure = near <= dash;
-			let start = dash;
-			if (isSure) {
+			let start = last;
+			let isSure = false;
+			if (near <= last) {
 				NEAR.lastIndex = near;
-				const wrong = NEAR.exec(text)?.[1];
-				const piece = text.slice(at, near);
-				for (let i = wrong ? piece.indexOf(wrong) : -1; i >= 0; i = piece.indexOf(wrong!, i + 1))
-					if (startsWord(at + i) && !IN_VALUE.test(piece[i + wrong!.length] ?? '')) {
-						start = at + i;
-						break;
-					}
+				start = wordIn(NEAR.exec(text)?.[1] ?? '', at, near);
+				if (start === near) start = last;
+				isSure = text.startsWith(DASH, near);
 			}
 			if (first < at) first = find(FIRST_WORD, text, at);
 			for (; first < start; first = find(FIRST_WORD, text, first + 1))
-				if (startsWord(first) && (isSure || isStatement(first, dash))) start = first;
-			if (start === dash) at = next;
+				if (startsWord(first) && (isSure || isStatement(first, last))) start = first;
+			const stop = toLast || colon <= start ? last : colon;
+			if (start < stop && isAfter?.(at, start)) return;
+			if (start >= stop) at = next;
 			else
 				at = Math.max(
 					next,
-					hideIn(start, dash, (from) => (from <= dash ? dash : text.length))
+					hideIn(start, stop, { unclosed: (from) => (from <= stop ? stop : text.length) })
 				);
 		}
-	});
+	};
+	return hideValues(text, hideBefore, mysql);
 }
 
 /** The values the app wrote by hand in the statement that a library repeats in its error. */
-function hideStatements(text: string): string {
+function hideStatements(text: string, mysql: boolean, sentences?: AfterSentence): string {
 	let out = text;
-	for (const written of WRITTEN) if (out.includes(written[0])) out = hideWritten(out, written);
-	if (out.includes(DASH)) out = hideBeforeDash(out);
-	return out.includes('[') ? hideInBrackets(out) : out;
+	for (const written of WRITTEN)
+		if (out.includes(written[0])) out = hideWritten(out, written, mysql, sentences);
+	if (out.includes(DASH) || (out.includes(': ') && SAID_IN.test(out)))
+		out = hideBeforeError(out, mysql, sentences);
+	return out.includes('[') ? hideInBrackets(out, mysql, sentences) : out;
 }
+const SAID_IN = new RegExp(SAID.source);
+
+/** The text says that the database is MySQL or MariaDB, where what is between double quotes is a text. */
+const MYSQL =
+	/error in your SQL syntax|my_?sql|mariadb|\berror \d{4} \(\w{5}\)|\bSQLSTATE\[\w{5}\]: [^\n:]{1,100}: [1-9]\d{3} |\bSQLSTATE\[42S\d\d\]|\bER_[A-Z]{2,30}_|\bUnknown column '|\bDuplicate entry '/i;
+
+/** What else is known of a text besides what is written in it. */
+export type Known = {
+	/** The error is MySQL's or MariaDB's: its driver's class, or its number with its state. */
+	mysql?: boolean;
+	/** The logger is the one of an ORM's queries. */
+	query?: boolean;
+	/** It is an argument of an operation of MongoDB: its names stay, and no value does. */
+	argument?: boolean;
+	/** What GORM logs: the values it writes are between double quotes, where its names are not. */
+	gorm?: boolean;
+};
 
 /** The text without the passwords and the values a driver wrote in it. */
-export function hideDriverText(text: string): string {
+export function hideDriverText(text: string, known: Known = {}): string {
+	const safe = text.includes('://') ? hidePasswords(text) : text;
+	return keepBoth(safe, elixirEdits, (it, isElixir) =>
+		keepBoth(it, commandEdits, (rest, isCommand) =>
+			keepBoth(rest, mongooseEdits, (last, isMongoose) =>
+				hideStatementsAndSentences(last, known, isElixir || isCommand || isMongoose)
+			)
+		)
+	);
+}
+
+function hideStatementsAndSentences(text: string, known: Known, hasLog: boolean): string {
+	if (!known.query) return hideKnown(text, known, hasLog);
+	// a text that is only a row goes first: a value in it could be taken for the start of a query
+	return hideRow(text) ?? hideOpening(hideKnown(text, known, hasLog));
+}
+
+/**
+ * What comes first is what the text is, and the rules read it in that order. But where a statement ends is not always
+ * certain: a value may have a quote nobody escaped, or a database's error in it, and a text may be many logs, one after
+ * the other. So each rule also reads, alone, the text as it came, and what any of the readings hides is hidden.
+ */
+function hideKnown(text: string, known: Known, hasLog: boolean): string {
+	const inOrder = hideInOrder(text, known);
+	// most texts have neither a value nor a statement, and are read once
+	if (inOrder === text && find(FIRST_WORD, text, 0) === text.length) return text;
+	return hideAny(text, (it) => {
+		const mysql = isMysql(it, known);
+		const isQuery = known.query === true;
+		const isJoined = hasLog || inOrder !== text;
+		const sentences = hideSentences(it);
+		const readings: [string, string][] = [
+			[it, it === text ? inOrder : hideInOrder(it, known)],
+			[it, hideStatements(it, mysql)],
+			[it, hideBeforeError(it, mysql, undefined, true)],
+			[it, sentences],
+			[it, hideQueryLog(it, isQuery, mysql, known.gorm, undefined, true)],
+			[it, hideEachStatement(it, mysql, known.gorm, isJoined)]
+		];
+		// as though the statements with more words before the table weren't any: what follows them may be read otherwise
+		const plainer = blankWords(it);
+		if (plainer !== it) readings.push([plainer, hideInOrder(plainer, known)]);
+		// a value in a sentence may have `params: [` in it, which takes what is after it, a query with values too
+		const told = blankHidden(it, sentences);
+		if (told !== it) readings.push([told, hideInOrder(told, known)]);
+		// in standard SQL a backslash escapes nothing: the quote after it closes the value
+		const standard = it.replace(/\\(?=')/g, 'x');
+		if (standard !== it) {
+			readings.push(
+				[standard, hideInOrder(standard, known)],
+				[standard, hideStatements(standard, mysql)],
+				[standard, hideBeforeError(standard, mysql, undefined, true)],
+				[standard, hideEachStatement(standard, mysql, known.gorm, isJoined)]
+			);
+			const both = blankWords(standard);
+			if (both !== standard) readings.push([both, hideInOrder(both, known)]);
+		}
+		return readings;
+	});
+}
+
+const isMysql = (text: string, known: Known): boolean =>
+	known.mysql || (MYSQL.test(text) && !/\[Microsoft\]|\bORA-\d/.test(text));
+
+function hideInOrder(text: string, known: Known): string {
+	if (!known.query) return hideOnce(text, known);
+	// knowing the logger never hides less: its rules read what is left of the text after all the others
+	return hideOnce(hideOnce(text, { ...known, query: false }), known);
+}
+
+function hideOnce(text: string, known: Known): string {
 	let out = text;
-	if (out.includes('://')) out = hidePasswords(out);
-	out = hideStatements(out);
+	const mysql = isMysql(text, known);
+	const hideQueries = (sentences?: AfterSentence): void => {
+		// before anything reads the statement in it as one of a sentence
+		out = hideQueryFields(out, mysql, sentences);
+		out = hideStatements(out, mysql, sentences);
+		out = hideQueryLog(out, known.query === true, mysql, known.gorm, sentences);
+	};
+	// What comes first is what the text is: a query in the value of a sentence isn't one, nor a sentence in the value of
+	// a query. So a query after a sentence waits for the sentences before it.
+	let rest = 0;
+	hideQueries((of) => {
+		// most texts have no query, and don't need them looked for
+		let next: ReturnType<typeof sentencesOf> | undefined;
+		return (from, to) => {
+			next ??= sentencesOf(of);
+			const isAfter = next(from) < to;
+			if (isAfter) rest = Math.max(rest, of.length - to);
+			return isAfter;
+		};
+	});
+	if (rest > 0) {
+		out = hideSentences(out, rest);
+		hideQueries();
+	}
+	out = hideSentences(out);
+	return /\n|\\n/.test(out) ? hideLines(out) : out;
+}
+
+const STARTS = [
+	...new Set([...SENTENCES.map(({ start }) => start), 'failingDocumentId', 'consideredValue'])
+];
+
+/** Where the next sentence starts, from a place on, which only goes forward. */
+function sentencesOf(text: string): (at: number) => number {
+	const seek = seeker(text);
+	const starts = STARTS.filter((start) => text.includes(start));
+	// Python's, whose value comes before it: from the start of its line
+	const address = text.indexOf(NOT_ADDRESS);
+	const line = address < 0 ? text.length : text.lastIndexOf('\n', address) + 1;
+	let next = -1;
+	return (at) => {
+		if (next < at)
+			next = Math.min(line < at ? text.length : line, ...starts.map((start) => seek(start, at)));
+		return next;
+	};
+}
+
+/** The sentences with which a driver repeats a value: the ones that start before the last `rest` characters. */
+function hideSentences(text: string, rest = 0): string {
+	let out = text;
+	if (/failingDocumentId|consideredValue/.test(out)) out = hideConsidered(out, rest);
+	if (out.includes(NOT_ADDRESS)) out = hideNotAddress(out, rest);
 	// each sentence is only looked for in a text with its sign, which most don't have
 	const signs = SIGNS.filter((sign) => out.includes(sign));
 	if (signs.length > 0)
 		for (const sentence of SENTENCES)
 			if (signs.includes(sentence.sign) && out.includes(sentence.start))
-				out = hideSentence(out, sentence);
-	return /\n|\\n/.test(out) ? hideLines(out) : out;
+				out = hideSentence(out, sentence, out.length - rest);
+	return out;
 }
