@@ -433,7 +433,8 @@ class ReplaySteps {
     _navigator.currentState!.pop();
     await Future<void>.delayed(const Duration(milliseconds: 400));
     _focus.requestFocus();
-    await _lookAt('keyboard-$side');
+    // the simulator takes seconds to load its first keyboard
+    await _lookAt('keyboard-$side', _isIOS ? _look * 2 : _look);
     _focus.unfocus();
     await Future<void>.delayed(const Duration(milliseconds: 600));
 
@@ -514,9 +515,9 @@ class ReplaySteps {
   void _over(String name) => _when[name] = (_when[name]!.$1, DateTime.now().millisecondsSinceEpoch);
 
   /// Stays on the screen, and keeps how it really is.
-  Future<void> _lookAt(String name) async {
+  Future<void> _lookAt(String name, [Duration? look]) async {
     _screen(name);
-    await Future<void>.delayed(_look);
+    await Future<void>.delayed(look ?? _look);
     _over(name);
     final box = _whole.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await box.toImage(pixelRatio: 480 / box.size.width);
