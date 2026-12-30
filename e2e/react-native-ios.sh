@@ -86,6 +86,9 @@ if [ "$1" = replay ]; then
 	xcrun simctl install "$udid" "$built"
 	code=0
 	node "$root/js/e2e/react-native-replay.mjs" ios "$udid" "$shop" "$FITA_SENT" "$pictures" || code=1
+	# before the app closes, which has the names of the functions
+	pid=$(pgrep -f "FitaScenario.app/FitaScenario" | head -1 || true)
+	"$root/e2e/ios_hangs.py" "$FITA_SENT" "${pid:-0}" || true
 	xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
 	echo "the pictures, real and sent: $pictures"
 	exit "$code"
