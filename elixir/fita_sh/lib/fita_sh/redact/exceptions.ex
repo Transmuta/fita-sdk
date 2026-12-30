@@ -16,7 +16,7 @@ defmodule FitaSh.Redact.Exceptions do
   """
 
   alias FitaSh.Redact
-  alias FitaSh.Redact.{DriverText, Search}
+  alias FitaSh.Redact.{DriverText, Search, Secrets}
   alias FitaSh.Text
 
   @hidden "…"
@@ -59,7 +59,7 @@ defmodule FitaSh.Redact.Exceptions do
         _kind, _reason -> Text.describe(clean)
       end
 
-    text |> Text.valid() |> cut(exception) |> DriverText.hide()
+    text |> Text.valid() |> cut(exception) |> Secrets.around(policy, &DriverText.hide/1)
   end
 
   # ----- the exception, without the values in its fields -----

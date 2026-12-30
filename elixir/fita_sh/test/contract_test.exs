@@ -13,7 +13,10 @@ defmodule FitaSh.ContractTest do
   """
   use ExUnit.Case, async: true
 
-  alias FitaSh.{Errors, Flags, Keys, Redact}
+  import FitaSh.Cost, only: [pieces: 1, assert_linear: 4]
+
+  alias FitaSh.{Cost, Errors, Flags, Keys, Redact}
+  alias FitaSh.Redact.QueryLog
 
   @dir Path.expand("../../../contract", __DIR__)
 
@@ -24,9 +27,6 @@ defmodule FitaSh.ContractTest do
     %{^section => cases, "v2" => %{^section => v2, "replaces" => replaced}} = read("redact.json")
     Enum.reject(cases, &(&1["name"] in replaced)) ++ v2
   end
-
-  # `[["a", 3]]` is "aaa"
-  defp pieces(pieces), do: Enum.map_join(pieces, fn [text, n] -> String.duplicate(text, n) end)
 
   describe "flags.json" do
     test "the bucket of each user" do
@@ -72,15 +72,13 @@ defmodule FitaSh.ContractTest do
 
     # a text that comes from outside (the URL of a request) can't stall the app's process
     test "the time: linear in the size of the text" do
-      %{"cost" => cost, "objects_cost" => objects, "cost_max_ms" => limit} = read("redact.json")
+      %{"cost" => cost, "objects_cost" => objects, "cost_growth" => growth} = read("redact.json")
       assert length(cost) >= 10 and length(objects) >= 7
       policy = Redact.policy()
 
       for %{"name" => name, "input" => input, "expected" => expected} <- cost ++ objects do
-        input = pieces(input)
-        assert Redact.text(input, policy) == pieces(expected), name
-        times = for _ <- 1..3, do: elem(:timer.tc(fn -> Redact.text(input, policy) end), 0)
-        assert Enum.min(times) / 1000 <= limit, "#{name}: #{Enum.min(times) / 1000} ms"
+        assert Redact.text(pieces(input), policy) == pieces(expected), name
+        assert_linear(name, input, growth, &Redact.text(&1, policy))
       end
     end
 
@@ -186,7 +184,7 @@ defmodule FitaSh.ContractTest do
       %{"passwords" => passwords, "rows" => rows, "statements" => statements} =
         read("driver_text.json")
 
-      assert length(passwords) >= 17 and length(rows) >= 87 and length(statements) >= 50
+      assert length(passwords) >= 17 and length(rows) >= 117 and length(statements) >= 96
 
       for %{"name" => name, "input" => input, "expected" => expected} <-
             passwords ++ rows ++ statements do
@@ -195,20 +193,49 @@ defmodule FitaSh.ContractTest do
       end
     end
 
-    test "the texts built to hang the search" do
-      %{"cost" => cases, "cost_max_ms" => max} = read("driver_text.json")
-      assert length(cases) >= 17
+    test "the queries an ORM logs, also by the logger's name; the second pass changes nothing" do
+      %{"query_logs" => logs, "query_loggers" => loggers} = read("driver_text.json")
+      assert length(logs) >= 167
 
-      for %{"name" => name, "input" => input, "expected" => expected} <- cases do
-        text = pieces(input)
-        assert Redact.text(text, @strict) == pieces(expected), name
-
-        best =
-          for(_ <- 1..3, do: elem(:timer.tc(fn -> Redact.text(text, @strict) end), 0))
-          |> Enum.min()
-
-        assert best < max * 1000, "#{name}: #{best} us"
+      for %{"name" => name, "input" => input, "expected" => expected} = c <- logs do
+        known = %{query: QueryLog.logger?(c["logger"])}
+        assert Redact.text(input, @strict, known) == expected, name
+        assert Redact.text(expected, @strict, known) == expected, "#{name}, again"
       end
+
+      for name <- loggers do
+        assert QueryLog.logger?(name) and QueryLog.logger?(name <> ".x")
+        assert QueryLog.logger?(String.upcase(name) <> ":x")
+        refute QueryLog.logger?(name <> "x") or QueryLog.logger?("x." <> name)
+      end
+    end
+
+    test "whole items: the parameters beside a query, and what one text says of another" do
+      %{"items" => items} = read("driver_text.json")
+      assert length(items) >= 22
+
+      for %{"name" => name, "input" => input, "expected" => expected} = c <- items do
+        assert Redact.redact_item(c["type"] || "log", input, Redact.policy()) == expected, name
+      end
+    end
+
+    test "the texts built to hang the search" do
+      %{"cost" => cases, "cost_growth" => growth} = read("driver_text.json")
+      assert length(cases) >= 40
+
+      for %{"name" => name, "input" => input, "expected" => expected} = c <- cases do
+        known = %{query: QueryLog.logger?(c["logger"])}
+        assert Redact.text(pieces(input), @strict, known) == pieces(expected), name
+        assert_linear(name, input, growth, &Redact.text(&1, @strict, known))
+      end
+    end
+
+    test "how the cost is measured: a quadratic rule is seen, and a linear one passes" do
+      %{"cost_growth" => growth} = read("driver_text.json")
+      linear = fn text -> for <<c <- text>>, reduce: 0, do: (n -> n + c) end
+      quadratic = fn text -> for <<_c <- text>>, reduce: 0, do: (n -> n + linear.(text)) end
+      assert Cost.ratio([["a", 100_000]], growth, linear) <= growth["max_ratio"]
+      assert Cost.ratio([["a", 4000]], growth, quadratic) > growth["max_ratio"]
     end
   end
 

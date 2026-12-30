@@ -4,6 +4,8 @@ defmodule FitaSh.Tracing.QueryTextTest do
 
   require OpenTelemetry.Tracer, as: Tracer
 
+  import FitaSh.Cost, only: [pieces: 1, assert_linear: 4]
+
   alias FitaSh.Tracing.{Commands, QueryText}
 
   @contract Path.expand("../../../contract/driver_text.json", __DIR__)
@@ -13,7 +15,7 @@ defmodule FitaSh.Tracing.QueryTextTest do
   end
 
   test "the contract's queries; the second pass changes nothing", %{contract: contract} do
-    assert length(contract["queries"]) >= 48
+    assert length(contract["queries"]) >= 53
 
     for %{"name" => name, "input" => input, "expected" => expected} = item <- contract["queries"] do
       system = item["system"] || ""
@@ -63,15 +65,9 @@ defmodule FitaSh.Tracing.QueryTextTest do
       {text, system} = {pieces(input), item["system"] || ""}
       assert QueryText.hide(text, system) == pieces(expected), name
 
-      best =
-        for(_ <- 1..3, do: elem(:timer.tc(fn -> QueryText.hide(text, system) end), 0))
-        |> Enum.min()
-
-      assert best < contract["cost_max_ms"] * 1000, "#{name}: #{best} us"
+      assert_linear(name, input, contract["cost_growth"], &QueryText.hide(&1, system))
     end
   end
-
-  defp pieces(pieces), do: Enum.map_join(pieces, fn [text, n] -> String.duplicate(text, n) end)
 
   test "what the contract's cases do not have" do
     for {system, input, expected} <- [
@@ -128,6 +124,34 @@ defmodule FitaSh.Tracing.QueryTextTest do
 
     assert {"SELECT", %{"db.statement" => "?"}} =
              QueryText.hide_span("SELECT", %{"db.system" => :mysql, "db.statement" => :"'ana'"})
+  end
+
+  # a group of digits in the middle of a token is a number of the query: hidden alone, the rest would go out
+  test "a token in the query" do
+    jwt = "eyJhbGci-4932-OiJI.eyJzdWIi-4932-OiJ1.c2ln-4932-bmF0"
+
+    for secret <- ["Bearer 8Sabcd-4932-joRpTi", jwt], system <- ["postgresql", "mysql", "redis"] do
+      query = "select * from t where a = #{secret} and b = 1"
+      attributes = %{"db.system" => system, "db.statement" => query}
+      {_name, %{"db.statement" => out}} = QueryText.hide_span("select t", attributes)
+      refute out =~ "joRp"
+      refute out =~ "eyJ"
+      refute out =~ "bmF0"
+    end
+  end
+
+  test "a secret by its name in the query" do
+    for system <- ["postgresql", "mysql", "redis", "mongodb", "elasticsearch"],
+        query <- [
+          "select * from t where api_key = 8S-4932-joRp and b = 1",
+          "{\"token\": \"8S-4932-joRp\"}",
+          "select 'https://shop:4932-joRp:7@db/shop' from t"
+        ] do
+      {_name, %{"db.statement" => out}} =
+        QueryText.hide_span("select t", %{"db.system" => system, "db.statement" => query})
+
+      refute out =~ "joRp"
+    end
   end
 
   test "whatever instrumentation made the span, its query and its name go out without the values",

@@ -1,8 +1,11 @@
 defmodule FitaSh.Tracing.Commands do
   @moduledoc """
   The commands of the databases that have no SQL. What isn't one, in the place of a command, is what somebody sent. The
-  lists are the ones of `contract/driver_text.json`, and a test compares them.
+  lists are the ones of `contract/driver_text.json`, and a test compares them. MongoDB's are in `:fita_sh`, which reads
+  the log of its drivers too.
   """
+
+  alias FitaSh.Bridge
 
   # Redis, Valkey and Memcached, and the names their clients give to an operation
   @redis MapSet.new(~w(
@@ -32,32 +35,14 @@ defmodule FitaSh.Tracing.Commands do
   ))
   # a command of a Redis module: `JSON.SET`
   @modules ~w(bf cf cms ft graph json tdigest topk ts vset)
-  # MongoDB, and the names its drivers give to an operation
-  @mongodb MapSet.new(~w(
-    aborttransaction aggregate authenticate buildinfo bulkwrite collmod collstats committransaction compact
-    connectionstatus count countdocuments create createcollection createindex createindexes createuser
-    currentop dbstats delete deletemany deleteone distinct drop dropcollection dropdatabase dropindex
-    dropindexes endsessions estimateddocumentcount explain find findandmodify findone findoneanddelete
-    findoneandreplace findoneandupdate getmore getparameter hello hostinfo insert insertmany insertone
-    ismaster killcursors killop listcollections listdatabases listindexes mapreduce ping reindex remove
-    renamecollection replaceone runcommand rungetmore saslcontinue saslstart save serverstatus startsession
-    update updatemany updateone usersinfo validate watch
-  ))
-  # the ones whose first field has the name of the collection: `{"find":"users"}`
-  @on_collection MapSet.new(~w(
-    aggregate collmod collstats compact count create createindexes delete distinct drop dropindexes find
-    findandmodify insert listindexes mapreduce reindex update validate
-  ))
 
   @doc "The lists, by their name in the contract."
   @spec lists() :: %{String.t() => [String.t()]}
   def lists do
-    %{
+    Map.merge(Bridge.mongodb_commands(), %{
       "redis_commands" => Enum.sort(@redis),
-      "redis_modules" => @modules,
-      "mongodb_commands" => Enum.sort(@mongodb),
-      "mongodb_on_collection" => Enum.sort(@on_collection)
-    }
+      "redis_modules" => @modules
+    })
   end
 
   @spec redis?(String.t()) :: boolean()
@@ -73,11 +58,4 @@ defmodule FitaSh.Tracing.Commands do
 
   defp name?(<<c, rest::binary>>) when c in ?a..?z or c == ?_, do: name?(rest)
   defp name?(rest), do: rest == ""
-
-  @spec mongodb?(String.t()) :: boolean()
-  def mongodb?(word), do: MapSet.member?(@mongodb, String.downcase(word, :ascii))
-
-  @doc "Is the value of its first field the name of a collection?"
-  @spec on_collection?(String.t()) :: boolean()
-  def on_collection?(word), do: MapSet.member?(@on_collection, String.downcase(word, :ascii))
 end

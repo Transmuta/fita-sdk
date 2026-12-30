@@ -4,7 +4,16 @@ defmodule FitaSh.Redact.Search do
   using it: they are built once, on first use, and stay in `:persistent_term`.
   """
 
-  alias FitaSh.Redact.{DriverText, Rows, Statements, StatementShape}
+  alias FitaSh.Redact.{
+    CommandLog,
+    DriverText,
+    QueryFields,
+    QueryLead,
+    QueryLog,
+    Rows,
+    Statements,
+    StatementShape
+  }
 
   @key {__MODULE__, :patterns}
 
@@ -46,13 +55,13 @@ defmodule FitaSh.Redact.Search do
 
   # the spaces outside ASCII, in UTF-8
   @wide_spaces for c <-
-                     [0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF] ++
+                     [0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF] ++
                        Enum.to_list(0x2000..0x200A),
                    do: <<c::utf8>>
 
   @doc """
   How many bytes the space at the start of the text has, in any script, or 0: the ones of JavaScript's `\\s`, which the
-  contract is in. `\\u0085` and `\\x1c` aren't: a value that ended there would go out from it on.
+  contract is in, and `\\u0085`. `\\x1c` isn't: a value that ended there would go out from it on.
   """
   @spec space(String.t()) :: 0..3
   def space(<<c, _rest::binary>>) when c < 128,
@@ -64,7 +73,26 @@ defmodule FitaSh.Redact.Search do
 
   def space(_text), do: 0
 
-  @doc "The same for the space that ends at `at`."
+  @doc """
+  The same for a space inside a line, of the ones a text gets from the keyboard, a page, a document or a phone (`spaces`,
+  in `contract/redact.json`): with no `\\n` and `\\r`.
+  """
+  @spec inline_space(String.t()) :: 0..3
+  def inline_space(<<c, _rest::binary>>) when c in ~c"\n\r", do: 0
+  def inline_space(text), do: space(text)
+
+  @doc "Is what is there, outside ASCII, part of a word? Everything but the spaces."
+  @spec wide?(String.t()) :: boolean()
+  def wide?(<<c, _rest::binary>> = text) when c >= 0x80, do: inline_space(text) == 0
+  def wide?(_text), do: false
+
+  @doc "The same for the one that ends at `at`."
+  @spec inline_space_before(String.t(), non_neg_integer()) :: 0..3
+  def inline_space_before(text, at) do
+    if byte(text, at - 1) in ~c"\n\r", do: 0, else: space_before(text, at)
+  end
+
+  @doc "The same as `space/1` for the space that ends at `at`."
   @spec space_before(String.t(), non_neg_integer()) :: 0..3
   def space_before(text, at) do
     case byte(text, at - 1) do
@@ -74,16 +102,46 @@ defmodule FitaSh.Redact.Search do
     end
   end
 
-  @doc "Replaces the pieces `[{start, end}]` of the text, in order, with `[redacted]`."
+  @doc """
+  Replaces the pieces `[{start, end}]` of the text with `[redacted]`. One rule may hide again what another one hid, or a
+  piece of it, and that never comes back.
+  """
   @spec hide(String.t(), [{non_neg_integer(), non_neg_integer()}]) :: String.t()
   def hide(text, []), do: text
-  def hide(text, spans), do: hide(spans, text, 0, [])
+  def hide(text, spans), do: spans |> Enum.sort() |> hide(text, 0, [])
 
-  defp hide([{from, to} | rest], text, at, out),
+  defp hide([{from, to} | rest], text, at, out) when from >= at,
     do: hide(rest, text, to, [out, binary_part(text, at, from - at), FitaSh.Redact.redacted()])
+
+  defp hide([{_from, to} | rest], text, at, out), do: hide(rest, text, max(at, to), out)
 
   defp hide([], text, at, out),
     do: IO.iodata_to_binary([out, binary_part(text, at, byte_size(text) - at)])
+
+  @doc "The text with what `write` gives for each piece `[{start, end}]`, which come in order, in its place."
+  @spec replace(String.t(), [{non_neg_integer(), non_neg_integer()}], (non_neg_integer(),
+                                                                       non_neg_integer() ->
+                                                                         iodata())) ::
+          String.t()
+  def replace(text, [], _write), do: text
+
+  def replace(text, spans, write) do
+    {at, out} =
+      Enum.reduce(spans, {0, []}, fn {from, to}, {at, out} ->
+        {to, [out, binary_part(text, at, from - at), write.(from, to)]}
+      end)
+
+    IO.iodata_to_binary([out, binary_part(text, at, byte_size(text) - at)])
+  end
+
+  @doc "After the spaces inside a line that start at `at`."
+  @spec skip_inline(String.t(), non_neg_integer()) :: non_neg_integer()
+  def skip_inline(text, at) do
+    case text |> binary_part(at, byte_size(text) - at) |> inline_space() do
+      0 -> at
+      size -> skip_inline(text, at + size)
+    end
+  end
 
   # building the search for several marks costs more than most searches
   defp compiled(marks) when is_list(marks), do: Map.get(patterns(), marks, marks)
@@ -94,8 +152,7 @@ defmodule FitaSh.Redact.Search do
     case :persistent_term.get(@key, nil) do
       nil ->
         patterns =
-          Map.new(words() ++ Enum.map(Rows.marks() ++ Statements.marks(), &{&1, &1}), fn {name,
-                                                                                          words} ->
+          Map.new(words() ++ Enum.map(marks(), &{&1, &1}), fn {name, words} ->
             {name, :binary.compile_pattern(words)}
           end)
 
@@ -106,6 +163,9 @@ defmodule FitaSh.Redact.Search do
         patterns
     end
   end
+
+  defp marks,
+    do: Enum.flat_map([CommandLog, Rows, Statements, QueryLog, QueryLead, DriverText], & &1.marks())
 
   defp words do
     [
@@ -120,13 +180,20 @@ defmodule FitaSh.Redact.Search do
       token: ["eyJ" | casings("bearer")],
       # what hides a value with no sign beside it: a token, a statement before a dash, and the one Java's driver repeats
       unplain: ["eyJ", " - ", " in SQL " | casings("bearer")],
+      query_clue: QueryLog.clues(),
+      command_log: CommandLog.clues(),
+      query_name: QueryFields.clues(),
       equal: ["="],
       # between the name and the value of an object turned into text
       separator: ["=>", ":", "="],
       # what a driver writes (`FitaSh.Redact.DriverText`), all of it and each kind
-      driver: ["://"] ++ Statements.starts() ++ Rows.starts() ++ DriverText.lines(),
+      driver:
+        ["://", "failingDocumentId", "consideredValue"] ++
+          Statements.starts() ++ Rows.starts() ++ DriverText.lines(),
       address: ["://"],
       row: Rows.starts(),
+      # the same, with no quote to tell one from a sentence of the app
+      sentence: Rows.sentences(),
       line: DriverText.lines(),
       digit: ~w(0 1 2 3 4 5 6 7 8 9)
     ] ++ StatementShape.words()

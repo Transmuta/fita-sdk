@@ -50,9 +50,9 @@ defmodule FitaSh.RedactTest do
     assert Redact.text(text) == text
   end
 
-  test "a space outside ASCII separates the parameter and ends its value" do
+  test "a space outside ASCII separates the parameter, and is part of its value" do
     for space <- ["\u00A0", "\u2003", "\u3000", "\uFEFF"] do
-      assert Redact.text("a#{space}token=abc#{space}end") == "a#{space}token=[redacted]#{space}end"
+      assert Redact.text("a#{space}token=abc#{space}end") == "a#{space}token=[redacted]"
       assert Redact.text("Bearer#{space}abc123def456") == "Bearer#{space}[redacted]"
     end
 

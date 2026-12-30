@@ -6,9 +6,12 @@ defmodule FitaSh.Logs do
   """
 
   alias FitaSh.{Bridge, Burst, Client, Config, Context, Fields, Guard, Outbox, Redact, Scope, Text}
+  alias FitaSh.Redact.QueryLog
 
   @crumb_levels %{debug: "debug", info: "info", warn: "warning", warning: "warning", error: "error"}
   @max_crumb 300
+  # an unusual space may be part of a secret, and as a plain one it would end it before the redaction
+  @spaces [" ", "\t", "\n", "\v", "\f", "\r"]
 
   @doc "Sends a log. `origin` is where it came from (`logger` for what the app wrote through the `Logger`)."
   @spec log(atom(), term(), term(), String.t() | nil) :: :ok
@@ -19,10 +22,14 @@ defmodule FitaSh.Logs do
          true <- n >= config.min_level do
       message = text(message, config.policy)
       context = Context.get()
-      if context && config.breadcrumbs.on, do: Context.add(crumb(level, message))
+      fields = fields(context, fields)
+
+      if context && config.breadcrumbs.on,
+        do: Context.add(crumb(level, message, origin || fields["logger"], config.policy))
+
       {keep?, dropped} = Burst.admit(config.burst, n >= 2)
       if dropped > 0, do: say_dropped(config, dropped)
-      if keep?, do: send_log(config, name, n, message, fields(context, fields), origin)
+      if keep?, do: send_log(config, name, n, message, fields, origin)
     end
 
     :ok
@@ -55,18 +62,19 @@ defmodule FitaSh.Logs do
   # The step is the log's level and message, in one line and without its fields. What a driver writes in it is hidden
   # first: in one line and cut, a password would lose the `@` that ends it, and Postgres's lines the break that starts
   # them, and the redaction before sending would let them through.
-  defp crumb(level, message) do
+  defp crumb(level, message, logger, policy) do
     %{
       "category" => "log",
       "level" => @crumb_levels[level],
-      "message" => message |> Redact.driver_text() |> line()
+      "message" =>
+        message |> Redact.driver_text(policy, %{query: QueryLog.logger?(logger)}) |> line()
     }
   end
 
   # one with no line break and that fits is already a line
   defp line(message) when byte_size(message) <= @max_crumb do
-    if :binary.match(message, ["\n", "\r", "\t", "  "]) == :nomatch,
-      do: String.trim(message),
+    if :binary.match(message, ["  " | tl(@spaces)]) == :nomatch,
+      do: String.trim(message, " "),
       else: joined(message)
   end
 
@@ -78,7 +86,7 @@ defmodule FitaSh.Logs do
       else: line
   end
 
-  defp joined(text), do: text |> String.split() |> Enum.join(" ")
+  defp joined(text), do: text |> String.split(@spaces, trim: true) |> Enum.join(" ")
 
   # The message should be a text. A term in its place becomes text without the value of the fields with a
   # sensitive name: once written, the redaction wouldn't find the password inside it.

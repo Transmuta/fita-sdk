@@ -27,7 +27,17 @@ defmodule FitaSh.Redact do
   """
 
   alias FitaSh.{Errors, Text}
-  alias FitaSh.Redact.{Credentials, Documents, DriverText, Exceptions, Names, Objects, Search}
+
+  alias FitaSh.Redact.{
+    CommandLog,
+    DriverText,
+    Exceptions,
+    Known,
+    Names,
+    QueryLog,
+    Search,
+    Secrets
+  }
 
   @redacted "[redacted]"
   @max_string 32_768
@@ -35,6 +45,8 @@ defmodule FitaSh.Redact do
   @max_depth 10
   @max_keys 200
   @max_items 100
+  # what MongoDB says of a document that does not pass the collection's validation: the value it had
+  @considered ~w(failingDocumentId consideredValue consideredValues)
 
   defstruct added: [], expressions: [], allowed: MapSet.new(), patterns: true, released: []
 
@@ -107,9 +119,22 @@ defmodule FitaSh.Redact do
   @spec secret_param?(t(), String.t(), String.t()) :: boolean()
   def secret_param?(%__MODULE__{} = policy, name, value) do
     case chosen(policy, name, Names.normalize(name)) do
-      nil -> not Names.harmless?(name, Names.bare(value), &Names.param?/1)
-      hidden? -> hidden?
+      # Ecto's time to read the rows, whose name has `code` in it
+      nil ->
+        not (Names.normalize(name) == "decode" and time?(value)) and
+          not Names.harmless?(name, Names.bare(value), &Names.param?/1)
+
+      hidden? ->
+        hidden?
     end
+  end
+
+  # `1.5ms`
+  defp time?(value) do
+    with {_number, rest} <- Float.parse(value),
+         <<c, _rest::binary>> when c in ?0..?9 <- value,
+         do: rest in ~w(ms s us µs μs ns),
+         else: (_none -> false)
   end
 
   defp chosen(policy, name, normalized) do
@@ -140,38 +165,51 @@ defmodule FitaSh.Redact do
   **No regular expressions, on purpose.** This runs in the app's process, and on OTP 28 killing a
   process in the middle of an expression (the canceled request, the `Task` that ran out of time) takes
   down the whole VM. Each search walks the text only once, forward.
+
+  `known` is what the item says of its texts (`FitaSh.Redact.Known`): that the logger is an ORM's, or that the database
+  is MySQL.
   """
-  @spec text(String.t(), t()) :: String.t()
-  def text(value, policy \\ policy()) when is_binary(value),
-    do:
-      if(byte_size(value) <= @max_plain and plain?(value, 0) and not Search.has?(value, :unplain),
-        do: value,
-        else: search(value, policy)
-      )
+  @spec text(String.t(), t(), DriverText.known()) :: String.t()
+  def text(value, policy \\ policy(), known \\ %{}) when is_binary(value) do
+    if byte_size(value) <= @max_plain and plain?(value, known) and
+         not Search.has?(value, :unplain),
+       do: value,
+       else: search(value, policy, known)
+  end
 
   # Most texts (a field's name, a service, `order paid`) have nothing any of the searches starts from: no quote,
   # separator or bracket, fewer digits than a document. One walk instead of nine. The words that start one with none
-  # of these are looked for apart (`:unplain`).
-  defp plain?(<<c, rest::binary>>, digits)
-       when c in ?a..?z or c in ?A..?Z or c in [?\s, ?_, ?-, ?., ?/],
-       do: plain?(rest, digits)
-
-  defp plain?(<<c, rest::binary>>, digits) when c in ?0..?9 and digits < 10,
-    do: plain?(rest, digits + 1)
-
-  defp plain?(<<>>, _digits), do: true
-  defp plain?(_rest, _digits), do: false
-
-  defp search(value, policy) do
-    out = driver_text(value)
-    out = out |> Credentials.tokens() |> Objects.hide(policy) |> Credentials.spaced_tokens()
-    out = if policy.patterns, do: Documents.hide(out), else: out
-    Credentials.params(out, policy)
+  # of these are looked for apart (`:unplain`), and a number is a value where there is a query.
+  defp plain?(text, known) do
+    case plain_digits(text, 0) do
+      nil -> false
+      0 -> true
+      _some -> not Map.get(known, :query, false) and not Search.has?(text, :query_clue)
+    end
   end
 
-  @doc "The first step of `text/2`: the text in the size it goes out with, without what a driver writes in it."
-  @spec driver_text(String.t()) :: String.t()
-  def driver_text(value), do: value |> Text.valid() |> truncate() |> DriverText.hide()
+  # how many digits there are, or `nil` when there is something else to look for
+  defp plain_digits(<<c, rest::binary>>, digits)
+       when c in ?a..?z or c in ?A..?Z or c in [?\s, ?_, ?-, ?., ?/],
+       do: plain_digits(rest, digits)
+
+  defp plain_digits(<<c, rest::binary>>, digits) when c in ?0..?9 and digits < 10,
+    do: plain_digits(rest, digits + 1)
+
+  defp plain_digits(<<>>, digits), do: digits
+  defp plain_digits(_rest, _digits), do: nil
+
+  defp search(value, policy, known),
+    do: value |> driver_text(policy, known) |> Secrets.hide(policy)
+
+  @doc """
+  The first step of `text/3`: the text in the size it goes out with, without what a driver writes in it. A secret
+  that has a number in it goes whole, because in a statement the number would go alone.
+  """
+  @spec driver_text(String.t(), t(), DriverText.known()) :: String.t()
+  def driver_text(value, policy, known \\ %{}) do
+    value |> Text.valid() |> truncate() |> Secrets.around(policy, &DriverText.hide(&1, known))
+  end
 
   defp truncate(value) when byte_size(value) <= @max_string, do: value
 
@@ -199,7 +237,10 @@ defmodule FitaSh.Redact do
   """
   @spec redact_item(atom() | String.t(), term(), t()) :: term()
   def redact_item(type, data, %__MODULE__{} = policy) do
-    clean = if to_string(type) == "log", do: log(data, policy), else: redact(data, policy)
+    known = Known.of(type, data)
+
+    clean =
+      if to_string(type) == "log", do: log(data, policy, known), else: walk(data, 0, policy, known)
 
     @ids
     |> Map.get(to_string(type), [])
@@ -218,16 +259,23 @@ defmodule FitaSh.Redact do
   # What the SDK itself puts in a log isn't the app's field: the field limit neither counts nor cuts it.
   @log_own ~w(dt level message service env release user_id trace_id span_id logger)
 
-  defp log(%{} = data, policy) when not is_struct(data) do
+  defp log(%{} = data, policy, known) when not is_struct(data) do
+    known = Known.inside(known, data)
+
     {own, app} =
       data
       |> Enum.map(fn {k, v} -> {key(k), v} end)
       |> Enum.split_with(fn {k, _v} -> k in @log_own or String.starts_with?(k, "flag.") end)
 
-    Map.merge(entries(app, 0, policy), pairs(own, 0, policy))
+    known = Map.put(known, :listed, QueryLog.waits?(message(data)))
+    Map.merge(entries(app, 0, policy, known), pairs(own, 0, policy, known))
   end
 
-  defp log(data, policy), do: redact(data, policy)
+  defp log(data, policy, known), do: walk(data, 0, policy, known)
+
+  # the parameters of the query in it are in the fields beside it
+  defp message(fields),
+    do: Enum.find_value(["message", :message, "msg", :msg], &Map.get(fields, &1))
 
   defp dig(value, []), do: value
   defp dig(%{} = map, [key | rest]), do: dig(Map.get(map, key), rest)
@@ -241,47 +289,49 @@ defmodule FitaSh.Redact do
   read becomes text.
   """
   @spec redact(term(), t()) :: term()
-  def redact(value, %__MODULE__{} = policy), do: walk(value, 0, policy)
+  def redact(value, %__MODULE__{} = policy), do: walk(value, 0, policy, %{})
 
-  defp walk(nil, _depth, _policy), do: nil
-  defp walk(value, _depth, _policy) when is_boolean(value) or is_number(value), do: value
-  defp walk(value, _depth, policy) when is_binary(value), do: text(value, policy)
-  defp walk(value, _depth, policy) when is_atom(value), do: text(Atom.to_string(value), policy)
+  defp walk(nil, _depth, _policy, _known), do: nil
+  defp walk(value, _depth, _policy, _known) when is_boolean(value) or is_number(value), do: value
+  defp walk(value, _depth, policy, known) when is_binary(value), do: text(value, policy, known)
 
-  defp walk(value, depth, _policy)
+  defp walk(value, _depth, policy, known) when is_atom(value),
+    do: text(Atom.to_string(value), policy, known)
+
+  defp walk(value, depth, _policy, _known)
        when depth >= @max_depth and (is_map(value) or is_list(value) or is_tuple(value)),
        do: "[…]"
 
-  defp walk(%module{} = struct, depth, policy) do
-    struct_value(module, struct, depth, policy)
+  defp walk(%module{} = struct, depth, policy, known) do
+    struct_value(module, struct, depth, policy, known)
   catch
     # String.Chars is the app's: what it raises, throws or exits with hides this value, and only this one
     _kind, _reason -> Text.unreadable()
   end
 
-  defp walk(%{} = map, depth, policy), do: entries(Map.to_list(map), depth, policy)
+  defp walk(%{} = map, depth, policy, known), do: entries(Map.to_list(map), depth, policy, known)
 
-  defp walk(list, depth, policy) when is_list(list) do
+  defp walk(list, depth, policy, known) when is_list(list) do
     cond do
       list != [] and Keyword.keyword?(list) ->
-        entries(list, depth, policy)
+        entries(list, depth, policy, known)
 
       # a list of named pairs (the HTTP headers): the name decides, as in a map
       list != [] and proper_list?(list) and Enum.all?(list, &named_pair?/1) ->
-        entries(list, depth, policy)
+        entries(list, depth, policy, known)
 
       proper_list?(list) ->
-        list |> Enum.take(@max_items) |> Enum.map(&walk(&1, depth + 1, policy))
+        list |> Enum.take(@max_items) |> Enum.map(&walk(&1, depth + 1, policy, known))
 
       true ->
-        list |> scrub(policy) |> Text.describe() |> text(policy)
+        list |> scrub(policy) |> Text.describe() |> text(policy, known)
     end
   end
 
-  defp walk(value, depth, policy) when is_tuple(value),
-    do: value |> Tuple.to_list() |> walk(depth, policy)
+  defp walk(value, depth, policy, known) when is_tuple(value),
+    do: value |> Tuple.to_list() |> walk(depth, policy, known)
 
-  defp walk(value, _depth, policy), do: text(Text.describe(value), policy)
+  defp walk(value, _depth, policy, known), do: text(Text.describe(value), policy, known)
 
   defp named_pair?({k, _v}) when is_binary(k), do: true
   defp named_pair?(_other), do: false
@@ -290,7 +340,7 @@ defmodule FitaSh.Redact do
   defp proper_list?([_ | rest]), do: proper_list?(rest)
   defp proper_list?(_improper), do: false
 
-  defp struct_value(module, struct, depth, policy) do
+  defp struct_value(module, struct, depth, policy, known) do
     cond do
       module in [DateTime, NaiveDateTime, Date, Time] ->
         module.to_iso8601(struct)
@@ -305,35 +355,91 @@ defmodule FitaSh.Redact do
             "status" => Map.get(struct, :status)
           },
           depth,
-          policy
+          policy,
+          known
         )
 
       is_exception(struct) ->
-        struct |> Errors.fields(policy) |> walk(depth, policy)
+        struct |> Errors.fields(policy) |> walk(depth, policy, known)
 
       String.Chars.impl_for(struct) != nil ->
-        text(to_string(struct), policy)
+        text(to_string(struct), policy, known)
 
       true ->
-        walk(Map.from_struct(struct), depth, policy)
+        walk(Map.from_struct(struct), depth, policy, known)
     end
   end
 
-  defp entries(pairs, depth, policy) do
-    pairs
-    |> Enum.map(fn {k, v} -> {key(k), v} end)
+  defp entries(pairs, depth, policy, known) do
+    known = Known.inside(known, pairs)
+    named = Enum.map(pairs, fn {k, v} -> {key(k), v} end)
+    # before the limit, which may leave out what says it
+    known = Map.put(known, :command, CommandLog.command(named))
+
+    named
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.take(@max_keys)
-    |> pairs(depth, policy)
+    |> pairs(depth, policy, known)
   end
 
-  defp pairs(pairs, depth, policy) do
+  defp pairs(pairs, depth, policy, known) do
+    {listed?, known} = Map.pop(known, :listed, false)
+    {command, known} = Map.pop(known, :command)
+
+    beside = %{
+      command: command,
+      query?: Map.get(known, :query, false) or QueryLog.query?(pairs),
+      listed?: listed? or (depth == 0 and QueryLog.waits?(message(Map.new(pairs)))),
+      gorm?: QueryLog.gorm?(pairs)
+    }
+
     Map.new(pairs, fn {k, v} ->
       # the field name is the app's text as much as the value; what decides whether it hides is the
       # original one
-      {text(k, policy),
-       if(secret_name?(policy, k, v), do: @redacted, else: walk(v, depth + 1, policy))}
+      {text(k, policy), pair_value(k, v, beside, {depth + 1, policy, known})}
     end)
+  end
+
+  # what a driver says in it is read first, as in any text
+  defp piece(text, known),
+    do: text |> DriverText.hide(Map.put(known, :query, false)) |> QueryLog.hide_piece()
+
+  # beside a query, its parameters, and only its own fields are read as one: in an ORM's logger, the message too
+  defp pair_value(k, v, beside, {depth, policy, known}) do
+    cond do
+      hidden?(k, v, beside, policy) ->
+        @redacted
+
+      document?(k, v, beside) ->
+        v |> CommandLog.hide_field(beside.command) |> walk(depth, policy, known)
+
+      beside.query? and k == "where" and is_binary(v) ->
+        v
+        |> Text.valid()
+        |> Secrets.around(policy, &piece(&1, known))
+        |> walk(depth, policy, known)
+
+      beside.query? and QueryLog.field?(k) ->
+        walk(v, depth, policy, Map.merge(known, %{query: true, gorm: beside.gorm?}))
+
+      true ->
+        walk(v, depth, policy, known)
+    end
+  end
+
+  # the command MongoDB's driver logs, or what came back
+  defp document?(_k, _v, %{command: nil}), do: false
+  defp document?(_k, v, _beside) when v in [nil, true, false, []], do: false
+  defp document?(k, _v, _beside), do: CommandLog.document_field?(k)
+
+  defp hidden?(k, v, beside, policy),
+    do: k in @considered or parameters?(k, v, beside) or secret_name?(policy, k, v)
+
+  defp parameters?(_k, v, _beside) when v in [nil, true, false, []], do: false
+
+  defp parameters?(k, v, beside) do
+    ((beside.query? or beside.listed?) and QueryLog.bind?(k)) or
+      (beside.listed? and QueryLog.listed?(k, v))
   end
 
   @doc """

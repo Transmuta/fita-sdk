@@ -26,10 +26,12 @@ defmodule FitaSh.Redact.Objects do
 
   @doc "The text with the value of each hidden field replaced by `[redacted]`."
   @spec hide(String.t(), Redact.t()) :: String.t()
-  def hide(text, policy) do
-    spans = text |> Search.matches(:separator) |> spans(text, policy, 0, [])
-    Search.hide(text, spans)
-  end
+  def hide(text, policy), do: Search.hide(text, spans(text, policy))
+
+  @doc "Where each of those values is."
+  @spec spans(String.t(), Redact.t()) :: [{non_neg_integer(), non_neg_integer()}]
+  def spans(text, policy),
+    do: text |> Search.matches(:separator) |> spans(text, policy, 0, [])
 
   defp spans([], _text, _policy, _past, spans), do: Enum.reverse(spans)
 
@@ -39,14 +41,14 @@ defmodule FitaSh.Redact.Objects do
 
     with true <- at >= past and byte(text, at + size) not in ~c":=",
          {first, last, closing} <- name(text, name_stop, past),
-         start = skip(text, at + size),
+         spaces = skip(text, at + size),
          # after Erlang's name, which only this SDK looks for, any other space too: with it in the value, the value
          # would go up to the name of the next field
-         start = if(name_stop < stop, do: skip_any(text, start), else: start),
+         start = if(name_stop < stop, do: skip_any(text, spaces), else: spaces),
          separator = binary_part(text, at, size),
          # `name:value`, as Go writes a map: with a space after it, it may be prose, and `token://` is a
          # URL
-         glued? = separator == ":" and start == at + 1 and not slashes?(text, start),
+         glued? = separator == ":" and byte(text, at + 1) != ?\s and not slashes?(text, start),
          start = inside_binary(text, start),
          mark = mark(text, start),
          true <- field?(text, first, closing, separator, mark != nil or glued?),
@@ -87,8 +89,12 @@ defmodule FitaSh.Redact.Objects do
   defp slashes_start(text, at),
     do: if(byte(text, at - 1) == ?\\, do: slashes_start(text, at - 1), else: at)
 
-  defp skip_back(text, at),
-    do: if(byte(text, at - 1) == ?\s, do: skip_back(text, at - 1), else: at)
+  defp skip_back(text, at) do
+    case Search.inline_space_before(text, at) do
+      0 -> at
+      size -> skip_back(text, at - size)
+    end
+  end
 
   # With nothing that says it is a field, it is prose: "the token: expired yesterday".
   defp field?(text, first, ?], separator, _value?),
@@ -102,8 +108,7 @@ defmodule FitaSh.Redact.Objects do
   defp field?(text, first, nil, _separator, false) do
     case byte(text, first - 1) do
       c when is_opening(c) -> true
-      ?\s -> opening?(byte(text, first - 2))
-      _other -> false
+      _other -> opening?(byte(text, first - Search.inline_space_before(text, first) - 1))
     end
   end
 
@@ -129,10 +134,30 @@ defmodule FitaSh.Redact.Objects do
 
       rest ->
         # the space at the end isn't part of the value: `Login { Senha = s3 }`
-        stop = max(start, skip_back(text, bare_end(rest, stop, start)))
+        stop = max(start, trimmed(text, bare_end(rest, stop, start)))
         if stop > start, do: {start, stop, stop}
     end
   end
+
+  defp trimmed(text, at), do: if(byte(text, at - 1) == ?\s, do: trimmed(text, at - 1), else: at)
+
+  @doc "Where the value of a field that starts at `at` ends, whatever it is: quoted, a list, an object or bare."
+  @spec end_of_value(String.t(), non_neg_integer()) :: non_neg_integer()
+  def end_of_value(text, at) do
+    case at < byte_size(text) and value(text, at, mark(text, at), @item) do
+      {_from, _to, next} -> next
+      _none -> at
+    end
+  end
+
+  @doc "After the quote that closes what `mark` (it, and the backslashes before it) opened right before `at`, or `nil`."
+  @spec closing(String.t(), non_neg_integer(), String.t()) :: non_neg_integer() | nil
+  def closing(text, at, mark),
+    do: text |> from(at) |> quoted_end(:binary.last(mark), byte_size(mark) - 1, 0, at)
+
+  @doc "After the pair that closes the list or the object that opens at `at`, or `nil`."
+  @spec end_of_group(String.t(), non_neg_integer()) :: non_neg_integer() | nil
+  def end_of_group(text, at), do: text |> from(at) |> nested_end(0, 0, at)
 
   defp stop(?], _glued?), do: @line
   defp stop(closing, glued?) when closing != nil or glued?, do: @word
@@ -206,7 +231,14 @@ defmodule FitaSh.Redact.Objects do
 
   defp slashes?(text, at), do: byte(text, at) == ?/ and byte(text, at + 1) == ?/
 
-  defp skip(text, at), do: if(byte(text, at) == ?\s, do: skip(text, at + 1), else: at)
+  defp skip(text, at) when at < byte_size(text) do
+    case text |> from(at) |> Search.inline_space() do
+      0 -> at
+      size -> skip(text, at + size)
+    end
+  end
+
+  defp skip(_text, at), do: at
 
   defp skip_any(text, at) do
     c = byte(text, at)

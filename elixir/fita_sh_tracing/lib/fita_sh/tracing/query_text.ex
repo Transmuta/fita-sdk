@@ -24,13 +24,12 @@ defmodule FitaSh.Tracing.QueryText do
   # What goes out has at most 32 thousand characters, of up to 4 bytes each: what comes after that isn't read.
   @max_out 4 * 32 * 1024
   # how long a name between quotes, a command and the start of a key are, at most
-  @name 300
   @command 30
   @prefix 40
 
   defguardp is_digit(c) when c in ?0..?9
   defguardp is_letter(c) when c in ?a..?z or c in ?A..?Z
-  # a letter, a digit, `_` or a character that isn't ASCII
+  # a letter, a digit, `_` or a character that isn't ASCII, where it isn't a space (`word?/1`)
   defguardp in_word(c) when is_letter(c) or is_digit(c) or c == ?_ or c >= 0x80
 
   @doc "The name and the attributes of a span, by name, without the values of its query."
@@ -70,7 +69,7 @@ defmodule FitaSh.Tracing.QueryText do
   defp known(system) do
     cond do
       String.starts_with?(system, @commands) -> &Commands.redis?/1
-      String.starts_with?(system, "mongodb") -> &Commands.mongodb?/1
+      String.starts_with?(system, "mongodb") -> &Bridge.mongodb_command?/1
       true -> nil
     end
   end
@@ -96,7 +95,7 @@ defmodule FitaSh.Tracing.QueryText do
     do: query |> binary_part(0, min(byte_size(query), @max_out)) |> words() |> Enum.take(1)
 
   defp words(text) do
-    text = skip_spaces(text)
+    text = Bridge.skip_spaces(text)
 
     case word_until(text, [], 0) do
       0 -> []
@@ -117,9 +116,20 @@ defmodule FitaSh.Tracing.QueryText do
   end
 
   defp whole?(text, at, size) do
-    before = if at > 0, do: :binary.at(text, at - 1), else: ?\s
-    not in_word(before) and not match?(<<c, _rest::binary>> when in_word(c), from(text, at + size))
+    not in_word(before(text, at)) and not word?(from(text, at + size))
   end
+
+  # the byte there, or a plain space for one in any script
+  defp before(_text, 0), do: ?\s
+
+  defp before(text, at) do
+    c = :binary.at(text, at - 1)
+    if c >= 0x80 and Bridge.space_before(text, at) > 0, do: ?\s, else: c
+  end
+
+  defp word?(<<c, _rest::binary>> = text) when c >= 0x80, do: Bridge.wide?(text)
+  defp word?(<<c, _rest::binary>>), do: in_word(c)
+  defp word?(<<>>), do: false
 
   # OpenTelemetry in Erlang takes an atom as a text
   defp written(value) when is_binary(value), do: value
@@ -134,32 +144,52 @@ defmodule FitaSh.Tracing.QueryText do
   @spec hide(String.t(), String.t(), String.t() | nil) :: String.t()
   def hide(query, system, operation \\ nil) do
     system = String.downcase(system)
+    Bridge.around_secrets(query, &without_values(&1, system, operation))
+  end
 
+  defp without_values(query, system, operation) do
     cond do
-      String.starts_with?(system, @commands) -> command(query)
-      String.starts_with?(system, "mongodb") -> mongodb(query, operation)
-      document?(query) or String.starts_with?(system, @documents) -> rewrite(query, :document)
-      String.starts_with?(system, @like_mysql) -> rewrite(query, {:mysql, :escapes})
-      String.starts_with?(system, @plain_backslash) -> rewrite(query, {:sql, :plain})
-      true -> rewrite(query, {:sql, :unknown})
+      String.starts_with?(system, @commands) ->
+        command(query)
+
+      String.starts_with?(system, "mongodb") ->
+        mongodb(query, operation)
+
+      document?(query) or String.starts_with?(system, @documents) ->
+        Bridge.hide_document(query, :document)
+
+      String.starts_with?(system, @like_mysql) ->
+        rewrite(query, {:mysql, :escapes})
+
+      String.starts_with?(system, @plain_backslash) ->
+        rewrite(query, {quotes(query), :plain})
+
+      true ->
+        rewrite(query, {quotes(query), :unknown})
     end
   end
 
+  # SQLite takes a text between double quotes, and GORM writes its values so
+  defp quotes(query),
+    do: if(Bridge.table_quote(query) == ?`, do: :texts, else: :sql)
+
   defp mongodb(query, operation) do
-    if document?(query), do: rewrite(query, {:command, operation}), else: mongodb_text(query)
+    if document?(query),
+      do: Bridge.hide_document(query, {:command, operation}),
+      else: mongodb_text(query)
   end
 
   # `find users {…}`, `users.find({…})`
   defp mongodb_text(query) do
-    rest = skip_spaces(query)
+    rest = Bridge.skip_spaces(query)
     size = word_until(rest, ~c"{[", 0)
     word = part(rest, 0, size)
     name = word |> :binary.split("(") |> hd() |> String.split(".") |> List.last()
 
     cond do
       size == 0 -> query
-      Commands.mongodb?(name) -> rewrite(query, :document)
-      true -> "?" <> rewrite(from(rest, size), :document)
+      Bridge.mongodb_command?(name) -> Bridge.hide_document(query, :document)
+      true -> "?" <> Bridge.hide_document(from(rest, size), :document)
     end
   end
 
@@ -171,26 +201,24 @@ defmodule FitaSh.Tracing.QueryText do
   defp word_until(<<>>, _signs, n), do: n
 
   defp document?(query),
-    do: match?(<<c, _rest::binary>> when c in ~c"{[", skip_spaces(query))
+    do: match?(<<c, _rest::binary>> when c in ~c"{[", Bridge.skip_spaces(query))
 
   # Each piece says how many bytes it has and what goes in its place, or `nil` when it stays.
   defp rewrite(text, rules), do: rewrite(text, rules, 0, 0, 0, [])
 
   defp rewrite(text, rules, at, done, size, out)
        when at < byte_size(text) and size + at - done <= @max_out do
-    before = if at > 0, do: :binary.at(text, at - 1), else: ?\s
-
+    before = before(text, at)
     rest = from(text, at)
-    next = next_rules(rules, rest)
 
-    case piece(rest, before, rules) do
+    case if(escape_mark?(text, at, rules), do: {3, "?"}, else: piece(rest, before, rules)) do
       {length, nil} ->
-        rewrite(text, next, at + length, done, size, out)
+        rewrite(text, rules, at + length, done, size, out)
 
       {length, instead} ->
         size = size + at - done + byte_size(instead)
         end_of = min(at + length, byte_size(text))
-        rewrite(text, next, end_of, end_of, size, [out, part(text, done, at - done), instead])
+        rewrite(text, rules, end_of, end_of, size, [out, part(text, done, at - done), instead])
     end
   end
 
@@ -200,53 +228,32 @@ defmodule FitaSh.Tracing.QueryText do
     IO.iodata_to_binary([out, part(text, done, left)])
   end
 
-  # the first text of a document is the command, after only spaces, `{` and `[`
-  defp next_rules({:command, _operation} = rules, <<c, _rest::binary>>)
-       when c in ~c"{[" or is_digit(c),
-       do: rules
+  # `like '%a%' escape '\\'`: the backslash is the whole text there
+  defp escape_mark?(text, at, {kind, _backslash}) do
+    case from(text, at) do
+      <<quote, ?\\, quote, _rest::binary>> when quote == ?' or (quote == ?" and kind != :sql) ->
+        Bridge.escape_mark?(text, at + 1, quote)
 
-  defp next_rules({:command, _operation} = rules, <<c, digit, _rest::binary>>)
-       when c in ~c"-." and is_digit(digit),
-       do: rules
-
-  defp next_rules({:command, _operation} = rules, rest),
-    do: if(space?(rest), do: rules, else: :document)
-
-  defp next_rules(rules, _rest), do: rules
-
-  # ----- SQL -----
-
-  defp piece(<<quote, rest::binary>> = text, before, {:command, operation})
-       when quote in ~c"\"'" do
-    with close when is_integer(close) <- string(rest, quote, 1),
-         name = part(text, 1, close - 1),
-         true <- name?(name) and field?(from(text, close + 1)) do
-      cond do
-        # a command that isn't one is what somebody sent
-        operation == name and not Commands.mongodb?(name) -> {close + 1, "\"?\""}
-        operation in [name, nil, ""] -> {collection_end(text, name, close + 1), nil}
-        true -> {close + 1, nil}
-      end
-    else
-      _not_a_field -> document(text, before)
+      _other ->
+        false
     end
   end
 
-  defp piece(text, before, {:command, _operation}), do: document(text, before)
-  defp piece(text, before, :document), do: document(text, before)
+  # ----- SQL -----
 
   defp piece(<<?', _rest::binary>> = text, _before, {_kind, backslash}),
     do: {text_end(text, 1, ?', backslash), "?"}
 
-  defp piece(<<?", _rest::binary>> = text, _before, {:mysql, backslash}),
-    do: {text_end(text, 1, ?", backslash), "?"}
+  defp piece(<<?", _rest::binary>> = text, _before, {kind, backslash})
+       when kind in [:mysql, :texts],
+       do: {text_end(text, 1, ?", backslash), "?"}
 
   # a name, which stays: SQLite takes a value there
   defp piece(<<quote, _rest::binary>> = text, _before, _rules) when quote in ~c"\"`" do
     case find(text, <<quote>>, 1) do
       nil -> {byte_size(text), "?"}
       1 -> {2, nil}
-      at -> {at + 1, if(name?(part(text, 1, at - 1)), do: nil, else: "?")}
+      at -> {at + 1, if(Bridge.name?(part(text, 1, at - 1)), do: nil, else: "?")}
     end
   end
 
@@ -260,7 +267,7 @@ defmodule FitaSh.Tracing.QueryText do
 
   # `#tmp1` is a name in SQL Server, and `#7` isn't in any
   defp piece(<<?#, c, _rest::binary>> = text, _before, _rules) when is_digit(c),
-    do: {1 + number(from(text, 1)), "#?"}
+    do: {1 + Bridge.number(from(text, 1)), "#?"}
 
   defp piece(<<"/*", _rest::binary>> = text, _before, _rules) do
     size = comment_end(text, 2, 1)
@@ -271,28 +278,28 @@ defmodule FitaSh.Tracing.QueryText do
   # a placeholder: `$1`, `?1`, `:1`
   defp piece(<<c, digit, rest::binary>>, before, _rules)
        when is_digit(digit) and (c in ~c"$?" or (c == ?: and not in_word(before))),
-       do: {2 + digits(rest, 0), nil}
+       do: {2 + Bridge.digits(rest), nil}
 
   defp piece(<<?$, rest::binary>> = text, _before, _rules) do
     case tag(rest) do
-      nil -> {word(text, 0), nil}
+      nil -> {Bridge.word(text), nil}
       size -> {past(text, part(text, 0, size + 1), size + 1), "?"}
     end
   end
 
   defp piece(<<c, _rest::binary>> = text, _before, _rules) when is_digit(c),
-    do: {number(text), "?"}
+    do: {Bridge.number(text), "?"}
 
   # `users.2fa`: the name goes on
   defp piece(<<?., c, _rest::binary>> = text, before, _rules) when is_digit(c) do
     if in_word(before) or before in ~c"\"`]",
-      do: {1 + word(from(text, 1), 0), nil},
-      else: {number(text), "?"}
+      do: {1 + Bridge.word(from(text, 1)), nil},
+      else: {Bridge.number(text), "?"}
   end
 
   defp piece(text, _before, {_kind, backslash}) do
-    case word(text, 0) do
-      0 -> {1, nil}
+    case Bridge.word(text) do
+      0 -> {Bridge.character(text), nil}
       size when size > 2 -> {size, nil}
       size -> prefixed(String.downcase(part(text, 0, size), :ascii), text, size, backslash)
     end
@@ -364,8 +371,7 @@ defmodule FitaSh.Tracing.QueryText do
   defp escaped(_rest, _quote, _backslash), do: 1
 
   # not in `'O'Brien'`, which nobody escaped
-  defp closes?(<<c, _rest::binary>>) when in_word(c), do: false
-  defp closes?(_rest), do: true
+  defp closes?(rest), do: not word?(rest)
 
   # how many bytes there are up to the next one that may matter
   defp plain(text, n) do
@@ -389,80 +395,10 @@ defmodule FitaSh.Tracing.QueryText do
   defp tag(<<c, _rest::binary>>) when is_digit(c), do: nil
   defp tag(rest), do: tag(rest, 0)
   defp tag(<<?$, _rest::binary>>, n), do: n + 1
-  defp tag(<<c, rest::binary>>, n) when in_word(c), do: tag(rest, n + 1)
+  defp tag(<<_c, rest::binary>> = text, n), do: if(word?(text), do: tag(rest, n + 1))
   defp tag(_rest, _n), do: nil
 
-  # `1.5`, `0xFF`, `1e-5`
-  defp number(text) do
-    size = number(from(text, 1), 1)
-
-    with true <- :binary.at(text, size - 1) in ~c"eE" and not hex?(text),
-         <<sign, digit, rest::binary>> when sign in ~c"+-" and is_digit(digit) <- from(text, size) do
-      size + 2 + digits(rest, 0)
-    else
-      _no_exponent -> size
-    end
-  end
-
-  defp number(<<c, rest::binary>>, n) when is_letter(c) or is_digit(c) or c in ~c"_.",
-    do: number(rest, n + 1)
-
-  defp number(_rest, n), do: n
-
-  defp hex?(<<?0, x, _rest::binary>>), do: x in ~c"xX"
-  defp hex?(_text), do: false
-
-  defp digits(<<c, rest::binary>>, n) when is_digit(c), do: digits(rest, n + 1)
-  defp digits(_rest, n), do: n
-
-  defp word(<<c, rest::binary>>, n) when in_word(c) or c in ~c"$@#", do: word(rest, n + 1)
-  defp word(_rest, n), do: n
-
   defp line(text), do: find(text, "\n", 0) || byte_size(text)
-
-  # ----- documents -----
-
-  defp document(<<quote, rest::binary>> = text, _before) when quote in ~c"\"'" do
-    case string(rest, quote, 1) do
-      nil ->
-        {byte_size(text), "\"?\""}
-
-      close ->
-        field? = field?(from(text, close + 1)) and name?(part(text, 1, close - 1))
-        {close + 1, if(field?, do: nil, else: "\"?\"")}
-    end
-  end
-
-  defp document(<<?-, c, _rest::binary>> = text, _before) when is_digit(c),
-    do: {1 + number(from(text, 1)), "\"?\""}
-
-  defp document(<<?., c, _rest::binary>> = text, _before) when is_digit(c),
-    do: {number(text), "\"?\""}
-
-  defp document(<<c, _rest::binary>> = text, _before) when is_digit(c),
-    do: {number(text), "\"?\""}
-
-  defp document(text, _before), do: {max(word(text, 0), 1), nil}
-
-  # The value of a command is the name of the collection: where it ends.
-  defp collection_end(text, command, at) do
-    with true <- Commands.on_collection?(command),
-         <<?:, rest::binary>> <- text |> from(at) |> skip_spaces(),
-         <<quote, rest::binary>> when quote in ~c"\"'" <- skip_spaces(rest),
-         close when is_integer(close) <- find(rest, <<quote>>, 0),
-         true <- name?(part(rest, 0, close)) do
-      byte_size(text) - byte_size(rest) + close + 1
-    else
-      _not_one -> at
-    end
-  end
-
-  defp string(<<?\\, _c, rest::binary>>, quote, n), do: string(rest, quote, n + 2)
-  defp string(<<quote, _rest::binary>>, quote, n), do: n
-  defp string(<<_c, rest::binary>>, quote, n), do: string(rest, quote, n + 1)
-  defp string(<<>>, _quote, _n), do: nil
-
-  defp field?(rest), do: match?(<<?:, _rest::binary>>, skip_spaces(rest))
 
   # ----- commands -----
 
@@ -470,7 +406,7 @@ defmodule FitaSh.Tracing.QueryText do
     if byte_size(text) <= @max_out and
          text |> :binary.split("\n", [:global]) |> Enum.all?(&hidden_command?/1),
        do: text,
-       else: text |> skip_spaces() |> first_argument()
+       else: text |> Bridge.skip_spaces() |> first_argument()
   end
 
   # `SET ? ?`
@@ -491,7 +427,7 @@ defmodule FitaSh.Tracing.QueryText do
     if (rest != "" and not space?(rest)) or not Commands.redis?(name) do
       "?"
     else
-      case skip_spaces(rest) do
+      case Bridge.skip_spaces(rest) do
         "" -> name
         arguments -> name <> " " <> key_start(name, arguments) <> "?"
       end
@@ -524,24 +460,9 @@ defmodule FitaSh.Tracing.QueryText do
 
   defp command_size(_rest, n), do: n
 
-  # in any script
-  defp skip_spaces(text) do
-    case Bridge.space(text) do
-      0 -> text
-      size -> text |> from(size) |> skip_spaces()
-    end
-  end
-
   defp space?(text), do: Bridge.space(text) > 0
 
   # ----- the text -----
-
-  defp name?(name), do: name != "" and byte_size(name) <= @name and name_rest?(name)
-
-  defp name_rest?(<<c, rest::binary>>) when is_letter(c) or is_digit(c) or c in ~c"_.$ -",
-    do: name_rest?(rest)
-
-  defp name_rest?(rest), do: rest == ""
 
   defp find(text, mark, at) when at < byte_size(text) do
     case :binary.match(text, mark, scope: {at, byte_size(text) - at}) do

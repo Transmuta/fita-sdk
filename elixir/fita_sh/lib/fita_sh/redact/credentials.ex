@@ -10,18 +10,19 @@ defmodule FitaSh.Redact.Credentials do
   """
 
   alias FitaSh.Redact
-  alias FitaSh.Redact.{Names, Search}
+  alias FitaSh.Redact.{Colors, Names, Search}
 
   @doc "The text with the token of each `Bearer` and each JWT replaced by `[redacted]`."
   @spec tokens(String.t()) :: String.t()
-  def tokens(text), do: text |> bearer(&spaces/1) |> jwt()
+  def tokens(text),
+    do: text |> bearer(&spaces(&1, 0, fn text -> Search.inline_space(text) end)) |> jwt()
 
   @doc """
-  The same for a `Bearer` with another space after it (a line break, `\\u00a0`), beyond the contract. It comes after the
+  The same for a `Bearer` with a line break after it, beyond the contract. It comes after the
   fields: the `]` of what is hidden here would end the value of one.
   """
   @spec spaced_tokens(String.t()) :: String.t()
-  def spaced_tokens(text), do: bearer(text, &spaces(&1, 0))
+  def spaced_tokens(text), do: bearer(text, &spaces(&1, 0, fn text -> Search.space(text) end))
 
   defp from(text, at), do: binary_part(text, at, byte_size(text) - at)
 
@@ -35,9 +36,14 @@ defmodule FitaSh.Redact.Credentials do
   defp bearer_spans([], _text, _spaces, _past, spans), do: Enum.reverse(spans)
 
   defp bearer_spans([{at, size} | rest], text, count, past, spans) do
-    with true <- at >= past and (at == 0 or not alnum?(:binary.at(text, at - 1))),
-         spaces when spaces > 0 <- count.(from(text, at + size)),
-         start = at + size + spaces,
+    with true <-
+           at >= past and
+             (at == 0 or not alnum?(:binary.at(text, at - 1)) or Colors.before?(text, at)),
+         # the colour of a terminal may be on either side of the space
+         after_word = at + size + Colors.size(text, at + size),
+         spaces when spaces > 0 <- count.(from(text, after_word)),
+         after_space = after_word + spaces,
+         start = after_space + Colors.size(text, after_space),
          length when length >= 8 <- token(from(text, start), 0),
          false <- word?(binary_part(text, start, length), 0) do
       bearer_spans(rest, text, count, start + length, [{start, start + length} | spans])
@@ -64,7 +70,9 @@ defmodule FitaSh.Redact.Credentials do
   defp jwt_spans([], _text, _past, spans), do: Enum.reverse(spans)
 
   defp jwt_spans([{at, _size} | rest], text, past, spans) do
-    with true <- at >= past and (at == 0 or not name?(:binary.at(text, at - 1))),
+    with true <-
+           at >= past and
+             (at == 0 or not name?(:binary.at(text, at - 1)) or Colors.before?(text, at)),
          header = name(from(text, at), 0),
          <<".", payload::binary>> <- from(text, at + header),
          <<"eyJ", _more::binary>> <- payload,
@@ -88,10 +96,12 @@ defmodule FitaSh.Redact.Credentials do
   allows.
   """
   @spec params(String.t(), Redact.t()) :: String.t()
-  def params(text, policy) do
-    spans = text |> Search.matches(:equal) |> param_spans(text, policy, 0, [])
-    Search.hide(text, spans)
-  end
+  def params(text, policy), do: Search.hide(text, param_spans(text, policy))
+
+  @doc "Where each of those values is."
+  @spec param_spans(String.t(), Redact.t()) :: [{non_neg_integer(), non_neg_integer()}]
+  def param_spans(text, policy),
+    do: text |> Search.matches(:equal) |> param_spans(text, policy, 0, [])
 
   defp param_spans([], _text, _policy, _past, spans), do: Enum.reverse(spans)
 
@@ -112,8 +122,7 @@ defmodule FitaSh.Redact.Credentials do
   defp done?(<<"[redacted]", rest::binary>>), do: rest == "" or ends?(rest)
   defp done?(rest), do: quoted?(rest)
 
-  defp ends?(<<c, _rest::binary>>) when c in ~c",}])\"'&#", do: true
-  defp ends?(rest), do: Search.space(rest) > 0
+  defp ends?(<<c, _rest::binary>>), do: c in ~c",}])\"'&# \t\n\r"
 
   defp quoted?(<<?\\, rest::binary>>), do: quoted?(rest)
   defp quoted?(<<c, _rest::binary>>), do: c in ~c"\"'"
@@ -129,26 +138,19 @@ defmodule FitaSh.Redact.Credentials do
   defp separated?(text, at) do
     c = :binary.at(text, at - 1)
 
-    # a name after `\\u0085` or `\\x1c` is one too, though they end no value
-    c in ~c"?&;" or c in 0x1C..0x1F or Search.space_before(text, at) > 0 or
-      (at >= 2 and binary_part(text, at - 2, 2) == "\u0085")
+    # a name after `\\x1c` is one too, beyond the contract
+    c in ~c"?&;\n\r" or c in 0x1C..0x1F or Search.inline_space_before(text, at) > 0
   end
 
-  defp value(<<c, _rest::binary>>, n) when c in ~c"&#\"'", do: n
-
-  defp value(<<_c, rest::binary>> = text, n),
-    do: if(Search.space(text) > 0, do: n, else: value(rest, n + 1))
-
+  # an unusual space is part of the value: nobody knows which side of it the secret is on
+  defp value(<<c, _rest::binary>>, n) when c in ~c"&#\"' \t\n\r", do: n
+  defp value(<<_c, rest::binary>>, n), do: value(rest, n + 1)
   defp value(<<>>, n), do: n
 
-  defp spaces(<<c, rest::binary>>) when c in ~c" \t", do: 1 + spaces(rest)
-  defp spaces(_text), do: 0
-
-  # of any kind
-  defp spaces(text, n) do
-    case Search.space(text) do
+  defp spaces(text, n, space) do
+    case space.(text) do
       0 -> n
-      size -> spaces(from(text, size), n + size)
+      size -> spaces(from(text, size), n + size, space)
     end
   end
 

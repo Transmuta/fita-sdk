@@ -60,6 +60,68 @@ defmodule FitaSh.Bridge do
   @spec space(String.t()) :: 0..3
   defdelegate space(text), to: Redact.Search
 
+  @doc "The document of a database like MongoDB without the values in it."
+  @spec hide_document(String.t(), Redact.Document.rules()) :: String.t()
+  defdelegate hide_document(text, rules), to: Redact.Document, as: :hide
+
+  @doc "The lists of MongoDB's commands, by their name in the contract."
+  @spec mongodb_commands() :: %{String.t() => [String.t()]}
+  defdelegate mongodb_commands, to: Redact.Document, as: :commands
+
+  @doc "Is it one of MongoDB's commands, or a name its drivers give to an operation?"
+  @spec mongodb_command?(String.t()) :: boolean()
+  defdelegate mongodb_command?(word), to: Redact.Document, as: :command?
+
+  @doc "Is what is between quotes a name, and not the value of who mixed them up?"
+  @spec name?(String.t()) :: boolean()
+  defdelegate name?(name), to: Redact.Document
+
+  @doc "How many bytes the number at the start of the text has."
+  @spec number(String.t()) :: pos_integer()
+  defdelegate number(text), to: Redact.Document
+
+  @doc "How many digits the text starts with."
+  @spec digits(String.t()) :: non_neg_integer()
+  defdelegate digits(text), to: Redact.Document
+
+  @doc "How many bytes the word at the start of the text has, or 0."
+  @spec word(String.t()) :: non_neg_integer()
+  defdelegate word(text), to: Redact.Document
+
+  @doc "How many bytes the first character has."
+  @spec character(String.t()) :: 1..4
+  defdelegate character(text), to: Redact.Document
+
+  @doc "The text without the spaces it starts with, in any script."
+  @spec skip_spaces(String.t()) :: String.t()
+  defdelegate skip_spaces(text), to: Redact.Document
+
+  @doc "What the name of a query's first table is between: a quote, or anything else."
+  @spec table_quote(String.t()) :: byte() | nil
+  def table_quote(query) do
+    {{_at, quote}, _seen} = Redact.StatementShape.first_table(query, 0, %{})
+    quote
+  end
+
+  @doc "Is what is there, outside ASCII, part of a word, and not one of the `spaces` of `contract/redact.json`?"
+  @spec wide?(String.t()) :: boolean()
+  defdelegate wide?(text), to: Redact.Search
+
+  @doc "How many bytes the one of those spaces that ends at `at` has, or 0."
+  @spec space_before(String.t(), non_neg_integer()) :: 0..3
+  defdelegate space_before(text, at), to: Redact.Search, as: :inline_space_before
+
+  @doc "Is what the quote before `from` opens the backslash of an `escape '\\\\'` (`FitaSh.Redact.Statements`)?"
+  @spec escape_mark?(String.t(), non_neg_integer(), byte()) :: boolean()
+  defdelegate escape_mark?(text, from, quote), to: Redact.Statements
+
+  @doc """
+  What `read` leaves of a query, with each secret in it seen whole and written as `?`. The names are the ones the SDK
+  knows: the app's own go in the redaction, after this.
+  """
+  @spec around_secrets(String.t(), (String.t() -> String.t())) :: String.t()
+  def around_secrets(query, read), do: Redact.Secrets.around(query, %Redact{}, read, "?")
+
   @doc "The spans already in OTLP (one `resourceSpans`), through the SDK's queue."
   @spec send_spans(map()) :: :ok | :not_running
   def send_spans(resource_spans) do
