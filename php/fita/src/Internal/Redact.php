@@ -68,20 +68,9 @@ final class Redact
      * search backtrack at every letter, and 32 KB, from a single request, held the process. The second group is
      * what `Objects` already redacted, and it stays: the quoted value, or the whole `[redacted]`.
      */
-    private const PARAM = '/(?:^|[?&;]|' . StatementStart::SPACE . ')([a-z0-9_-]*+)=(?=(\\\\*+["\']|(?-i:\[redacted\])(?=[,}\])"\'\s&#]|\z))?)/i';
+    private const PARAM = '/(?:^|[?&;\r\n]|' . Objects::BLANK . ')([a-z0-9_-]*+)=(?=(\\\\*+["\']|(?-i:\[redacted\])(?=[,}\])"\' \t\r\n&#]|\z))?)/i';
+    private const TIME = '/\A\d++(?:\.\d++)?(?:ms|(?:[un]|\xC2\xB5|\xCE\xBC)?s)\z/';
     private const SECRET_WORD = '/token|key|senha|secret|password|passwd|code|signature|sig|auth/i';
-
-    /**
-     * `Bearer <token>`: 8 token characters or more. Something that is only letters, and short, is a word
-     * ("Bearer authentication failed"), and stays.
-     */
-    private const BEARER = '#(^|[^a-z0-9])(bearer[ \t]++)([a-z0-9._~+/=-]{8,}+)#i';
-
-    /**
-     * A bare JWT. What comes before it cannot be from its alphabet: without that, a repeated "eyJ" would restart
-     * the search every three letters.
-     */
-    private const JWT = '/(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]++\.eyJ[A-Za-z0-9_-]++\.[A-Za-z0-9_-]*+/';
 
     /** What the SDK itself puts in a log (besides `flag.<name>`). Not app fields: the cap does not count or cut them. */
     private const LOG_OWN = [
@@ -90,10 +79,18 @@ final class Redact
     ];
 
     /**
-     * One of these is in every text with something to hide: a space after `Bearer`, the period of a JWT, what separates
+     * One of these is in every text with something to hide: a space after `Bearer` (or the first byte of an unusual one), the period of a JWT, what separates
      * a name from its value, a digit of a document, and what `DriverText` looks for.
      */
-    private const SIGNS = " \t.:=0123456789'\"({[\n\\";
+    private const SIGNS = " \t\x0B\f\xC2\xE1\xE2\xE3\xEF.:=0123456789'\"({[\n\\";
+
+    /** What is known of a text besides what is written in it: the database is MySQL, the logger is an ORM's, and it is GORM's. */
+    private const MYSQL = 1;
+    private const QUERY = 2;
+    private const GORM = 4;
+
+    /** What MongoDB says of a document that does not pass the collection's validation: the value it had. */
+    private const CONSIDERED = ['failingDocumentId' => true, 'consideredValue' => true, 'consideredValues' => true];
 
     /** @var list<string> */
     private array $added;
@@ -255,7 +252,14 @@ final class Redact
     {
         $secret = static fn (string $name): bool => preg_match(self::SECRET_WORD, $name) === 1;
 
-        return $secret($name) && ($this->chosen($name, self::normalize($name)) ?? !self::harmless($name, self::bareValue($value), $secret));
+        if (!$secret($name)) {
+            return false;
+        }
+        $normal = self::normalize($name);
+        // how long Ecto took to read the rows, whose name has `code` in it
+        $isTime = $normal === 'decode' && preg_match(self::TIME, $value) === 1;
+
+        return $this->chosen($name, $normal) ?? !($isTime || self::harmless($name, self::bareValue($value), $secret));
     }
 
     /**
@@ -295,8 +299,12 @@ final class Redact
         return substr($value, 0, self::MAX_STRING) . '…';
     }
 
-    /** The text with the value of each parameter with a secret name redacted. */
-    private function hideParams(string $text): string
+    /**
+     * The text with the value of each parameter with a secret name redacted, or as `$cover` gives it.
+     *
+     * @param (\Closure(string): string)|null $cover
+     */
+    public function hideParams(string $text, ?\Closure $cover = null): string
     {
         $out = '';
         $start = $at = 0;
@@ -305,11 +313,13 @@ final class Redact
             if (isset($m[2]) || preg_match(self::SECRET_WORD, $m[1][0]) !== 1) {
                 continue;
             }
-            $size = strcspn($text, "&#\"' \t\n\r\v\f", $at);
-            if (!$this->isSecretParam($m[1][0], substr($text, $at, $size))) {
+            // an unusual space is part of the value: nobody knows which side of it the secret is on
+            $size = strcspn($text, "&#\"' \t\n\r", $at);
+            $value = substr($text, $at, $size);
+            if (!$this->isSecretParam($m[1][0], $value)) {
                 continue;
             }
-            $out .= substr($text, $start, $at - $start) . self::REDACTED;
+            $out .= substr($text, $start, $at - $start) . ($cover === null ? self::REDACTED : $cover($value));
             // the separator of the next one is not part of the value
             $start = $at = $at + $size;
         }
@@ -329,29 +339,55 @@ final class Redact
      */
     public function text(string $value): string
     {
+        return $this->textOf($value, 0);
+    }
+
+    /** The same for a text the rest of its item says something of: `MYSQL`, `QUERY` or both. */
+    private function textOf(string $value, int $known): string
+    {
         // most texts of an error are the names and the words of its steps, and one look is enough for them
         if (strlen($value) <= self::MAX_STRING && strpbrk($value, self::SIGNS) === false) {
             return $value;
         }
-        $out = DriverText::hide(self::cut(ClosureFile::hide($value)));
-        if (stripos($out, 'bearer') !== false) {
-            $out = preg_replace_callback(
-                self::BEARER,
-                static fn (array $m): string => preg_match('/\A[a-z]{1,19}\.?\z/i', $m[3]) === 1 ? $m[0] : $m[1] . $m[2] . self::REDACTED,
-                $out,
-            ) ?? self::REDACTED;
+        $read = static fn (string $text): string => DriverText::hide($text, ($known & self::MYSQL) !== 0, ($known & self::QUERY) !== 0, ($known & self::GORM) !== 0);
+
+        // the tokens again: what went from the middle of a text may leave one by itself
+        return $this->hideSecrets(Secrets::hideTokensAtLast($this->around(self::cut(ClosureFile::hide($value)), $read)));
+    }
+
+    /**
+     * What `$read` leaves of a text, without the secrets that have a number it would take out of the middle.
+     *
+     * @param \Closure(string): string $read
+     */
+    public function around(string $text, \Closure $read): string
+    {
+        return Secrets::around($text, $this, $read, $this->hideSecrets(...));
+    }
+
+    /** The text without the fields and the parameters with a secret name, and without the documents. */
+    private function hideSecrets(string $text): string
+    {
+        $hasField = strpbrk($text, ':=') !== false;
+        if ($hasField) {
+            $text = Objects::hide($text, $this) ?? self::REDACTED;
         }
-        if (str_contains($out, 'eyJ')) {
-            $out = preg_replace(self::JWT, '$1' . self::REDACTED, $out) ?? self::REDACTED;
+        if ($this->patterns && strpbrk($text, '0123456789') !== false) {
+            $text = Documents::hide($text, self::REDACTED) ?? self::REDACTED;
         }
-        if (strpbrk($out, ':=') !== false) {
-            $out = Objects::hide($out, $this) ?? self::REDACTED;
-        }
-        if ($this->patterns && strpbrk($out, '0123456789') !== false) {
-            $out = Documents::hide($out, self::REDACTED) ?? self::REDACTED;
+        if (str_contains($text, '=')) {
+            $text = $this->hideParams($text);
         }
 
-        return str_contains($out, '=') ? $this->hideParams($out) : $out;
+        return $hasField ? Secrets::hideWords($text, $this) : $text;
+    }
+
+    /** The names the SDK knows, without the app's own. */
+    public static function known(): self
+    {
+        static $known = null;
+
+        return $known ??= new self();
     }
 
     /**
@@ -465,7 +501,7 @@ final class Redact
     public function clean(mixed $value): mixed
     {
         $seen = [];
-        $result = $this->walk($value, 0, $seen);
+        $result = $this->walk($value, 0, $seen, 0);
 
         return $result instanceof Missing ? null : $result;
     }
@@ -479,7 +515,7 @@ final class Redact
     {
         $seen = [];
 
-        return $this->walkMap($fields, 0, $seen);
+        return $this->walkMap($fields, 0, $seen, 0);
     }
 
     /**
@@ -490,7 +526,8 @@ final class Redact
     public function cleanItem(string $type, array $data): \stdClass
     {
         $seen = [];
-        $clean = $this->walkMap($data, 0, $seen, $type === 'log');
+        $known = (MysqlErrors::isIn($data) ? self::MYSQL : 0) | ($type === 'log' && QueryLog::isLogger($data['logger'] ?? null) ? self::QUERY : 0);
+        $clean = $this->walkMap($data, 0, $seen, $known, $type === 'log');
         foreach (self::IDS[$type] ?? [] as [$path, $size]) {
             $value = $data;
             foreach ($path as $key) {
@@ -517,7 +554,7 @@ final class Redact
      *
      * @param array<int, true> $seen the objects that contain this one, to find a cycle
      */
-    private function walk(mixed $v, int $depth, array &$seen): mixed
+    private function walk(mixed $v, int $depth, array &$seen, int $known): mixed
     {
         if ($v === null || is_bool($v) || is_int($v)) {
             return $v;
@@ -526,7 +563,7 @@ final class Redact
             return is_finite($v) ? $v : (is_nan($v) ? 'NaN' : ($v > 0 ? 'Infinity' : '-Infinity'));
         }
         if (is_string($v)) {
-            return $this->text($v);
+            return $this->textOf($v, $known);
         }
         if ($v instanceof \Closure) {
             return Missing::get();
@@ -544,23 +581,23 @@ final class Redact
                     if (count($out) >= self::MAX_ITEMS) {
                         break;
                     }
-                    $clean = $this->walk($item, $depth + 1, $seen);
+                    $clean = $this->walk($item, $depth + 1, $seen, $known);
                     $out[] = $clean instanceof Missing ? null : $clean;
                 }
 
                 return $out;
             }
 
-            return $this->walkMap($v, $depth, $seen);
+            return $this->walkMap($v, $depth, $seen, $known);
         }
 
-        return is_object($v) ? $this->walkObject($v, $depth, $seen) : Missing::get();
+        return is_object($v) ? $this->walkObject($v, $depth, $seen, $known) : Missing::get();
     }
 
     /**
      * @param array<int, true> $seen
      */
-    private function walkObject(object $v, int $depth, array &$seen): mixed
+    private function walkObject(object $v, int $depth, array &$seen, int $known): mixed
     {
         $id = spl_object_id($v);
         if (isset($seen[$id])) {
@@ -574,19 +611,19 @@ final class Redact
                 return $utc->format('Y-m-d\TH:i:s.v\Z');
             }
             if ($v instanceof \BackedEnum) {
-                return $this->walk($v->value, $depth, $seen);
+                return $this->walk($v->value, $depth, $seen, $known);
             }
             if ($v instanceof \UnitEnum) {
                 return $v->name;
             }
             if ($v instanceof \Throwable) {
-                return $this->walk(Errors::plain($v), $depth, $seen);
+                return $this->walk(Errors::plain($v, $this), $depth, $seen, $known);
             }
             if ($v instanceof \JsonSerializable) {
-                return $this->walk($v->jsonSerialize(), $depth, $seen);
+                return $this->walk($v->jsonSerialize(), $depth, $seen, $known);
             }
             if ($v instanceof \Stringable) {
-                return $this->text((string) $v);
+                return $this->textOf((string) $v, $known);
             }
             if ($v instanceof \Traversable) {
                 $items = [];
@@ -597,11 +634,11 @@ final class Redact
                     $items[is_int($k) || is_string($k) ? $k : count($items)] = $item;
                 }
 
-                return $this->walk($items, $depth, $seen);
+                return $this->walk($items, $depth, $seen, $known);
             }
 
             // the public properties, as json_encode would read them
-            return $this->walkMap(get_object_vars($v), $depth, $seen);
+            return $this->walkMap(get_object_vars($v), $depth, $seen, $known);
         } catch (\Throwable) {
             return '[unreadable]';
         } finally {
@@ -612,11 +649,16 @@ final class Redact
     /**
      * @param array<array-key, mixed> $v
      * @param array<int, true> $seen
+     * @param int $known `MYSQL`, `QUERY` or both
      * @param bool $log these are the fields of a log: the ones the SDK sets do not count toward the cap, and are not cut
      */
-    private function walkMap(array $v, int $depth, array &$seen, bool $log = false): \stdClass
+    private function walkMap(array $v, int $depth, array &$seen, int $known, bool $log = false): \stdClass
     {
         $out = new \stdClass();
+        $known |= MysqlErrors::isOne($v) ? self::MYSQL : 0;
+        $isQuery = ($known & self::QUERY) !== 0 || QueryLog::hasQuery($v);
+        $areListed = $depth === 0 && QueryLog::waitsForParameters($v['message'] ?? $v['msg'] ?? null);
+        $command = CommandLog::commandOf($v);
         $count = 0;
         foreach ($v as $k => $val) {
             $key = (string) $k;
@@ -632,7 +674,19 @@ final class Redact
                 $key = '_' . $key;
                 $key = str_replace("\0", '', $key);
             }
-            $clean = $this->isSecretName($key, $val) ? self::REDACTED : $this->walk($val, $depth + 1, $seen);
+            if ($isQuery && $key === 'where' && is_string($val)) {
+                $isMysql = ($known & self::MYSQL) !== 0;
+                // a database's sentence in it is read before the statement takes the number that tells which database it is
+                $val = $this->around($val, static fn (string $text): string => DriverStatement::query(DriverText::hide($text, $isMysql)));
+            }
+            $isHidden = ((($isQuery || $areListed) && QueryLog::isBind($key)) || ($areListed && QueryLog::isListed($key, $val))) && $val !== null && !is_bool($val) && $val !== []
+                || isset(self::CONSIDERED[$key]) || $this->isSecretName($key, $val);
+            if (!$isHidden && $command !== null && $val !== null && !is_bool($val) && $val !== [] && CommandLog::isDocumentField($key)) {
+                $val = CommandLog::hideField($val, $command);
+            }
+            // only the query's own fields are read as one, and in an ORM's logger the message too
+            $its = $isQuery && QueryLog::isQueryField($key) ? $known | self::QUERY | (QueryLog::isGorm($v) ? self::GORM : 0) : $known;
+            $clean = $isHidden ? self::REDACTED : $this->walk($val, $depth + 1, $seen, $its);
             if (!$clean instanceof Missing) {
                 // the name is the app's text just as much as the value
                 $out->{$this->text($key)} = $clean;

@@ -50,7 +50,7 @@ final class LaravelTest extends TestCase
             proc_terminate($this->server);
             proc_close($this->server);
         }
-        foreach (glob($this->cache . '/{,.}*', GLOB_BRACE) ?: [] as $f) {
+        foreach ([...(glob($this->cache . '/*') ?: []), ...(glob($this->cache . '/.*') ?: [])] as $f) {
             if (is_file($f)) {
                 unlink($f);
             }
@@ -372,6 +372,18 @@ final class LaravelTest extends TestCase
         $logs = array_values(array_filter($this->logs(), static fn ($l) => str_starts_with($l['message'], 'at /orders')));
         self::assertSame([['at /orders/1', '42'], ['at /orders/2', null]], array_map(static fn ($l) => [$l['message'], $l['user_id'] ?? null], $logs), 'the user does not carry over to the next one');
         self::assertSame(['PUT /orders/{id} 202' => 2], Points::requests(array_column($this->ingest->requests('/v1/metrics'), 'body')));
+    }
+
+    public function testTheQueriesAnAppLogsGoWithoutTheirValues(): void
+    {
+        self::assertSame(200, $this->get('/queries')['status']);
+        $logs = $this->logs();
+        self::assertCount(8, $logs);
+        foreach ($logs as $log) {
+            $text = (string) json_encode($log);
+            self::assertDoesNotMatchRegularExpression('/ana@example|41771|must-not-leak/', $text);
+            self::assertStringContainsString('sqlite_master where name = ', $text, 'the query stays');
+        }
     }
 
     public function testTheErrorOfARequestCarriesItsStepsItsRouteAndNoValueOfTheRow(): void

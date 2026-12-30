@@ -166,9 +166,9 @@ final class RulesContractTest extends TestCase
         self::assertSame([$contract['max'], $contract['message_max']], [Trail::MAX, Trail::MAX_TEXT]);
         $trail = new Trail();
         for ($i = 0; $i <= $contract['max']; $i++) {
-            $trail->log(1.0, 'warn', "step\n  " . $i);
+            $trail->log(1.0, 'warn', "step\n  " . $i, new Redact());
         }
-        $trail->log(1.0, 'info', str_repeat('a', 301));
+        $trail->log(1.0, 'info', str_repeat('a', 301), new Redact());
         $crumbs = $trail->values();
         self::assertCount($contract['max'], $crumbs);
         self::assertSame(['step 2', 'warning'], [$crumbs[0]['message'] ?? null, $crumbs[0]['level'] ?? null]);

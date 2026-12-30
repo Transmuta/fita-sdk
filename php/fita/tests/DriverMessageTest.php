@@ -100,9 +100,10 @@ final class DriverMessageTest extends TestCase
         self::assertSame($prefix . $clean, DriverMessage::of($error));
         self::assertEquals(['code' => $state, 'sqlState' => $state, 'errno' => $errno] + $names, ErrorDetails::of($error));
 
-        // Laravel puts the query with its values after the driver's message
-        $query = new QueryError($error, 'insert into "users" ("email", "n") values (?, ?)', $prefix . $said . " (Connection: main, SQL: insert into \"users\" (\"email\", \"n\") values (ana@example.com, 7))");
-        self::assertSame($prefix . $clean . ' (Connection: main, Query: insert into "users" ("email", "n") values (?, ?))', DriverMessage::of($query));
+        // Laravel puts the query with its values after the driver's message. In MySQL's a name is between backticks
+        $into = strtr('insert into "users" ("email", "n") values ', str_starts_with((string) $this->dataName(), 'MySQL') ? ['"' => '`'] : []);
+        $query = new QueryError($error, $into . '(?, ?)', $prefix . $said . " (Connection: main, SQL: {$into}(ana@example.com, 7))");
+        self::assertSame($prefix . $clean . " (Connection: main, Query: {$into}(?, ?))", DriverMessage::of($query));
     }
 
     public function testNoValueLeavesInTheErrorTheLogTheStackOrTheStep(): void
@@ -147,7 +148,7 @@ final class DriverMessageTest extends TestCase
     /** The contract's Laravel statements, through what the app's own texts go through before the redaction. */
     public function testTheContractsLaravelStatements(): void
     {
-        $laravel = array_filter(self::load('driver_text.json')['statements'], static fn (array $c): bool => str_contains($c['input'], 'SQL: ') && str_starts_with($c['input'], 'SQLSTATE['));
+        $laravel = array_filter(self::load('driver_text.json')['statements'], static fn (array $c): bool => str_contains($c['input'], 'SQL: ') && str_starts_with($c['input'], 'SQLSTATE[') && !str_contains($c['input'], '[SQL: '));
         self::assertCount(2, $laravel);
         foreach ($laravel as $case) {
             self::assertSame($case['expected'], (new Redact([]))->text(DriverMessage::text($case['input'])), $case['name']);

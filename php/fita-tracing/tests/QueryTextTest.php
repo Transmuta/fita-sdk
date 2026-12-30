@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace FitaSh\Tracing\Tests;
 
+use FitaSh\Internal\MongoCommands;
 use FitaSh\Tests\Support\Contract;
+use FitaSh\Tests\Support\Growth;
 use FitaSh\Tracing\Commands;
 use FitaSh\Tracing\QueryText;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -18,7 +20,7 @@ final class QueryTextTest extends TestCase
     public function testTheContractsQueriesAndNames(): void
     {
         $contract = self::load('driver_text.json');
-        self::assertGreaterThanOrEqual(48, count($contract['queries']));
+        self::assertGreaterThanOrEqual(56, count($contract['queries']));
         self::assertGreaterThanOrEqual(4, count($contract['query_names']));
         foreach ($contract['queries'] as $case) {
             self::assertSame($case['expected'], QueryText::hide($case['input'], $case['system'] ?? '', $case['operation'] ?? ''), $case['name']);
@@ -48,8 +50,8 @@ final class QueryTextTest extends TestCase
         foreach ([
             'redis_commands' => Commands::REDIS,
             'redis_modules' => Commands::REDIS_MODULES,
-            'mongodb_commands' => Commands::ON_COLLECTION . ' ' . Commands::OTHER_MONGODB,
-            'mongodb_on_collection' => Commands::ON_COLLECTION,
+            'mongodb_commands' => MongoCommands::ON_COLLECTION . ' ' . MongoCommands::OTHERS,
+            'mongodb_on_collection' => MongoCommands::ON_COLLECTION,
         ] as $name => $own) {
             self::assertNotSame([], $contract[$name]);
             self::assertEqualsCanonicalizing($contract[$name], explode(' ', $own), $name);
@@ -68,25 +70,15 @@ final class QueryTextTest extends TestCase
     #[DataProvider('costs')]
     public function testTheCostStaysLow(array $case): void
     {
-        $text = static fn (array $pieces): string => implode('', array_map(static fn (array $p): string => str_repeat($p[0], $p[1]), $pieces));
-        $input = $text($case['input']);
-        $expected = $text($case['expected']);
-        $best = INF;
-        for ($i = 0; $i < 3; $i++) {
-            // the time of this process, and not the clock's: other tests may run beside it
-            $started = self::cpu();
-            $got = QueryText::hide($input, $case['system'] ?? '');
-            $best = min($best, self::cpu() - $started);
-            self::assertTrue($got === $expected, substr($got, 0, 200));
-        }
-        self::assertLessThan(self::load('driver_text.json')['cost_max_ms'], $best);
+        $limits = self::load('driver_text.json')['cost_growth'];
+        $hide = static fn (string $text): string => QueryText::hide($text, $case['system'] ?? '');
+        self::assertTrue(Growth::text($case['expected']) === $hide(Growth::text($case['input'])));
+        self::assertLessThanOrEqual($limits['max_ratio'], Growth::ratio($limits, $case['input'], $hide));
     }
 
-    private static function cpu(): float
+    public function testATokenInAQueryGoesWhole(): void
     {
-        $usage = getrusage();
-
-        return ($usage['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec']) * 1000 + ($usage['ru_utime.tv_usec'] + $usage['ru_stime.tv_usec']) / 1000;
+        self::assertSame('select a from t where b = Bearer [redacted] and c = ?', QueryText::hide('select a from t where b = Bearer abcd-4932-efgh and c = 1', 'postgresql'));
     }
 
     public function testWhatTheContractDoesNotSay(): void

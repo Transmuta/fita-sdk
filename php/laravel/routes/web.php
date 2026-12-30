@@ -63,6 +63,25 @@ Route::get('/orders/{id}', function (string $id) {
     return 'order ' . $id;
 });
 
+// How apps log their queries: in a listener, with the bindings in the message, in a list and in a field, and the query log.
+Route::get('/queries', function () {
+    $db = Illuminate\Support\Facades\DB::connection();
+    $db->enableQueryLog();
+    $db->listen(function (Illuminate\Database\Events\QueryExecuted $query): void {
+        Log::info($query->sql, $query->bindings);
+        Log::info($query->sql, ['bindings' => $query->bindings, 'time' => $query->time]);
+        Log::info("Query: {$query->sql} | Bindings: " . implode(', ', $query->bindings) . " | Time: {$query->time}ms");
+        Log::info($query->toRawSql());
+    });
+    $db->select("select ? as email, ? as age, 'must-not-leak' as c from sqlite_master where name = ?", ['ana@example.com', 41771, 'must-not-leak']);
+    Log::info('query log', ['queries' => $db->getQueryLog()]);
+    foreach (['json_encode', fn ($log) => var_export($log, true), fn ($log) => print_r($log, true)] as $write) {
+        Log::info('query log ' . $write($db->getQueryLog()));
+    }
+
+    return 'ok';
+});
+
 // The checkout that breaks: the calls, the steps, the job in the middle, and a failed insert with the row in its message.
 Route::get('/checkout/{id}', function (string $id) {
     Auth::setUser(new GenericUser(['id' => 42]));

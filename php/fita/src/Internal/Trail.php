@@ -26,10 +26,13 @@ final class Trail
     /**
      * A log. What a driver wrote in it is hidden first: in one line and cut, a password would lose the `@` that ends it,
      * and Postgres's lines the break that starts them, and the redaction before sending would let them through.
+     * `$logger` says when it is an ORM's query.
      */
-    public function log(float $now, string $level, string $message): void
+    public function log(float $now, string $level, string $message, Redact $policy, ?string $logger = null): void
     {
-        $this->add(['timestamp' => $now, 'category' => 'log', 'level' => self::LEVELS[$level], 'message' => self::short(DriverText::hide(Redact::cut(ClosureFile::hide($message))))]);
+        $isQuery = QueryLog::isLogger($logger);
+        $message = $policy->around(Redact::cut(ClosureFile::hide($message)), static fn (string $text): string => DriverText::hide($text, query: $isQuery));
+        $this->add(['timestamp' => $now, 'category' => 'log', 'level' => self::LEVELS[$level], 'message' => self::short($message)]);
     }
 
     /** A request the app made. `$url` is already clean (`Address`). */
@@ -54,11 +57,14 @@ final class Trail
         return $this->crumbs;
     }
 
-    /** The text without line breaks or extra spaces, up to the limit. Unicode's become plain ones, which the redaction reads. */
+    /**
+     * The text without line breaks or extra spaces, up to the limit. Unicode's stay: a plain one ends a value for the
+     * redaction, which comes later.
+     */
     private static function short(string $text): string
     {
         // no more than what can show up in the result: the message may have megabytes
-        $clean = trim((string) preg_replace('/(?:' . StatementStart::SPACE . ')++/', ' ', substr($text, 0, self::MAX_TEXT * 8)));
+        $clean = trim((string) preg_replace('/[ \t\r\n]++/', ' ', substr($text, 0, self::MAX_TEXT * 8)));
         $cut = Text::cut($clean, self::MAX_TEXT);
 
         return $cut === $clean ? $clean : Text::cut($clean, self::MAX_TEXT - 1) . '…';

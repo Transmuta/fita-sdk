@@ -25,7 +25,7 @@ final class ProcessTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (glob($this->cache . '/{,.}*', GLOB_BRACE) ?: [] as $f) {
+        foreach ([...(glob($this->cache . '/*') ?: []), ...(glob($this->cache . '/.*') ?: [])] as $f) {
             if (is_file($f)) {
                 unlink($f);
             }

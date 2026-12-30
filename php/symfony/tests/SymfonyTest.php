@@ -50,7 +50,7 @@ final class SymfonyTest extends TestCase
 
             return;
         }
-        foreach (glob($path . '/{,.}[!.,!..]*', GLOB_BRACE | GLOB_MARK) ?: [] as $f) {
+        foreach ([...(glob($path . '/[!.]*', GLOB_MARK) ?: []), ...(glob($path . '/.[!.]*', GLOB_MARK) ?: [])] as $f) {
             self::remove(rtrim($f, '/'));
         }
         @rmdir($path);

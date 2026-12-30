@@ -101,9 +101,9 @@ final class Errors
     }
 
     /** The stack as text, the way PHP writes it, but without the function arguments. */
-    public static function stackText(\Throwable $error): string
+    public static function stackText(\Throwable $error, ?Redact $policy = null): string
     {
-        $lines = [get_class($error) . ': ' . DriverMessage::of($error) . ' in ' . $error->getFile() . ':' . $error->getLine()];
+        $lines = [get_class($error) . ': ' . DriverMessage::of($error, $policy) . ' in ' . $error->getFile() . ':' . $error->getLine()];
         $i = 0;
         foreach ($error->getTrace() as $call) {
             if ($i >= self::MAX_FRAMES) {
@@ -125,10 +125,10 @@ final class Errors
      *
      * @return array<string, mixed>
      */
-    private static function one(mixed $error): array
+    private static function one(mixed $error, ?Redact $policy): array
     {
         if ($error instanceof \Throwable) {
-            $value = ['type' => self::shortName(get_class($error)), 'value' => self::message($error)];
+            $value = ['type' => self::shortName(get_class($error)), 'value' => self::message($error, $policy)];
             $class = get_class($error);
             $slash = strrpos($class, '\\');
             if ($slash !== false) {
@@ -166,13 +166,13 @@ final class Errors
     }
 
     /** The error's message or, for a group without one, those of the errors inside. */
-    private static function message(\Throwable $error): string
+    private static function message(\Throwable $error, ?Redact $policy): string
     {
-        $message = DriverMessage::of($error);
+        $message = DriverMessage::of($error, $policy);
         if ($message !== '') {
             return $message;
         }
-        $inside = array_filter(array_unique(array_map(DriverMessage::of(...), ErrorDetails::inside($error))), static fn (string $m): bool => $m !== '');
+        $inside = array_filter(array_unique(array_map(static fn (\Throwable $one): string => DriverMessage::of($one, $policy), ErrorDetails::inside($error))), static fn (string $m): bool => $m !== '');
 
         return implode('; ', array_slice($inside, 0, 3));
     }
@@ -183,12 +183,12 @@ final class Errors
      *
      * @return non-empty-list<array<string, mixed>>
      */
-    public static function exceptionValues(mixed $error): array
+    public static function exceptionValues(mixed $error, ?Redact $policy = null): array
     {
         if ($error === null) {
             return [['type' => 'Error', 'value' => self::NOTHING]];
         }
-        $chain = [self::one($error)];
+        $chain = [self::one($error, $policy)];
         $seen = $error instanceof \Throwable ? [spl_object_id($error) => true] : [];
         for ($current = $error, $depth = 1; $current instanceof \Throwable; $current = $current->getPrevious(), $depth++) {
             foreach ([...ErrorDetails::inside($current), $depth < self::MAX_CAUSES ? $current->getPrevious() : null] as $next) {
@@ -196,7 +196,7 @@ final class Errors
                     continue;
                 }
                 $seen[spl_object_id($next)] = true;
-                $chain[] = self::one($next);
+                $chain[] = self::one($next, $policy);
             }
             if ($depth >= self::MAX_CAUSES) {
                 break;
@@ -211,9 +211,9 @@ final class Errors
      *
      * @return array<string, mixed>
      */
-    public static function plain(\Throwable $error): array
+    public static function plain(\Throwable $error, Redact $policy): array
     {
-        $out = ['name' => get_class($error), 'message' => DriverMessage::of($error), 'stack' => self::stackText($error)] + ErrorDetails::own($error);
+        $out = ['name' => get_class($error), 'message' => DriverMessage::of($error, $policy), 'stack' => self::stackText($error, $policy)] + ErrorDetails::own($error);
         if ($error->getPrevious() !== null) {
             $out['cause'] = $error->getPrevious();
         }

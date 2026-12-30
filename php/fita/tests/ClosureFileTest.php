@@ -28,7 +28,7 @@ final class ClosureFileTest extends TestCase
             self::assertSame($clean, (new Redact(['patterns' => false]))->text($given));
         }
         $trail = new Trail();
-        $trail->log(1.0, 'info', 'in ' . self::SOURCE);
+        $trail->log(1.0, 'info', 'in ' . self::SOURCE, new Redact());
         self::assertSame('in laravel-serializable-closure', $trail->values()[0]['message']);
     }
 

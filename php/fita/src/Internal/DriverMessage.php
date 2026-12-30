@@ -40,35 +40,36 @@ final class DriverMessage
     /** What says that a text carries a driver's message: PDO's prefix, and the warning of the `pg_*` functions. */
     private const MARKS = ['SQLSTATE[', 'Query failed: ERROR:'];
 
-    /** The error's message as it goes to Fita. */
-    public static function of(\Throwable $error): string
+    /** The error's message as it goes to Fita. Without a policy, the secrets are those of the names the SDK knows. */
+    public static function of(\Throwable $error, ?Redact $policy = null): string
     {
-        return self::scrub($error->getMessage(), $error);
+        return self::scrub($error->getMessage(), $error, $policy);
     }
 
     /** Is there a value to take out of `$text`, the message of `$error` or a text that carries it? */
-    public static function scrub(string $text, \Throwable $error): string
+    public static function scrub(string $text, \Throwable $error, ?Redact $policy = null): string
     {
+        $policy ??= Redact::known();
         $found = false;
         for ($current = $error, $i = 0; $current !== null && $i < self::DEPTH; $current = $current->getPrevious(), $i++) {
             if ($current instanceof \PDOException || $current instanceof \mysqli_sql_exception || method_exists($current, 'getSQLState')) {
                 $raw = $current->getMessage();
                 if ($raw !== '' && str_contains($text, $raw)) {
-                    $text = str_replace($raw, self::clean($raw, $current), $text);
+                    $text = str_replace($raw, self::clean($raw, $current, $policy), $text);
                     $found = true;
                 }
             }
         }
 
         // the app wrote the driver's message in an error of its own, without the driver's as the cause
-        return $found ? $text : self::text($text);
+        return $found ? $text : self::text($text, $policy);
     }
 
     /**
      * A text of the app that carries a driver's message (`$logger->error($e->getMessage())`), without the values. Here
      * there is no error to give the query with its `?`, and the one Laravel wrote is left out whole.
      */
-    public static function text(string $text): string
+    public static function text(string $text, ?Redact $policy = null): string
     {
         foreach (self::MARKS as $mark) {
             $at = strpos($text, $mark);
@@ -85,7 +86,7 @@ final class DriverMessage
                 $said = $connection !== false ? substr($said, 0, $connection) : $said;
             }
 
-            return substr($text, 0, $at) . self::values($said) . (str_contains($where, "\n") ? '' : $where);
+            return substr($text, 0, $at) . self::values($said, $policy ?? Redact::known()) . (str_contains($where, "\n") ? '' : $where);
         }
 
         return $text;
@@ -97,45 +98,50 @@ final class DriverMessage
      * @param array<array-key, mixed> $fields
      * @return array<array-key, mixed>
      */
-    public static function fields(array $fields, int $depth = 0): array
+    public static function fields(array $fields, Redact $policy, int $depth = 0): array
     {
         foreach ($fields as $k => $v) {
             if (is_string($v)) {
-                $clean = self::text($v);
+                $clean = self::text($v, $policy);
                 if ($clean !== $v) {
                     $fields[$k] = $clean;
                 }
             } elseif (is_array($v) && $depth < self::DEPTH) {
-                $fields[$k] = self::fields($v, $depth + 1);
+                $fields[$k] = self::fields($v, $policy, $depth + 1);
             }
         }
 
         return $fields;
     }
 
-    private static function clean(string $message, \Throwable $error): string
+    private static function clean(string $message, \Throwable $error, Redact $policy): string
     {
         // Laravel's QueryException: after the driver's text comes the query with the values in place of each `?`
         $said = $error->getPrevious()?->getMessage() ?? '';
         $at = method_exists($error, 'getSql') && str_starts_with($message, $said) ? strpos($message, ', SQL: ', strlen($said)) : false;
         if ($at === false) {
-            return self::values($message);
+            return self::values($message, $policy);
         }
         // `Query`, and not Laravel's `SQL`: after that one `DriverText` hides the whole statement, because there the values
         // have no quotes around them
         $where = substr($message, strlen($said), $at - strlen($said));
         $sql = $error->getSql();
 
-        return self::values($said) . $where . ', Query: ' . (is_string($sql) ? DriverStatement::query($sql) : '') . ')';
+        $mysql = DriverText::isMysql($said);
+        $query = is_string($sql) ? $policy->around($sql, static fn (string $text): string => DriverStatement::query($text, $mysql)) : '';
+
+        return self::values($said, $policy) . $where . ', Query: ' . $query . ')';
     }
 
     /** What the driver itself wrote, without the values. */
-    private static function values(string $message): string
+    private static function values(string $message, Redact $policy): string
     {
-        foreach (self::VALUES as $pattern => $clean) {
-            $message = preg_replace($pattern, $clean, $message) ?? Redact::REDACTED;
-        }
+        return $policy->around($message, static function (string $text): string {
+            foreach (self::VALUES as $pattern => $clean) {
+                $text = preg_replace($pattern, $clean, $text) ?? Redact::REDACTED;
+            }
 
-        return DriverText::hide($message);
+            return DriverText::hide($text);
+        });
     }
 }

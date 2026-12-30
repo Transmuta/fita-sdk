@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace FitaSh\Tests;
 
 use FitaSh\Internal\DriverText;
+use FitaSh\Internal\Errors;
+use FitaSh\Internal\QueryLog;
 use FitaSh\Internal\Redact;
 use FitaSh\Internal\Trail;
 use FitaSh\Tests\Support\Contract;
 use FitaSh\Tests\Support\FakeClient;
+use FitaSh\Tests\Support\Growth;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -31,6 +34,14 @@ final class DriverTextTest extends TestCase
         }
     }
 
+    public function testEveryCaseIsRead(): void
+    {
+        $contract = self::load('driver_text.json');
+        foreach (['passwords' => 17, 'rows' => 117, 'statements' => 96, 'query_loggers' => 16, 'query_logs' => 167, 'items' => 22, 'steps' => 4, 'cost' => 40] as $kind => $least) {
+            self::assertGreaterThanOrEqual($least, count($contract[$kind]), $kind);
+        }
+    }
+
     /** @param array<string, string> $case */
     #[DataProvider('cases')]
     public function testTheContract(array $case): void
@@ -40,13 +51,45 @@ final class DriverTextTest extends TestCase
         self::assertSame($case['expected'], $policy->text($case['expected']));
     }
 
+    public function testTheLogOfAQuery(): void
+    {
+        $policy = new Redact(self::REDACT);
+        foreach (self::load('driver_text.json')['query_logs'] as $case) {
+            $log = static fn (string $text): mixed => $policy->cleanItem('log', ['message' => $text] + array_filter(['logger' => $case['logger'] ?? null]))->message;
+            self::assertSame($case['expected'], $log($case['input']), $case['name']);
+            self::assertSame($case['expected'], $log($case['expected']), $case['name']);
+        }
+    }
+
+    public function testTheLoggersOfQueries(): void
+    {
+        foreach (self::load('driver_text.json')['query_loggers'] as $name) {
+            self::assertTrue(QueryLog::isLogger($name), $name);
+            self::assertTrue(QueryLog::isLogger(strtoupper($name) . '.x'), $name);
+            self::assertTrue(QueryLog::isLogger($name . ':x'), $name);
+            self::assertFalse(QueryLog::isLogger($name . 'x'), $name);
+            self::assertFalse(QueryLog::isLogger('x.' . $name), $name);
+        }
+        self::assertFalse(QueryLog::isLogger(['ecto']));
+    }
+
+    public function testTheItems(): void
+    {
+        $policy = new Redact(self::REDACT);
+        foreach (self::load('driver_text.json')['items'] as $case) {
+            $clean = static fn (array $item): mixed => json_decode(Errors::json($policy->cleanItem($case['type'], $item)), true);
+            self::assertSame($case['expected'], $clean($case['input']), $case['name']);
+            self::assertSame($case['expected'], $clean($case['expected']), $case['name']);
+        }
+    }
+
     public function testAStepHidesBeforeItIsCut(): void
     {
         $steps = self::load('driver_text.json')['steps'];
         self::assertNotSame([], $steps);
         foreach ($steps as $case) {
             $trail = new Trail();
-            $trail->log(1.0, 'info', $case['input']);
+            $trail->log(1.0, 'info', $case['input'], new Redact());
             self::assertSame($case['expected'], $trail->values()[0]['message'], $case['name']);
         }
     }
@@ -63,26 +106,15 @@ final class DriverTextTest extends TestCase
     #[DataProvider('costs')]
     public function testItIsLinear(array $case): void
     {
-        $join = static fn (array $parts): string => implode('', array_map(static fn (array $p): string => str_repeat($p[0], $p[1]), $parts));
-        $given = $join($case['input']);
         $policy = new Redact(self::REDACT);
-        // the processor's time, and not the clock's: a busy machine does not make the search slower
-        $spent = static function (): float {
-            $use = (array) getrusage();
-
-            return $use['ru_utime.tv_sec'] * 1e3 + $use['ru_utime.tv_usec'] / 1e3;
-        };
+        $limits = self::load('driver_text.json')['cost_growth'];
         foreach (['1', '0'] as $jit) {
             $before = ini_set('pcre.jit', $jit);
-            $best = INF;
-            for ($i = 0; $i < 3; $i++) {
-                $start = $spent();
-                $got = $policy->text($given);
-                $best = min($best, $spent() - $start);
-                self::assertSame($join($case['expected']), $got);
-            }
+            $got = $policy->text(Growth::text($case['input']));
+            $ratio = Growth::ratio($limits, $case['input'], $policy->text(...));
             ini_set('pcre.jit', (string) $before);
-            self::assertLessThan(self::load('driver_text.json')['cost_max_ms'], $best);
+            self::assertSame(Growth::text($case['expected']), $got);
+            self::assertLessThanOrEqual($limits['max_ratio'], $ratio);
         }
     }
 
@@ -118,7 +150,7 @@ final class DriverTextTest extends TestCase
             "x:\n update t\tset a = 'ana'" => "x:\n update t\tset a = '[redacted]'",
             "x:\nupdate " . str_repeat('ã', 300) . " set a = 'ana'" => "x:\nupdate " . str_repeat('ã', 300) . " set a = '[redacted]'",
             "x:\nupdate " . str_repeat('ã', 301) . " set a = 'ana'" => "x:\nupdate " . str_repeat('ã', 301) . " set a = 'ana'",
-            "x:\nupdate t\nx set a = 'ana'" => "x:\nupdate t\nx set a = 'ana'",
+            "x:\nupdate t\nx y set a = 'ana'" => "x:\nupdate t\nx y set a = 'ana'",
             "x:\nINSERT  INTO t values ('ana')" => "x:\nINSERT  INTO t values ('[redacted]')",
             "x:\ninsert t values ('ana')" => "x:\ninsert t values ('ana')",
             // Laravel's, without the end of the statement
@@ -128,6 +160,8 @@ final class DriverTextTest extends TestCase
             'malformed array literal: ""' => 'malformed array literal: ""',
             'invalid input syntax for type integer: ' => 'invalid input syntax for type integer: ',
             'invalid port "' => 'invalid port "',
+            // an unusual space ends the word that is wrong, as any other
+            "SqliteError: selec\u{3000} 'ana', 7 from people - near \"selec\": syntax error" => "SqliteError: selec\u{3000} '[redacted]', [redacted] from people - near \"selec\": syntax error",
             "Duplicate entry 'ana\nof the shop" => "Duplicate entry '[redacted]",
             // up to 100 characters, and not over the line
             'http://shop:a ' . str_repeat('ã', 98) . '@db' => 'http://shop:[redacted]@db',
@@ -201,7 +235,8 @@ final class DriverTextTest extends TestCase
             ["\\nselect 7, 8 - bad", "\\nselect [redacted], [redacted] - bad"],
             ["Failed query: x = 'a''', b", "Failed query: x = '[redacted]', b"],
             ["Failed query: x = 'a''''c', b", "Failed query: x = '[redacted]', b"],
-            ["Failed query: x = 'a\\'', b", "Failed query: x = '[redacted]', b"],
+            // in standard SQL the first quote closes the value, and the second opens another one
+            ["Failed query: x = 'a\\'', b", "Failed query: x = '[redacted]"],
             ["selec 7 - near \\\"selec\\\": syntax error", "selec [redacted] - near \\\"selec\\\": syntax error"],
             ["x selec 7 - {240} near \\\"selec\\\"", "x selec [redacted] - {240} near \\\"selec\\\""],
             ["x:\nupdate ãset a = 7", null],
@@ -360,17 +395,16 @@ final class DriverTextTest extends TestCase
                 foreach (["{$s}token=abc1", "a{$s}password=abc1", "http://shop:{$s}password=@abc1", "a {$s}api_key=abc1{$s}"] as $text) {
                     self::assertStringNotContainsString('abc1', $policy->text($text), dechex($point));
                 }
-                // a step has plain spaces before the redaction
                 foreach (["Bearer{$s}abc1abc1", "{token{$s}:abc1}", "a{$s}{$s}token=abc1"] as $text) {
                     $trail = new Trail();
-                    $trail->log(1.0, 'info', $text);
+                    $trail->log(1.0, 'info', $text, new Redact());
                     self::assertStringNotContainsString('abc1', $policy->text($trail->values()[0]['message'] ?? 'abc1'));
                 }
             }
             // these are no space for a value: what comes after them is still the value
             if ($point < 0xA0) {
                 $trail = new Trail();
-                $trail->log(1.0, 'info', "token=abc1{$s}def");
+                $trail->log(1.0, 'info', "token=abc1{$s}def", new Redact());
                 self::assertSame('token=[redacted]', $policy->text("token=abc1{$s}def"));
                 self::assertSame('token=[redacted]', $policy->text($trail->values()[0]['message'] ?? ''));
             }

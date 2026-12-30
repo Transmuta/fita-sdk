@@ -29,7 +29,7 @@ trait Env
             putenv($v);
         }
         if ($this->cacheDir !== null && is_dir($this->cacheDir)) {
-            foreach (glob($this->cacheDir . '/{,.}*', GLOB_BRACE) ?: [] as $f) {
+            foreach ([...(glob($this->cacheDir . '/*') ?: []), ...(glob($this->cacheDir . '/.*') ?: [])] as $f) {
                 if (is_file($f)) {
                     unlink($f);
                 }

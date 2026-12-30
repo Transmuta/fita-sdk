@@ -9,6 +9,7 @@ use FitaSh\Internal\Flags;
 use FitaSh\Internal\Keys;
 use FitaSh\Internal\Redact;
 use FitaSh\Tests\Support\Contract;
+use FitaSh\Tests\Support\Growth;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -135,17 +136,15 @@ final class ContractTest extends TestCase
     #[DataProvider('costCases')]
     public function testRedactTextIsLinear(array $case): void
     {
-        $join = static fn (array $parts): string => implode('', array_map(static fn (array $p): string => str_repeat($p[0], $p[1]), $parts));
-        $given = $join($case['input']);
         $policy = new Redact();
+        $limits = self::load('redact.json')['cost_growth'];
         foreach (['1', '0'] as $jit) {
             $before = ini_set('pcre.jit', $jit);
-            $start = hrtime(true);
-            $got = $policy->text($given);
-            $ms = (hrtime(true) - $start) / 1e6;
+            $got = $policy->text(Growth::text($case['input']));
+            $ratio = Growth::ratio($limits, $case['input'], $policy->text(...));
             ini_set('pcre.jit', (string) $before);
-            self::assertSame($join($case['expected']), $got);
-            self::assertLessThan(self::load('redact.json')['cost_max_ms'], $ms);
+            self::assertSame(Growth::text($case['expected']), $got);
+            self::assertLessThanOrEqual($limits['max_ratio'], $ratio);
         }
     }
 

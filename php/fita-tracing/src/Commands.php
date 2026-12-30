@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace FitaSh\Tracing;
 
 /**
- * The commands of the databases that have them, in lowercase, as in `contract/driver_text.json`. A word that is in none
+ * The commands of Redis and of the databases like it, in lowercase, as in `contract/driver_text.json`. A word that is in none
  * of these lists is not a command: it is what somebody sent.
  *
  * @internal
@@ -40,18 +40,6 @@ final class Commands
     /** The Redis modules a command may be of: `JSON.SET`. */
     public const REDIS_MODULES = 'bf cf cms ft graph json tdigest topk ts vset';
 
-    /** The commands of MongoDB whose first field has the name of the collection: `{"find":"users"}`. */
-    public const ON_COLLECTION = 'aggregate collmod collstats compact count create createindexes delete distinct drop dropindexes find '
-        . 'findandmodify insert listindexes mapreduce reindex update validate';
-
-    /** Its other ones, and the names its drivers give to an operation. */
-    public const OTHER_MONGODB = 'aborttransaction authenticate buildinfo bulkwrite committransaction connectionstatus countdocuments '
-        . 'createcollection createindex createuser currentop dbstats deletemany deleteone dropcollection '
-        . 'dropdatabase dropindex endsessions estimateddocumentcount explain findone findoneanddelete '
-        . 'findoneandreplace findoneandupdate getmore getparameter hello hostinfo insertmany insertone ismaster '
-        . 'killcursors killop listcollections listdatabases ping remove renamecollection replaceone runcommand '
-        . 'rungetmore saslcontinue saslstart save serverstatus startsession updatemany updateone usersinfo watch';
-
     /** @var array<string, array<string, int>> */
     private static array $sets = [];
 
@@ -62,16 +50,6 @@ final class Commands
         return isset($parts[1])
             ? self::has(self::REDIS_MODULES, $parts[0]) && preg_match('/\A[a-z_]{1,20}\z/', $parts[1]) === 1
             : self::has(self::REDIS, $parts[0]);
-    }
-
-    public static function isMongo(string $word): bool
-    {
-        return self::isOnCollection($word) || self::has(self::OTHER_MONGODB, strtolower($word));
-    }
-
-    public static function isOnCollection(string $word): bool
-    {
-        return self::has(self::ON_COLLECTION, strtolower($word));
     }
 
     private static function has(string $list, string $word): bool

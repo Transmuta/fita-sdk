@@ -50,12 +50,13 @@ final class Recorder
         // from a field with a secret name is sent redacted, like the field itself
         $message = $this->settings->policy->scrubMessage($message, $fields);
         // a framework, or the app, logs the error's own message, with the values a database driver wrote in it
-        $message = ($fields['error'] ?? null) instanceof \Throwable ? DriverMessage::scrub($message, $fields['error']) : DriverMessage::text($message);
-        $fields = DriverMessage::fields($fields);
+        $message = ($fields['error'] ?? null) instanceof \Throwable ? DriverMessage::scrub($message, $fields['error'], $this->settings->policy) : DriverMessage::text($message, $this->settings->policy);
+        $fields = DriverMessage::fields($fields, $this->settings->policy);
         $now = $this->clock->now();
         $context = $this->scopes->context();
         if ($this->settings->breadcrumbs) {
-            $context?->trail->log($now, $level, $message);
+            $logger = $origin ?? $fields['logger'] ?? null;
+            $context?->trail->log($now, $level, $message, $this->settings->policy, is_string($logger) ? $logger : null);
         }
         ['keep' => $keep, 'dropped' => $dropped] = $this->burst->admit($now, $priority >= Settings::LEVELS['warn']);
         $this->sayDropped($dropped);
@@ -142,7 +143,7 @@ final class Recorder
         }
         // an array or object the app passed in place of the error becomes JSON: its fields are redacted first
         $structure = is_array($error) || (is_object($error) && !$error instanceof \Throwable && !$error instanceof \Stringable && !$error instanceof \Closure);
-        $values ??= Errors::exceptionValues($structure ? $this->settings->policy->clean($error) ?? 'null' : $error);
+        $values ??= Errors::exceptionValues($structure ? $this->settings->policy->clean($error) ?? 'null' : $error, $this->settings->policy);
         $last = array_key_last($values);
         $seen = $values[$last]['value'] ?? '';
         if ($this->settings->ignoreErrors->matches((string) ($values[$last]['type'] ?? ''), (string) $seen)) {
@@ -234,7 +235,7 @@ final class Recorder
             'server_name' => $this->settings->serverName,
             'exception' => ['values' => $values],
             'tags' => ['service' => $this->settings->service] + self::flagFields($scope->flags ?? []),
-            'extra' => (object) array_replace($context->fields ?? [], $details, DriverMessage::fields($fields)),
+            'extra' => (object) array_replace($context->fields ?? [], $details, DriverMessage::fields($fields, $this->settings->policy)),
             'contexts' => [
                 'runtime' => ['name' => 'php', 'version' => PHP_VERSION, 'sapi' => PHP_SAPI],
                 'os' => ['name' => PHP_OS_FAMILY],
