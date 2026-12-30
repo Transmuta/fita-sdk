@@ -2,7 +2,8 @@
 // look like a recording that weighs: it would wait for nothing, or stop for that visit.
 
 import 'dart:ffi';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, stdout;
+var _said = false;
 
 // struct timespec, of the system's C library
 final class _Time extends Struct {
@@ -25,7 +26,9 @@ double cpu() {
   try {
     final time = Struct.create<_Time>();
     if (_read(_ofThread, time.address) == 0) return time.seconds * 1000 + time.nanos / 1e6;
-  } catch (_) {
+  } catch (e) {
+    if (!_said) stdout.writeln('FITA_PACE no cpu clock: $e');
+    _said = true;
     // the system does not say
   }
   return _wall.elapsedMicroseconds / 1000;

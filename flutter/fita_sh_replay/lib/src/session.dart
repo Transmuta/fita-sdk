@@ -2,6 +2,7 @@
 // SDK's queue, and the Camera looks only when there is something to record.
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:fita_sh/bridge.dart';
@@ -68,6 +69,7 @@ class Session implements ReplayListener {
       try {
         final (:body, :ms) = await pack(chunk);
         _camera.pace.spent(other: ms);
+stdout.writeln('FITA_PACE packing cpu=$ms bytes=${body.length}');
         if (round != _round) return;
         _link.send(body);
         _camera.pace.spent(other: _sending);

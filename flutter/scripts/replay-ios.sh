@@ -31,13 +31,14 @@ xcrun simctl install "$udid" "$app"
 # For minutes after it turns on, the simulator takes every core. The recording gives way to whatever else runs, so there
 # would be no pictures: wait until a third of the Mac is free, three times in a row.
 calm=0
-for n in $(seq 1 60); do
+for n in $(seq 1 20); do
 	idle=$(top -l 2 -n 0 -s 2 | sed -nE 's/^CPU usage:.* ([0-9]+)(\.[0-9]+)?% idle.*/\1/p' | tail -1)
 	if [ "${idle:-0}" -ge 33 ]; then calm=$((calm + 1)); else calm=0; fi
 	[ "$n" = 1 ] && echo "just after the simulator turned on, ${idle:-?}% of the Mac is free"
 	[ "$calm" -ge 3 ] && break
 	sleep 2
 done
+top -l 2 -n 14 -o cpu -s 3 -stats pid,command,cpu,time | tail -15
 echo "started with ${idle:-?}% of the Mac free, after $n looks"
 out=$(mktemp)
 SIMCTL_CHILD_FITA_E2E_STEP=replay SIMCTL_CHILD_FITA_E2E_KEY=fita_br_pub_test1234567890 \
@@ -56,6 +57,7 @@ fi
 xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
 wait "$launched" 2>/dev/null || true
 tr -d '\r' <"$out" | sed -n 's/^FITA_E2E //p'
+tr -d '\r' <"$out" | grep FITA_PACE | sed 's/^/pace: /' | head -1500 || true
 if ! grep -q '^FITA_E2E_END ok' <(tr -d '\r' <"$out"); then
 	echo "the recording did not end with ok; what the app wrote:" >&2
 	tr -d '\r' <"$out" | tail -60 >&2

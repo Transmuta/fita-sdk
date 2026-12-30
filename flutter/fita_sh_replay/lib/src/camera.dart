@@ -3,6 +3,7 @@
 // and the JSON and the gzip of a chunk, on an isolate of their own (README.md, "What it costs").
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
@@ -46,7 +47,7 @@ class Camera {
 
   /// How often.
   final Pace pace;
-  late final Averages _averages = Averages(want, onSpent: (ms) => pace.spent(other: ms));
+  late final Averages _averages = Averages(want, onSpent: (ms) { pace.spent(other: ms); stdout.writeln('FITA_PACE average other=$ms'); });
   late final Reader _reader = Reader(_averages);
   late final Fingers _fingers = Fingers(now: _now, down: _down, tapped: _tapped);
   final _clock = Stopwatch()..start();
@@ -111,6 +112,7 @@ class Camera {
     if (wait < _settle) wait = _settle;
     final owed = pace.owed;
     if (wait < owed) wait = owed;
+stdout.writeln('FITA_PACE now=${_now()} wait=${wait.inMilliseconds} owed=${owed.inMilliseconds} turn=$_turn');
     _timer = Timer(wait, () {
       _timer = null;
       _isDue = true;
@@ -128,6 +130,8 @@ class Camera {
   void _take() {
     _isDue = false;
     final now = _now();
+stdout.writeln('FITA_PACE take now=$now on=${_recorder.isOn(now)} paused=${pace.isPaused} turn=$_turn');
+    final wall = Stopwatch()..start();
     if (_isAway) return;
     if (!_recorder.isOn(now) || pace.isPaused) {
       _next = _clock.elapsed + pace.interval;
@@ -148,6 +152,7 @@ class Camera {
       final blocks = drawingOf(scene.blocks, scale);
       final pieces = _pixelsOf(view, scene.blocks, scale);
       final onMain = cpu() - from;
+stdout.writeln('FITA_PACE read cpu=$onMain wall=${wall.elapsedMicroseconds / 1000} blocks=${blocks.length} pieces=${pieces.length}');
       _next = _clock.elapsed + pace.interval;
       if (pieces.isEmpty && !_recorder.isBlank && listEquals(blocks, _last)) return pace.took(onMain, 0);
       _last = blocks;
@@ -210,22 +215,26 @@ class Camera {
       }
       // with the engine's wait for its turn: rather too much than too little
       if (shown.isNotEmpty) pace.spent(other: copying.elapsedMicroseconds / 1000);
+stdout.writeln('FITA_PACE copying other=${copying.elapsedMilliseconds} pieces=${shown.length}');
       if (_isClosed || turn != _turn) return;
       final asking = cpu();
       final answer = _device.draw(width, height, blocks, pieces, always: _recorder.isBlank);
       pace.spent(onMain: cpu() - asking);
+stdout.writeln('FITA_PACE asking cpu=${cpu() - asking}');
       final drawn = await answer;
       _failed = 0;
       isCounted = true;
       pace
         ..device(isCalm: drawn.isCalm, isHot: drawn.isHot)
         ..took(onMain, drawn.workMs);
+stdout.writeln('FITA_PACE drawn now=${_now()} work=${drawn.workMs} file=${drawn.picture != null} same=${turn == _turn}');
       final picture = drawn.picture;
       if (_isClosed || turn != _turn) return;
       if (picture != null) {
         final keeping = cpu();
         _recorder.frame(picture, size.width.round(), size.height.round(), at);
         pace.spent(onMain: cpu() - keeping);
+stdout.writeln('FITA_PACE keeping cpu=${cpu() - keeping}');
       }
       if (pace.isOver) whenTooMuch();
     } catch (_) {
