@@ -33,9 +33,24 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._command_log import command_of, hide_document_field, is_document_field
 from ._details import plain_error
-from ._driver_text import REDACTED, SPACES, hide_driver_text
+from ._driver_text import hide_driver_text, hide_passwords
+from ._objects import REDACTED, SPACE, Cover, bare_value, hide_objects
+from ._query_log import (
+    NOTHING_KNOWN,
+    Known,
+    has_query,
+    hide_piece,
+    is_bind,
+    is_gorm,
+    is_listed,
+    is_query_field,
+    known_of,
+    waits_for_parameters,
+)
 from ._text import error_text, safe_str
+from ._tokens import hide_tokens
 
 # The names of credentials, which count anywhere in the field name (``accesstoken``).
 _CREDENTIALS = (
@@ -85,34 +100,13 @@ _DIGIT_RUN = re.compile(r"(^|[^0-9A-Za-z])([0-9](?:[ ./-]?[0-9]){10,18})(?![0-9A
 # in `_hide_params`. With the word inside the expression, a URL with "key" repeated and no equals sign made
 # the search backtrack at every letter: 32 KB, from a single request, stopped the process for 4 seconds.
 # Before the name, any space of Python's counts too.
-_PARAM = re.compile(rf"(?:^|[?&;\s{SPACES}])([a-z0-9_-]*)=", re.IGNORECASE)
+_PARAM = re.compile(rf"(?:^|[?&;\s{SPACE}])([a-z0-9_-]*)=", re.IGNORECASE)
+_TIME = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:ms|[uµμn]?s)")
 _SECRET_WORD = re.compile(r"token|key|senha|secret|password|passwd|code|signature|sig|auth", re.IGNORECASE)
-_PARAM_VALUE = re.compile(rf"[^&#{SPACES}\"']*")
+# an unusual space is part of the value: nobody knows which side of it the secret is on
+_PARAM_VALUE = re.compile(r"[^&# \t\n\r\"']*")
 # what the object search has already redacted: the quoted value, or the whole `[redacted]`
-_PARAM_DONE = re.compile(rf"""\\*["']|\[redacted\](?=[,}}\])"'{SPACES}&#]|\Z)""")
-# `Bearer <token>`: 8 or more token characters. Something short with only letters is a word ("Bearer
-# authentication failed"), and stays.
-_BEARER = re.compile(r"(^|[^a-z0-9])(bearer[ \t]+)([a-z0-9._~+/=-]{8,})", re.IGNORECASE)
-_WORD = re.compile(r"[a-z]{1,19}\.?", re.IGNORECASE)
-# A JWT on its own. What comes before it cannot be from its alphabet: otherwise, a repeated "eyJ" would
-# restart the search every three letters.
-_JWT = re.compile(r"(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
-
-# The object inside a text, by the `objects_about` rule of the contract: the name, what closes it (the quote,
-# with the backslashes of a JSON inside another, or the `]` of print_r), and the separator, which does not
-# count when followed by another one (`Token::create`, `token == x`). With `(?<!…)`, the search only starts at
-# the beginning of a name, and never backtracks.
-_NAMED = re.compile(
-    r"""(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)(?:(\\*["'])|(\]))?[ ]*(=>|:|=(?!>))(?![:=])([ ]*)(?=(\\*["'])?)"""
-)
-# what opens, what closes and the quote, inside which brackets do not count. The `(?<!…)` reads each run of
-# backslashes only once
-_NESTED = re.compile(r"""([{\[])|([}\]])|(?<!\\)\\*["']""")
-# how far the unquoted value goes: after `[name] =>`, the rest of the line; with a quoted name or a colon with
-# no space after it, also up to a space; in the others, up to the `)`
-_REST_OF_LINE = re.compile(r"[^\r\n]*")
-_ONE_WORD = re.compile(r"[^,}\] \r\n]*")
-_ONE_ITEM = re.compile(r"[^,}\])\r\n]*")
+_PARAM_DONE = re.compile(r"""\\*["']|\[redacted\](?=[,}\])"' \t\n\r&#]|\Z)""")
 
 
 def _normalize(name: str) -> str:
@@ -205,8 +199,13 @@ def make_policy(option: object = None) -> Policy:
     def is_secret_param(name: str, value: str) -> bool:
         if not _is_secret_param(name):
             return False
-        choice = chosen(name, _normalize(name))
-        return choice if choice is not None else not _harmless(name, _bare_value(value), _is_secret_param)
+        n = _normalize(name)
+        choice = chosen(name, n)
+        if choice is not None:
+            return choice
+        # Ecto's time to read the rows, whose name has `code` in it
+        is_time = n == "decode" and _TIME.fullmatch(value) is not None
+        return not (is_time or _harmless(name, bare_value(value), _is_secret_param))
 
     return Policy(
         is_secret_name=is_secret_name,
@@ -273,23 +272,7 @@ def _document(match: re.Match[str]) -> str:
     return before + REDACTED if secret else match.group(0)
 
 
-def _bearer(match: re.Match[str]) -> str:
-    return match.group(0) if _WORD.fullmatch(match.group(3)) else match.group(1) + match.group(2) + REDACTED
-
-
-_BARE_NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
-
-
-def _bare_value(text: str) -> object:
-    """What a value written without quotes is: a boolean, a number, or the text itself. What comes after it in a
-    sentence or closes the object (``500,``, ``500}``) is not part of it."""
-    value = text.rstrip(",;)}]")
-    if value.lower() in ("true", "false"):
-        return value.lower() == "true"
-    return float(value) if _BARE_NUMBER.fullmatch(value) else text
-
-
-def _hide_params(text: str, policy: Policy) -> str:
+def _hide_params(text: str, policy: Policy, cover: Cover | None = None) -> str:
     """The text with the value of every parameter that has a secret's name hidden."""
     out: list[str] = []
     start = position = 0
@@ -305,111 +288,182 @@ def _hide_params(text: str, policy: Policy) -> str:
         end = value.end() if value else position
         if not policy.is_secret_param(name, text[position:end]):
             continue
-        out += (text[start:position], REDACTED)
+        out += (text[start:position], cover(text[position:end]) if cover else REDACTED)
         # the separator of the next one is not part of the value
         start = position = end
     return "".join((*out, text[start:])) if out else text
 
 
-def _end_of_quoted(text: str, start: int, mark: str) -> int:
-    """The end of the quoted text that starts at ``start``: after the same quote preceded by the same
-    backslashes, or -1 if it never comes (the text was cut)."""
-    position = start
-    while (found := text.find(mark[-1], position)) >= 0:
-        slashes = found
-        while slashes > position and text[slashes - 1] == "\\":
-            slashes -= 1
-        if found - slashes == len(mark) - 1:
-            return found + 1
-        position = found + 1
-    return -1
+# ----- the secrets, before what reads the text as a statement -----
+
+# It stands for a character of a secret: a letter for whoever reads the text, and one that no text has
+_FILL = "\ufdd0"
+_FILLED = re.compile(f"{_FILL}+")
+# what a quote, a bracket, a comma or a space says of the text around it stays
+_PIECE = re.compile(rf"""[^{SPACE}\r\n"'`\\$()[\]{{}}<>,;|*%?]+""")
+_NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+# what is between quotes or brackets is all of it the secret's; with none, a word may be the statement's
+_CLOSED = re.compile(r"""\\*["'\[{]""")
+
+# `api_key: 8S-4932-…` and `token = 8S-4932-…`: with a space there, the value may be prose or a column
+# The name may be between the quotes of a column.
+_SPACED = re.compile(rf"""(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)["`\]]?[{SPACE}]*(?:!=|<>|[:=])[{SPACE}]*""")
+_SPACED_VALUE = re.compile(rf"""[^{SPACE}\r\n"'`\\$()[\]{{}}<>,;|*%?:=@&#]+""")
+# a number in it that isn't the end of a name (`t1.token`): in a statement, it is hidden
+_LOOSE_NUMBER = re.compile(r"\A[0-9]|[^A-Za-z0-9_.][0-9]")
+_LETTER = re.compile(r"[A-Za-z]")
+# from this size on, a word with letters and digits isn't prose; before a `(`, it is the name of a function
+_MIN_SECRET = 16
 
 
-def _end_of_nested(text: str, start: int) -> int:
-    """The end of the list or object that opens at ``start``, or -1 if it does not close."""
-    depth = 0
-    position = start
-    while position >= 0 and (found := _NESTED.search(text, position)):
-        position = found.end()
-        if found.group(1):
-            depth += 1
-        elif found.group(2):
-            depth -= 1
-            if depth == 0:
-                return position
-        else:
-            position = _end_of_quoted(text, position, found.group())
-    return -1
+def _fill(value: str) -> str:
+    if _NUMBER.fullmatch(value):
+        return value
+    is_whole = _CLOSED.match(value) is not None
+
+    def cover(match: re.Match[str]) -> str:
+        piece = match.group()
+        hides = (is_whole and piece != "redacted") or _DIGIT.search(piece)
+        return _FILL * len(piece) if hides else piece
+
+    return _PIECE.sub(cover, value)
 
 
-def hide_objects(text: str, is_secret_name: Callable[..., bool]) -> str:
-    """The text without the values of the hidden-name fields of an object that became text: a JSON, a ``repr``,
-    another language's dump. In a single pass, which skips what it has already hidden."""
+def _is_secret_word(value: str, following: str) -> bool:
+    return (
+        len(value) >= _MIN_SECRET
+        and following != "("
+        and _DIGIT.search(value) is not None
+        and _LETTER.search(value) is not None
+    )
+
+
+def _is_read(value: str, _following: str) -> bool:
+    return not _NUMBER.fullmatch(value) and _LOOSE_NUMBER.search(value) is not None
+
+
+def _hide_spaced(text: str, policy: Policy, is_one: Callable[[str, str], bool], cover: Cover) -> str:
+    """The text with the values ``is_one`` accepts, among those of a secret's name and one word, covered."""
     out: list[str] = []
     last = position = 0
-    while found := _NAMED.search(text, position):
+    while found := _SPACED.search(text, position):
+        # the value may be the next name
         position = found.end()
-        name, closing, bracket, separator, spaces, mark = found.groups()
-        start = found.start()
-        before = text[start - 1] if start else ""
-        if bracket:
-            if before != "[" or separator != "=>":
-                continue
-        elif closing and before != closing[-1]:
+        value = _SPACED_VALUE.match(text, position)
+        if not value or not is_one(value.group(), text[value.end() : value.end() + 1]):
             continue
-        glued = separator == ":" and not spaces and not text.startswith("//", position)
-        # with none of these, it is prose: "the token: expired yesterday"
-        if not (
-            closing
-            or bracket
-            or mark
-            or glued
-            or (before and before in "{[(,")
-            or (before == " " and start > 1 and text[start - 2] in "{[(,")
-        ):
+        if not policy.is_secret_name(found.group(1)):
             continue
-        if not is_secret_name(name):
-            continue
-        if mark:
-            end = _end_of_quoted(text, position + len(mark), mark)
-            hidden = mark + REDACTED + (mark if end >= 0 else "")
-        elif text.startswith(("{", "["), position):
-            end = _end_of_nested(text, position)
-            hidden = REDACTED
-        else:
-            stop = _REST_OF_LINE if bracket else _ONE_WORD if closing or glued else _ONE_ITEM
-            value = stop.match(text, position)
-            # trailing spaces are not part of the value: `Login { Senha = s3 }`
-            end = position + len(value.group().rstrip(" ")) if value else position
-            hidden = REDACTED
-            if end == position or not is_secret_name(name, _bare_value(text[position:end])):
-                continue
-        out += (text[last:position], hidden)
-        # what does not close (text that was cut) is hidden to the end
-        last = position = end if end >= 0 else len(text)
+        out += (text[last:position], cover(value.group()))
+        last = position = value.end()
     return "".join((*out, text[last:])) if out else text
 
 
-def redact_text(value: str, policy: Policy) -> str:
-    """The text without what a driver wrote in it (the password of an address, the row), without credentials
-    (``Bearer``, the JWT, an object's field and a parameter with a secret's name) and without cards, CPF and CNPJ
-    when ``patterns`` is on. Order matters: a document replaced in the middle of a JWT would break it apart, and in
-    ``authorization=Bearer abc`` the field and the parameter only go up to the space."""
-    out = value[:MAX_STRING] + "…" if len(value) > MAX_STRING else value
-    out = hide_driver_text(out)
-    if "earer" in out or "EARER" in out.upper():
-        out = _BEARER.sub(_bearer, out)
-    if "eyJ" in out:
-        out = _JWT.sub(lambda m: m.group(1) + REDACTED, out)
-    if ":" in out or "=" in out:
-        out = hide_objects(out, policy.is_secret_name)
+def _may_have_name(text: str) -> bool:
+    return ":" in text or "=" in text or "<>" in text
+
+
+def _fill_secrets(text: str, policy: Policy) -> str:
+    """The text with every secret that has a number in it filled, so that nothing sees the number."""
+    if not _may_have_name(text):
+        return text
+    out = _hide_params(hide_objects(text, policy.is_secret_name, _fill), policy, _fill)
+    return _hide_spaced(out, policy, _is_read, lambda value: _FILL * len(value))
+
+
+def around_secrets(text: str, policy: Policy, read: Callable[[str], str], mark: str = REDACTED) -> str:
+    """What ``read`` leaves of a text, with each secret in it seen whole. ``read`` hides the values of a statement, and
+    takes a number out of the middle of a secret (``token=8S-4932-joRp…``): what is left would no longer be known as
+    one. In a span's query the mark is ``?``, and what else the redaction hides comes after."""
+    whole = hide_tokens(text)
+    if "://" in whole:
+        whole = hide_passwords(whole)
+    out = read(whole)
+    if out == whole:
+        return out
+    filled = _fill_secrets(whole, policy)
+    if filled == whole:
+        return out
+    hidden = read(filled)
+    return _FILLED.sub(mark, _hide_secrets(hidden, policy) if mark == REDACTED else hidden)
+
+
+def _hide_secrets(text: str, policy: Policy) -> str:
+    """The secrets of a text, by the name of the field or of the parameter, and the documents."""
+    named = _may_have_name(text)
+    out = hide_objects(text, policy.is_secret_name) if named else text
     if policy.patterns and _DIGIT.search(out):
         out = _DIGIT_RUN.sub(_document, out)
-    return _hide_params(out, policy) if "=" in out else out
+    if "=" in out:
+        out = _hide_params(out, policy)
+    return _hide_spaced(out, policy, _is_secret_word, lambda _: REDACTED) if named else out
+
+
+def redact_text(value: str, policy: Policy, known: Known = NOTHING_KNOWN) -> str:
+    """The text without credentials (``Bearer`` and the JWT, always; the field and the parameter with a secret's name),
+    without what a driver wrote in it (the password of an address, the row), and without cards, CPF and CNPJ when
+    ``patterns`` is on. Order matters: a document or a number replaced in the middle of a token would break it apart,
+    and in ``authorization=Bearer abc`` the field and the parameter only go up to the space."""
+    text = value[:MAX_STRING] + "…" if len(value) > MAX_STRING else value
+    return _hide_secrets(around_secrets(text, policy, lambda it: hide_driver_text(it, known)), policy)
+
+
+# what MongoDB says of a document that does not pass the collection's validation: the value it had
+_CONSIDERED = frozenset({"failingDocumentId", "consideredValue", "consideredValues"})
+_MYSQL_CLASS = re.compile(r"my_?sql|mariadb", re.IGNORECASE)
+_MYSQL_CODE = re.compile(r"ER_[A-Z]")
+# how a stack names the file of a driver
+_MYSQL_FILE = re.compile(r"[\\/](?:mysql2?|mariadb|pymysql|MySQLdb|aiomysql|asyncmy)[\\/]")
+
+
+def _is_empty(value: object) -> bool:
+    return value is None or isinstance(value, bool) or (isinstance(value, (list, tuple, set, frozenset)) and not value)
+
+
+def _is_mysql_error(error: Mapping[str, object]) -> bool:
+    """The error of a MySQL or MariaDB driver: its number with its state, its code, or its class."""
+
+    def has(name: str) -> object:
+        value = error.get(name)
+        return error.get(f"error.{name}") if value is None else value
+
+    code = has("code")
+    if isinstance(code, str) and _MYSQL_CODE.match(code):
+        return True
+    if type(has("errno")) is int and isinstance(has("sqlState"), str):
+        return True
+    stack = error.get("stack")
+    return any(
+        isinstance(text, str) and _MYSQL_CLASS.search(text) for text in map(error.get, ("name", "type", "module"))
+    ) or (isinstance(stack, str) and _MYSQL_FILE.search(stack) is not None)
+
+
+def _is_mysql_item(data: object) -> bool:
+    """Whether the item is about an error of MySQL or MariaDB. What the app wrote beside it repeats the statement."""
+
+    def is_one(value: object) -> bool:
+        return isinstance(value, Mapping) and _is_mysql_error(value)
+
+    if any(is_one(value) for value in (data, *(_dig(data, (name,)) for name in ("error", "err", "extra")))):
+        return True
+    chain = _dig(data, ("exception", "values"))
+    for value in chain[:MAX_ITEMS] if isinstance(chain, list) else ():
+        if is_one(value):
+            return True
+        frames = _dig(value, ("stacktrace", "frames"))
+        for frame in frames[-MAX_ITEMS:] if isinstance(frames, list) else ():
+            names = (_dig(frame, ("filename",)), _dig(frame, ("module",)))
+            if any(isinstance(name, str) and _MYSQL_CLASS.search(name) for name in names):
+                return True
+    return False
 
 
 # what disappears instead of becoming text: a function, for example, says nothing in a log
 _MISSING: Any = object()
+
+
+def _first_of(fields: Mapping[str, object], *names: str) -> object:
+    return next((fields[name] for name in names if fields.get(name) is not None), None)
 
 
 class _Cleaner:
@@ -419,7 +473,7 @@ class _Cleaner:
         self._policy = policy
         self._open: set[int] = set()
 
-    def clean(self, v: object, depth: int) -> Any:
+    def clean(self, v: object, depth: int, known: Known) -> Any:
         """The redacted copy of a value. What raises when read becomes ``[unreadable]``, and nothing else does."""
         try:
             if v is None or isinstance(v, bool):
@@ -431,7 +485,7 @@ class _Cleaner:
                 # infinity and NaN do not exist in JSON
                 return number if math.isfinite(number) else str(number)
             if isinstance(v, str):
-                return self._text(str(v))
+                return self._text(str(v), known)
             if callable(v) and not isinstance(v, (Mapping, list, tuple, set, frozenset)):
                 return _MISSING
             if depth >= MAX_DEPTH:
@@ -442,24 +496,24 @@ class _Cleaner:
             return "[unreadable]"
         self._open.add(id(v))
         try:
-            return self._object(v, depth)
+            return self._object(v, depth, known)
         except Exception:
             return "[unreadable]"
         finally:
             self._open.discard(id(v))
 
-    def fields(self, log: Mapping[Any, Any]) -> dict[str, Any]:
+    def fields(self, log: Mapping[Any, Any], known: Known) -> dict[str, Any]:
         """The fields of a log, which already comes within the limit."""
-        return self._pairs(log.items(), 0)
+        return self._pairs(log.items(), 0, known)
 
     def _name(self, name: str) -> str:
         """The name is the app's text as much as the value is. A plain word has nothing to look for."""
         return name if name.isidentifier() and name.isalpha() and len(name) <= _SHORT_NAME else self._text(name)
 
-    def _text(self, value: str) -> str:
-        return redact_text(value, self._policy)
+    def _text(self, value: str, known: Known = NOTHING_KNOWN) -> str:
+        return redact_text(value, self._policy, known)
 
-    def _object(self, v: object, depth: int) -> Any:
+    def _object(self, v: object, depth: int, known: Known) -> Any:
         if isinstance(v, (bytes, bytearray, memoryview)):
             return f"[{len(v)} bytes]"
         if isinstance(v, _dt.datetime):
@@ -469,9 +523,9 @@ class _Cleaner:
         if isinstance(v, (_dt.date, _dt.time)):
             return v.isoformat()
         if isinstance(v, enum.Enum):
-            return self.clean(v.value, depth)
+            return self.clean(v.value, depth, known)
         if isinstance(v, BaseException):
-            return self._pairs(plain_error(v).items(), depth)
+            return self._pairs(plain_error(v).items(), depth, known)
         if isinstance(v, (list, tuple, set, frozenset)):
             # copied before redacting: redaction takes time, and another thread of the app may change the collection
             items = list(itertools.islice(v, MAX_ITEMS))
@@ -480,28 +534,59 @@ class _Cleaner:
             for i, name in enumerate(names[: len(items)]):
                 if self._policy.is_secret_name(name, items[i]):
                     items[i] = REDACTED
-            cleaned = [self.clean(item, depth + 1) for item in items]
+            cleaned = [self.clean(item, depth + 1, known) for item in items]
             return [None if item is _MISSING else item for item in cleaned]
         if isinstance(v, Mapping):
-            return self._pairs(list(itertools.islice(v.items(), MAX_KEYS)), depth)
+            return self._pairs(list(itertools.islice(v.items(), MAX_KEYS)), depth, known)
         if dataclasses.is_dataclass(v):
-            return self._pairs([(f.name, getattr(v, f.name)) for f in dataclasses.fields(v)[:MAX_KEYS]], depth)
-        return self._text(safe_str(v))
+            pairs = [(f.name, getattr(v, f.name)) for f in dataclasses.fields(v)[:MAX_KEYS]]
+            return self._pairs(pairs, depth, known)
+        return self._text(safe_str(v), known)
 
-    def _pairs(self, pairs: Iterable[tuple[object, object]], depth: int) -> dict[str, Any]:
+    def _pairs(self, pairs: Iterable[tuple[object, object]], depth: int, known: Known) -> dict[str, Any]:
+        named = [(name if isinstance(name, str) else safe_str(name), value) for name, value in pairs]
+        fields = dict(named)
+        inside = known._replace(mysql=True) if not known.mysql and _is_mysql_error(fields) else known
+        query = known.query or has_query(fields)
+        # Laravel's log has the query as its message, and the parameters as fields
+        listed = depth == 0 and waits_for_parameters(_first_of(fields, "message", "msg"))
+        its = inside._replace(query=True, gorm=inside.gorm or is_gorm(fields)) if query else inside
+        # a database's sentence in it is read before the piece takes the number that tells which database it is
+        aside = inside._replace(query=False)
+
+        def read_piece(text: str) -> str:
+            return hide_piece(hide_driver_text(text, aside))
+
+        command = "" if known.command else None
+        command = command_of(fields) or command
         out: dict[str, Any] = {}
-        for name, value in pairs:
-            key = name if isinstance(name, str) else safe_str(name)
-            clean = REDACTED if self._policy.is_secret_name(key, value) else self.clean(value, depth + 1)
+        for key, value in named:
+            if command is not None and is_document_field(key) and not _is_empty(value):
+                value = hide_document_field(value, command)
+            if (
+                key in _CONSIDERED
+                or ((query or listed) and is_bind(key) and not _is_empty(value))
+                or (listed and is_listed(key, value) and not _is_empty(value))
+                or self._policy.is_secret_name(key, value)
+            ):
+                clean: Any = REDACTED
+            elif query and is_query_field(key):
+                # only the query's own fields are read as one, and in an ORM's logger the message too
+                clean = self.clean(value, depth + 1, its)
+            elif query and key == "where" and isinstance(value, str):
+                clean = self.clean(around_secrets(value, self._policy, read_piece), depth + 1, inside)
+            else:
+                clean = self.clean(value, depth + 1, inside)
             if clean is not _MISSING:
                 out[self._name(key)] = clean
         return out
 
 
-def redact(value: object, policy: Policy) -> Any:
+def redact(value: object, policy: Policy, known: Known = NOTHING_KNOWN) -> Any:
     """A copy of the value that can become JSON, already without what cannot leave. Never raises: what cannot
-    be read (a ``__str__`` that raises, a cycle, an odd type) becomes text or disappears."""
-    clean = _Cleaner(policy).clean(value, 0)
+    be read (a ``__str__`` that raises, a cycle, an odd type) becomes text or disappears. ``known`` is what the item
+    says of its texts: that the logger is an ORM's, or that the database is MySQL."""
+    clean = _Cleaner(policy).clean(value, 0, known)
     return None if clean is _MISSING else clean
 
 
@@ -559,12 +644,22 @@ def _dig(value: object, path: tuple[str, ...]) -> object:
     return value
 
 
+def _known_of(kind: object, data: object) -> Known:
+    """What the item says of its texts. An app's object that raises when read says nothing."""
+    try:
+        known = known_of(_dig(data, ("logger",))) if kind == "log" else NOTHING_KNOWN
+        return known._replace(mysql=True) if _is_mysql_item(data) else known
+    except Exception:
+        return NOTHING_KNOWN
+
+
 def redact_item(kind: object, data: object, policy: Policy) -> Any:
     """The data of an item (``kind``: "log", "error", "event"…) redacted, with the SDK's ids untouched."""
+    known = _known_of(kind, data)
     if kind == "log" and isinstance(data, Mapping) and len(data) > MAX_KEYS:
-        clean: Any = _Cleaner(policy).fields(_within_ceiling(data))
+        clean: Any = _Cleaner(policy).fields(_within_ceiling(data), known)
     else:
-        clean = redact(data, policy)
+        clean = redact(data, policy, known)
     for path, shape in _IDS.get(kind, ()) if isinstance(kind, str) else ():
         value = _dig(data, path)
         if not (isinstance(value, str) and shape.fullmatch(value)):

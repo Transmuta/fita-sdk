@@ -382,7 +382,7 @@ class Client:
         data = {**(around.fields if around is not None else {}), **_named(fields)}
         text = hide_in_message(message_text(message, c.policy), data, c.policy)
         if around is not None and c.breadcrumbs:
-            around.trail.log(level, text)
+            around.trail.log(level, text, origin)
         if self._burst is not None:
             keep, dropped = self._burst.admit(time.monotonic(), LEVELS[level] >= LEVELS["warn"])
             self._say_dropped(dropped)
@@ -469,7 +469,7 @@ class Client:
         }
         if c.release:
             event["release"] = c.release
-        crumbs = context.trail.values() if context is not None and c.breadcrumbs else []
+        crumbs = context.trail.values(c.policy) if context is not None and c.breadcrumbs else []
         if crumbs:
             event["breadcrumbs"] = {"values": crumbs}
         if transaction:

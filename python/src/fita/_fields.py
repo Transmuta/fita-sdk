@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from ._driver_text import REDACTED
+from ._objects import REDACTED
 from ._redact import Policy
 
 # What structlog puts in the event that is not an app field: the formatted stack (with source code, which

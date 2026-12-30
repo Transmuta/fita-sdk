@@ -14,16 +14,42 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
+from functools import partial
 from typing import NamedTuple
 
-REDACTED = "[redacted]"
-# The spaces, for a character class: the same ones in every language. Python's `\s` doesn't have `\ufeff`, which would
-# hide a name from the search, and has `\x85` and `\x1c`, which would end a value too early.
-SPACES = r" \t\n\r\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+from ._command_log import command_edits, elixir_edits
+from ._edits import blank_hidden, hide_any, keep_both
+from ._objects import REDACTED, end_of_value
+from ._query_log import (
+    NOTHING_KNOWN,
+    AfterSentence,
+    IsAfter,
+    Known,
+    hide_each_statement,
+    hide_opening,
+    hide_query_fields,
+    hide_query_log,
+    hide_row,
+)
+from ._statement import (
+    A_SPACE,
+    FIRST_WORD,
+    IN_VALUE,
+    NAME,
+    SAID,
+    SHORT,
+    SPACES,
+    Seeker,
+    Statements,
+    Values,
+    blank_words,
+    closes,
+    find,
+)
 
 # The lines Postgres adds to its message, in the languages of the server Fita's customers use
 _ADDED = "DETAIL|DETALHE|DETALLE|CONTEXT|CONTEXTO|QUERY|CONSULTA|STATEMENT|COMANDO|SENTENCIA"
-_PIECE = "(?:LINE|LINHA|L[IÍ]NEA) [0-9]{1,9}"
+_PIECE = r"(?:LINE|LINHA|L[IÍ]NEA) (?:[0-9]{1,9}|\[redacted\])"
 
 # ----- the error of a driver -----
 
@@ -56,31 +82,6 @@ def _hide(text: str, following: _Next) -> str:
     return "".join((*out, text[done:])) if out else text
 
 
-class _Seeker:
-    """The search of one text, which only goes forward: a mark already found further on, or that is in no other
-    place, isn't looked for again. Without this, a text with the same beginning thousands of times would be read to
-    the end each time."""
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-        self._found: dict[str | re.Pattern[str], int] = {}
-
-    def __call__(self, mark: str | re.Pattern[str], start: int) -> int:
-        """Where ``mark`` is from ``start`` on, or the end of the text."""
-        at = self._found.get(mark, -1)
-        if at < start:
-            at = self._text.find(mark, start) if isinstance(mark, str) else _find(mark, self._text, start)
-            if at < 0:
-                at = len(self._text)
-            self._found[mark] = at
-        return at
-
-
-def _find(pattern: re.Pattern[str], text: str, start: int) -> int:
-    found = pattern.search(text, start)
-    return found.start() if found else len(text)
-
-
 # what ends an address in a text
 _OUTSIDE = re.compile(rf"""[{SPACES}"'`<>]""")
 _USER_END = re.compile(rf"""[{SPACES}"'`<>/?#@:]""")
@@ -90,10 +91,10 @@ _PORT = re.compile(rf"""[0-9]*(?=\Z|[/?#,;)\]}}{SPACES}"'`<>])""")
 _WITH_SPACES = re.compile(r"""[^\n"'`<>@]{1,100}(?=@)""")
 
 
-def _hide_passwords(text: str) -> str:
+def hide_passwords(text: str) -> str:
     """``scheme://user:password@host``: the password, which may have ``/``, ``:`` and ``@`` in it when the app didn't
     encode it."""
-    seek = _Seeker(text)
+    seek = Seeker(text)
     at = end = 0
 
     def following(start: int) -> tuple[int, int] | None:
@@ -101,7 +102,7 @@ def _hide_passwords(text: str) -> str:
         at = max(at, start)
         while (found := text.find("://", at)) >= 0:
             at = found + 3
-            colon = _find(_USER_END, text, at)
+            colon = find(_USER_END, text, at)
             # `[::1]` is a host, and what comes after a host is its port
             if not text.startswith(":", colon) or text[at] == "[":
                 continue
@@ -109,7 +110,7 @@ def _hide_passwords(text: str) -> str:
             if _PORT.match(text, value):
                 continue
             if end < value:
-                end = _find(_OUTSIDE, text, value)
+                end = find(_OUTSIDE, text, value)
             last = seek("@", value)
             if last >= end:
                 if spaced := _WITH_SPACES.match(text, value):
@@ -118,7 +119,7 @@ def _hide_passwords(text: str) -> str:
                 # no `@` until the end of the address: no other one starts in it with a password
                 at = end
                 continue
-            while text.startswith("@", more := _find(_HOST_END, text, last + 1)):
+            while text.startswith("@", more := find(_HOST_END, text, last + 1)):
                 last = more
             at = last
             if last > value:
@@ -129,10 +130,10 @@ def _hide_passwords(text: str) -> str:
 
 
 # Where the value that starts at a position ends, or -1 when it isn't one
-_End = Callable[[str, int, _Seeker], int]
+_End = Callable[[str, int, Seeker], int]
 
 
-def _line_end(start: int, seek: _Seeker) -> int:
+def _line_end(start: int, seek: Seeker) -> int:
     """Where the line of ``start`` ends. In a ``repr``, the line break is written as ``\\n``."""
     return min(seek("\n", start), seek("\\n", start))
 
@@ -140,7 +141,7 @@ def _line_end(start: int, seek: _Seeker) -> int:
 def _to_last(mark: str) -> _End:
     """The value goes up to the last ``mark`` of its line, or to the end of the text: it may have a line break."""
 
-    def end(text: str, start: int, seek: _Seeker) -> int:
+    def end(text: str, start: int, seek: Seeker) -> int:
         at = text.rfind(mark, start, _line_end(start, seek))
         return at if at >= 0 else len(text)
 
@@ -150,23 +151,19 @@ def _to_last(mark: str) -> _End:
 def _up_to(*marks: str) -> _End:
     """The value goes up to the first of ``marks``. Without one, it isn't a value."""
 
-    def end(text: str, start: int, seek: _Seeker) -> int:
+    def end(text: str, start: int, seek: Seeker) -> int:
         at = min(seek(mark, start) for mark in marks)
         return at if at < len(text) else -1
 
     return end
 
 
-# how long what may be a word or a name is, at most
-_SHORT = 300
-
-
 def _unless(kept: re.Pattern[str], end: _End) -> _End:
     """The same as ``end``, unless what is there is no value: a word of SQL, the name of a column."""
 
-    def other(text: str, start: int, seek: _Seeker) -> int:
+    def other(text: str, start: int, seek: Seeker) -> int:
         to = end(text, start, seek)
-        return -1 if to - start <= _SHORT and kept.fullmatch(text, start, to) else to
+        return -1 if to - start <= SHORT and kept.fullmatch(text, start, to) else to
 
     return other
 
@@ -179,13 +176,12 @@ _ROW_END = re.compile(r"""\)\.?(?=\Z|[\n"'\\\]])""")
 # the quote that closes a piece of the query: the value can have quotes of its own
 _NEAR_END = re.compile(rf""""(?=\Z|[{SPACES}\\),.:;'\]}}])""")
 _WORD = re.compile(r"""[A-Za-z_]+|[^A-Za-z0-9_'"]+""")
-_NAME = re.compile(r"[A-Za-z0-9_.$ -]+")
 _NOT_NAME = re.compile(r"[^A-Za-z0-9_.$ -]")
 _REPEATED = "' for key"
 _LAST_REPEATED = _to_last(_REPEATED)
 
 
-def _key(text: str, start: int, seek: _Seeker) -> int:
+def _key(text: str, start: int, seek: Seeker) -> int:
     """In any language of the server: ``Key (email)=(ana@example.com) already exists.``"""
     # only what is near: from the start of the text, each one would read it all again
     before = text[max(0, start - _COLUMNS) : start - 3]
@@ -196,12 +192,12 @@ def _key(text: str, start: int, seek: _Seeker) -> int:
     return end if end >= 0 else _LAST_PARENTHESIS(text, start, seek)
 
 
-def _repeated(text: str, start: int, seek: _Seeker) -> int:
+def _repeated(text: str, start: int, seek: Seeker) -> int:
     end = _LAST_REPEATED(text, start, seek)
     return end if end < len(text) else seek(_REPEATED, start)
 
 
-def _unless_named(text: str, start: int, seek: _Seeker) -> int:
+def _unless_named(text: str, start: int, seek: Seeker) -> int:
     """The rest of the line, unless what is there, with no quotes around it, is a name and nothing else."""
     if text.startswith(("'", '"', "\\"), start):
         return -1
@@ -229,25 +225,102 @@ class _Sentence(NamedTuple):
     within: int = _BETWEEN
 
 
-def _last_of_text(text: str, start: int, _seek: _Seeker) -> int:
-    at = text.rfind(")", start)
-    return at if at >= 0 else len(text)
+def _to_last_of_text(mark: str) -> _End:
+    """The value goes up to the last ``mark`` of the text."""
+
+    def end(text: str, start: int, _seek: Seeker) -> int:
+        at = text.rfind(mark, start)
+        return at if at >= 0 else len(text)
+
+    return end
 
 
+_LAST_PARENTHESIS_OF_TEXT = _to_last_of_text(")")
+_LAST_BRACKET = _to_last_of_text("]")
 _LAST_QUOTE = _to_last('"')
 _LAST_SINGLE = _to_last("'")
 _LAST_BRACE = _to_last("}")
 
 
-def _to_reason(text: str, start: int, seek: _Seeker) -> int:
-    """Up to the last `` (`` of the line, which starts the reason. A ``\\n`` written out is the value's."""
-    at = text.rfind(" (", start, seek("\n", start))
+def _parameters(text: str, start: int, seek: Seeker) -> int:
+    """SQLAlchemy writes them as a ``repr``, whose ``\\n`` is a value's and doesn't end the line."""
+    at = text.rfind("]", start, seek("\n", start))
     return at if at >= 0 else len(text)
+
+
+# Python's words for a text that is not an address
+_NO_ADDRESS = " does not appear to be an IPv4 or IPv6 "
+_QUOTED = re.compile(r"(?:\A|[^\w])b?(['\"])", re.ASCII)
+
+
+def _to_reason(text: str, start: int, seek: Seeker) -> int:
+    """Up to the last `` (`` of the line, which starts the reason. A ``\\n`` written out is the value's."""
+    line = seek("\n", start)
+    # the reason that repeats the value
+    at = text.rfind(_NO_ADDRESS, start, line)
+    if at < 0:
+        at = text.rfind(" (", start, line)
+    return at if at >= 0 else len(text)
+
+
+_END_MARK = "], CommandType='"
+# EF Core hid the values itself
+_NO_VALUES = re.compile(r"(?:@?\w{1,100}='\?'(?: \([^()]{0,100}\))*(?:, )?){1,300}\]", re.ASCII)
+
+
+def _to_command_type(text: str, start: int, seek: Seeker) -> int:
+    """The last end mark of the line, because a value may have one, or the first one further on. With none the text was
+    cut, and it goes to the end, unless there is no value: ``@p='?'``."""
+    following = seek(_END_MARK, start)
+    if following < len(text):
+        return max(following, text.rfind(_END_MARK, start, seek("\n", start)))
+    return -1 if _NO_VALUES.match(text, start) else len(text)
+
+
+_FORMATS = (" into binary format for ", " into text format for ")
+
+
+def _to_format(text: str, start: int, seek: Seeker) -> int:
+    """The last `` into text format for `` of the line."""
+    end = seek("\n", start)
+    if min(seek(mark, start) for mark in _FORMATS) >= end:
+        return -1
+    return max(text.rfind(mark, start, end) for mark in _FORMATS)
+
+
+def _to_sort(_text: str, start: int, seek: Seeker) -> int:
+    return min(seek("\nSort: ", start), seek("\\nSort: ", start), seek(" planner returned error", start))
+
+
+def _to_knex_uid(text: str, start: int, seek: Seeker) -> int:
+    """The bracket right before what only knex writes next."""
+    uid = seek("__knexQueryUid", start)
+    # with none between the two, looking back for each one would read the text again
+    return text.rfind("]", start, uid) if uid < len(text) and seek("]", start) < uid else -1
+
+
+def _mixed(text: str, start: int, seek: Seeker) -> int:
+    """A piece of the statement with a value in it, in a database that says nothing after the quote."""
+    to = seek(_NEAR_END, start)
+    return to if seek("'", start) < to else -1
+
+
+# what Postgres expected to find in a JSON
+_EXPECTED = (
+    "end of input",
+    'array element or "]"',
+    '"," or "]"',
+    '":"',
+    "JSON value",
+    "string",
+    'string or "}"',
+    '"," or "}"',
+)
 
 
 def _missing(what: str) -> _Sentence:
     """``column "…" does not exist``: a name stays, and the value of who mixed up the quotes doesn't."""
-    return _Sentence(f"{what} ", _unless(_NAME, _up_to('" does not exist', '\\" does not exist')), quote='"')
+    return _Sentence(f"{what} ", _unless(NAME, _up_to('" does not exist', '\\" does not exist')), quote='"')
 
 
 # The sentences of the databases, by what all of them have. Most texts have none of that, and cost nothing else
@@ -257,7 +330,7 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
         "(",
         (
             _Sentence(")=(", _key),
-            _Sentence("Failing row contains (", lambda text, start, _seek: _find(_ROW_END, text, start)),
+            _Sentence("Failing row contains (", lambda text, start, _seek: find(_ROW_END, text, start)),
         ),
     ),
     (
@@ -271,7 +344,7 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
             _Sentence("value ", _up_to('" is out of range', '\\" is out of range'), quote='"'),
             _Sentence(
                 " at or near ",
-                _unless(_WORD, lambda text, start, _seek: _find(_NEAR_END, text, start + 1)),
+                _unless(_WORD, lambda text, start, _seek: find(_NEAR_END, text, start + 1)),
                 quote='"',
             ),
             _missing("column"),
@@ -311,7 +384,7 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
             _Sentence("\\nparams: ", lambda text, _start, _seek: len(text)),
         ),
     ),
-    ("[", (_Sentence("[parameters: ", _to_last("]")),)),
+    ("[parameters: ", (_Sentence("[parameters: ", _parameters),)),
     # Go, about an address it could not read
     (
         '"',
@@ -335,7 +408,13 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
         (_Sentence(" started at position ", lambda _text, start, seek: seek(". Expected ", start), " in SQL "),),
     ),
     # Laravel writes the values in the statement with no quotes: the whole of it goes
-    ("(", (_Sentence(" (Connection: ", _last_of_text, ", SQL: "), _Sentence(" (SQL: ", _last_of_text))),
+    (
+        "(",
+        (
+            _Sentence(" (Connection: ", _LAST_PARENTHESIS_OF_TEXT, ", SQL: "),
+            _Sentence(" (SQL: ", _LAST_PARENTHESIS_OF_TEXT),
+        ),
+    ),
     (
         '"',
         (
@@ -348,7 +427,7 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
             _Sentence("time zone ", _up_to('" not recognized', '\\" not recognized'), quote='"'),
             # more of SQLite
             _Sentence(
-                "no such column: ", _unless(_NAME, _up_to('" - should this be', '\\" - should this be')), quote='"'
+                "no such column: ", _unless(NAME, _up_to('" - should this be', '\\" - should this be')), quote='"'
             ),
         ),
     ),
@@ -362,8 +441,8 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
             _Sentence(" can't be set to the value of ", _LAST_SINGLE, quote="'"),
             # as a `repr` writes it: more than the contract asks, and so is the second end of the next one
             _Sentence(" can\\'t be set to the value of ", _LAST_SINGLE, quote="'"),
-            _Sentence("Unknown column ", _unless(_NAME, _up_to("' in '", "\\' in \\'")), quote="'"),
-            _Sentence("Unknown database ", _unless(_NAME, _LAST_SINGLE), quote="'"),
+            _Sentence("Unknown column ", _unless(NAME, _up_to("' in '", "\\' in \\'")), quote="'"),
+            _Sentence("Unknown database ", _unless(NAME, _LAST_SINGLE), quote="'"),
             # more of MongoDB
             _Sentence("Failed to parse ", _up_to("' in $convert"), " ", "'"),
             _Sentence("Error parsing date string ", _up_to("'; "), quote="'"),
@@ -402,6 +481,43 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
         ),
     ),
     ("Command # ", (_Sentence("Command # ", _up_to(") of pipeline caused error"), " ("),)),
+    # a number that does not fit, with the expression around it, in MySQL
+    ("'", (_Sentence(" value is out of range in ", _LAST_SINGLE, quote="'"),)),
+    # what Postgres says of a JSON, without the label of its line
+    (
+        '"',
+        (
+            _Sentence("Token ", _up_to('" is invalid', '\\" is invalid'), quote='"'),
+            *(_Sentence(f"Expected {what}, but found ", _LAST_QUOTE, quote='"') for what in _EXPECTED),
+        ),
+    ),
+    ("JSON data, line ", (_Sentence("JSON data, line ", lambda _text, start, seek: _line_end(start, seek), ": "),)),
+    # asyncpg, which refuses a parameter before it goes to the database, and cuts it
+    ("for query argument $", (_Sentence("invalid input for query argument $", _to_reason, ": "),)),
+    # pgx, which writes any value of Go there
+    ("unable to encode ", (_Sentence("unable to encode ", _to_format),)),
+    ("'", (_Sentence("invalid UUID ", _LAST_SINGLE, quote="'"),)),
+    ('"', (_Sentence("invalid UUID ", _LAST_QUOTE, quote='"'), _Sentence("near ", _mixed, quote='"'))),
+    # MongoDB, the query it could not run
+    ("error processing query: ", (_Sentence("error processing query: ", _to_sort, "Tree: ", within=_CODE),)),
+    (
+        "[",
+        (
+            # Hibernate's parameters, and what it read
+            _Sentence("binding parameter ", _LAST_BRACKET, "- ["),
+            _Sentence("extracted value ", _LAST_BRACKET, "-> ["),
+            _Sentence("extracted value ", _LAST_BRACKET, "- ["),
+            # EF Core's
+            _Sentence("[Parameters=[", _to_command_type),
+            # TypeORM's and Drizzle's, when the query is in a text of its own
+            _Sentence("-- PARAMETERS: [", _to_last("]")),
+            _Sentence("-- params: [", _to_last("]")),
+            # knex's
+            _Sentence("bindings: [", _to_knex_uid),
+            _Sentence('bindings":[', _to_knex_uid),
+            _Sentence('bindings\\":[', _to_knex_uid),
+        ),
+    ),
     # Prisma: the object of the call, with the values in it, up to the blank line
     (
         "` invocation",
@@ -410,33 +526,19 @@ _SENTENCES: tuple[tuple[str, tuple[_Sentence, ...]], ...] = (
             _Sentence("` invocation", lambda _text, start, seek: seek("\\n\\n", start), "{\\n", within=_CODE),
         ),
     ),
-    # MongoDB repeats the filter of a query it could not plan: more than the contract asks
-    (
-        "error processing query: ns=",
-        (
-            _Sentence(
-                "error processing query: ns=",
-                lambda _text, start, seek: min(seek("\nSort: ", start), seek("\\nSort: ", start)),
-                "Tree: ",
-            ),
-        ),
-    ),
-    # asyncpg, which refuses a parameter before it goes to the database: more than the contract asks
-    ("for query argument $", (_Sentence("for query argument $", _to_reason, ": "),)),
-    ("invalid UUID ", (_Sentence("invalid UUID ", _up_to("': ", "\\': "), quote="'"),)),
-    ("invalid UUID ", (_Sentence("invalid UUID ", _up_to('": ', '\\": '), quote='"'),)),
 )
 
 
-def _hide_sentence(text: str, sentence: _Sentence) -> str:
+def _hide_sentence(text: str, sentence: _Sentence, limit: int) -> str:
+    """The values after one sentence, where it starts before ``limit``."""
     opening, end, then, quote, within = sentence
-    seek = _Seeker(text)
+    seek = Seeker(text)
     at = 0
 
     def following(start: int) -> tuple[int, int] | None:
         nonlocal at
         at = max(at, start)
-        while (found := text.find(opening, at)) >= 0:
+        while 0 <= (found := text.find(opening, at)) < limit:
             at = value = found + len(opening)
             if then:
                 value = seek(then, at) + len(then)
@@ -464,7 +566,7 @@ _HIDDEN_ALREADY = re.compile(r"(?:\)=\(|contains \()\[redacted\]")
 
 
 def _hide_lines(text: str) -> str:
-    seek = _Seeker(text)
+    seek = Seeker(text)
 
     def following(start: int) -> tuple[int, int] | None:
         while found := _LINE.search(text, start):
@@ -472,136 +574,61 @@ def _hide_lines(text: str) -> str:
             # the sentence stays when its value is already gone: it says the constraint's columns
             end = min(_line_end(start, seek), start + 2 * _COLUMNS)
             if not text.startswith(REDACTED, start) and not _HIDDEN_ALREADY.search(text, start, end):
-                return start, _find(_AFTER_LINE, text, start)
+                return start, find(_AFTER_LINE, text, start)
         return None
 
     return _hide(text, following)
 
 
-# ----- the statement -----
-
-# a space, or one written out, as in a `repr`
-_SPACE = f"[{SPACES}]"
-_ANY = rf"(?:{_SPACE}|\\[nrt])"
-_GAP = _ANY + "{1,20}"
-_MAYBE = _ANY + "{0,20}"
-# `"public"."full name"`, users, `shop`.`users`, [users]
-_NOT_SPACE = _SPACE.replace("[", "[^", 1)
-_TABLE = (
-    r'(?:"[^"\n]{1,100}"|`[^`\n]{1,100}`|\[[^\]\n]{1,100}\]|' + _NOT_SPACE.replace("[^", '[^"`(\\[', 1) + "){1,300}"
-)
-_ALIAS = rf"(?:{_GAP}(?:as{_GAP})?\w{{1,60}})?"
-
-# The beginning of a statement. The first word is not enough: "select a plan" and "update the app" are not one
-_STATEMENT = re.compile(
-    _MAYBE
-    + "(?:"
-    + "|".join(
-        (
-            rf"(?:insert(?:{_GAP}\w{{1,20}}){{0,3}}|replace){_GAP}into{_GAP}{_TABLE}{_MAYBE}"
-            r"(?:\(|(?:as|values|select|with|default|set|overriding)\b)",
-            rf"merge{_GAP}into{_GAP}{_TABLE}{_ALIAS}{_GAP}using\b",
-            rf"delete{_GAP}from{_GAP}{_TABLE}{_ALIAS}{_GAP}(?:where|using|order|limit|returning)\b",
-            rf"with{_GAP}(?:recursive{_GAP})?{_TABLE}{_MAYBE}(?:\([^()]{{1,1000}}\){_MAYBE})?as{_MAYBE}"
-            rf"(?:(?:not{_GAP})?materialized{_MAYBE})?\(",
-            rf"call{_GAP}[\w.]{{1,300}}\(",
-            rf"(?:create|alter){_GAP}(?:user|role){_GAP}[^\n]{{1,300}}?(?:password|identified)\b",
-            rf"(select)(?={_ANY})",
-        )
-    )
-    + ")",
-    re.IGNORECASE | re.ASCII,
-)
-# An assignment, and the `update` that has one
-_ASSIGNMENT = rf"set{_GAP}{_NOT_SPACE.replace('[^', '[^=', 1)}{{1,300}}{_MAYBE}="
-_SET = re.compile(_ASSIGNMENT, re.IGNORECASE | re.ASCII)
-_UPDATE = re.compile(rf"{_MAYBE}update{_GAP}[^\n]{{1,300}}?{_GAP}{_ASSIGNMENT}", re.IGNORECASE | re.ASCII)
-# What a `select` starts with when it reads from no table: a literal, a function or an operation
-_SELECTED = re.compile(
-    _GAP
-    + "(?:"
-    + "|".join(
-        (
-            r"""\\?['"$]""",
-            rf"""\({_MAYBE}(?:['"\d(]|select\b)""",
-            rf"""\d[\w.]{{0,300}}(?:{_MAYBE}(?:[,)]|::)|{_GAP}(?:as\b|[-+*/%]{_GAP}['"\d]))""",
-            rf"[\w.]{{1,300}}(?:{_MAYBE}(?:[,(=<>|]|!=|::)|{_GAP}[+*/%~]{_GAP})",
-        )
-    )
-    + ")",
-    re.IGNORECASE | re.ASCII,
-)
-_FROM = re.compile(rf"""{_ANY}from{_GAP}["`\[(\\A-Za-z_\u0080-\U0010ffff]""", re.IGNORECASE | re.ASCII)
-_FIRST_WORD = re.compile(
-    rf"(?:insert|replace|merge|update|delete|with|call|create|alter|select)(?={_ANY})", re.IGNORECASE | re.ASCII
+# what MongoDB puts in `errInfo` when a document does not pass the collection's validation
+_CONSIDERED = re.compile(
+    rf"""(?:failingDocumentId|consideredValues?)(?:\\*["'])?[{SPACES}]{{0,20}}(?:=>|[:=])[{SPACES}]{{0,20}}"""
 )
 
-_LETTER = r"A-Za-z0-9_\u0080-\U0010ffff"
-# what a quote is part of the value before: `'O'Brien'`, which nobody escaped
-_IN_VALUE = re.compile(f"[{_LETTER}]")
-_VALUE_STOP = re.compile(r"['\\]")
-# With the exponent and its sign, except in a hexadecimal
-_DIGITS = r"(?:0[xX][A-Za-z0-9_.]*|\.?[0-9](?:[A-Za-z0-9_.]*[eE][+-][0-9]+|[A-Za-z0-9_.]*))"
-_NUMBER = re.compile(_DIGITS)
-_TAG = rf"\$(?:[A-Za-z_\u0080-\U0010ffff][{_LETTER}]*)?\$"
-_WORDS = rf"[A-Za-z_$@#\u0080-\U0010ffff][{_LETTER}$@#]*(?:\.[0-9][A-Za-z0-9_]*)?"
-# The pieces of a statement: what opens a value, a placeholder, a number, and the words, whose digits stay
-_STATEMENT_PIECE = re.compile(rf"""['"\[\]]|\\[nrt]|{_TAG}|[$?:][0-9]+|#?{_DIGITS}|{_WORDS}""")
+
+def _hide_considered(text: str, limit: int) -> str:
+    def following(start: int) -> tuple[int, int] | None:
+        while (found := _CONSIDERED.search(text, start)) and found.end() <= limit:
+            start = found.end()
+            end = end_of_value(text, start)
+            if end > start:
+                return start, end
+        return None
+
+    return _hide(text, following)
 
 
-def is_name(text: str, start: int, end: int) -> bool:
-    """Whether what is between double quotes is a name, and not the value of who mixed up the quotes."""
-    return end - start <= _SHORT and _NAME.fullmatch(text, start, end) is not None
+def _hide_not_address(text: str, rest: int) -> str:
+    """Python's ``'ana' does not appear to be an IPv4 or IPv6 interface``, where the value comes before the sentence."""
+    at = 0
+
+    def following(start: int) -> tuple[int, int] | None:
+        nonlocal at
+        while (found := text.find(_NO_ADDRESS, at)) >= 0:
+            line = max(start, at, text.rfind("\n", at, found) + 1)
+            at = found + len(_NO_ADDRESS)
+            # asyncpg's, whose sentence has the value twice
+            if text.find("invalid input for query argument $", line, found) >= 0:
+                continue
+            opening = found
+            while opening > line and "0" <= text[opening - 1] <= "9":
+                opening -= 1
+            if opening < found:
+                return opening, found
+            # the first quote of the line that opens a value: this one may have others inside
+            base = max(0, line - 1)
+            for quote in _QUOTED.finditer(text[base:found]):
+                opening = base + quote.end()
+                if rest > 0 and opening > len(text) - rest:
+                    break
+                if quote.group(1) == text[found - 1] and opening < found - 1:
+                    return opening, found - 1
+        return None
+
+    return _hide(text, following)
 
 
-def closes(text: str, at: int) -> bool:
-    """Whether the quote at ``at`` closes the value."""
-    return _IN_VALUE.match(text, at + 1) is None
-
-
-def number_end(text: str, at: int) -> int:
-    """The end of the number at ``at`` (``1.5``, ``0xFF``, ``1e-5``), or ``at`` when there is none."""
-    found = _NUMBER.match(text, at)
-    return found.end() if found else at
-
-
-class _Statements:
-    """Where the statements of one text start."""
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-        self._table = self._set = -1
-
-    def __call__(self, at: int, before: int | None = None) -> bool:
-        """Whether one starts at ``at``. The table of a ``select`` comes ``before`` what follows the statement."""
-        found = _STATEMENT.match(self._text, at)
-        if not found:
-            # with no assignment further on, there is no reason to read what follows each `update`
-            if self._set < at:
-                self._set = _find(_SET, self._text, at)
-            return self._set < len(self._text) and _UPDATE.match(self._text, at) is not None
-        if not found.group(1):
-            return True
-        start = found.end()
-        if _SELECTED.match(self._text, start):
-            return True
-        if self._table < start:
-            self._table = _find(_FROM, self._text, start)
-        return self._table < (len(self._text) if before is None else before)
-
-
-def _value_end(text: str, start: int) -> int:
-    """The end of a value between single quotes: ``''`` and ``\\'`` are part of it."""
-    at = _find(_VALUE_STOP, text, start)
-    while at < len(text):
-        if text[at] == "\\" or text.startswith("'", at + 1):
-            at += 2
-        elif closes(text, at):
-            return at
-        else:
-            at += 1
-        at = _find(_VALUE_STOP, text, at)
-    return len(text)
+# ----- the statement a library repeats -----
 
 
 def _last_bracket(text: str, start: int) -> int:
@@ -616,84 +643,6 @@ def _last_bracket(text: str, start: int) -> int:
     return len(text) if at < 0 or hidden else at
 
 
-class _Values:
-    """The text with the values of its statements hidden, one after the other."""
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-        self._out: list[str] = []
-        self._done = 0
-
-    def _cover(self, start: int, end: int) -> None:
-        self._out += (self._text[self._done : start], REDACTED)
-        self._done = end
-
-    def _quoted(self, opening: int, unclosed: Callable[[int], int]) -> int:
-        """Hides the value of the quote at ``opening``, and says what comes after it."""
-        text = self._text
-        quote = text[opening]
-        start = opening + 1
-        if quote == "'":
-            end = _value_end(text, start)
-        else:
-            end = text.find('\\"' if text.endswith("\\", 0, opening) else '"', start)
-            if end < 0:
-                end = len(text)
-        if end == len(text):
-            # the quote that ends a `repr`, with nothing after it
-            if not _IN_VALUE.search(text, start):
-                return end
-            end = unclosed(start)
-        if end > start and (quote == "'" or not is_name(text, start, end)):
-            self._cover(start, end)
-        if text.startswith('\\"', end):
-            end += 1
-        return end + 1 if text.startswith(quote, end) else end
-
-    def _tagged(self, opening: int, tag: str, unclosed: Callable[[int], int]) -> int:
-        """The same for ``$tag$…$tag$``, with the marks."""
-        start = opening + len(tag)
-        close = self._text.find(tag, start)
-        end = unclosed(start) if close < 0 else close + len(tag)
-        self._cover(opening, end)
-        return end
-
-    def hide(self, start: int, to: int, unclosed: Callable[[int], int] | None = None, bracket: bool = False) -> int:
-        """Hides the values from ``start`` to ``to``, or to the bracket that closes, and says where it stopped.
-        ``unclosed`` says where a value that never closes ends."""
-        text = self._text
-        never = unclosed or (lambda _start: len(text))
-        depth = 1
-        at = start
-        while (found := _STATEMENT_PIECE.search(text, at)) and found.start() < to:
-            opening, at = found.span()
-            piece = found.group()
-            first = piece[0]
-            if first in ".0123456789":
-                self._cover(opening, at)
-            elif first == "[":
-                depth += 1
-            elif first == "]":
-                depth -= 1
-                if bracket and depth == 0:
-                    return at
-            elif first in "'\"":
-                at = self._quoted(opening, never)
-            elif first == "$" and len(piece) > 1 and piece[-1] == "$":
-                at = self._tagged(opening, piece, never)
-            elif first == ":":
-                # `a[1:3]`, and not the placeholder `:1`
-                if opening > start and _IN_VALUE.match(text, opening - 1):
-                    at = number_end(text, opening + 1)
-                    self._cover(opening + 1, at)
-            elif first == "#" and piece[1:2] and piece[1] in ".0123456789":
-                self._cover(opening + 1, at)
-        return max(to, self._done)
-
-    def text(self) -> str:
-        return "".join(self._out) + self._text[self._done :] if self._out else self._text
-
-
 # What comes before a statement, and what may come after it: SQLAlchemy, Drizzle, MyBatis and Ruby's sqlite3
 _WRITTEN: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("[SQL: ", ("]\n", "]\\n")),
@@ -704,25 +653,30 @@ _WRITTEN: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
-def _hide_written(text: str, start: str, ends: tuple[str, ...]) -> str:
+def _hide_written(text: str, start: str, ends: tuple[str, ...], mysql: bool, sentences: AfterSentence | None) -> str:
     """The values in the statement a library wrote in the text, one kind of library at a time."""
-    seek = _Seeker(text)
-    starts = _Statements(text)
-    values = _Values(text)
+    seek = Seeker(text)
+    starts = Statements(text)
+    values = Values(text, mysql)
+    is_after = sentences(text) if sentences else None
+    last = 0
     found = text.find(start)
-    while found >= 0:
+    while found >= 0 and not (is_after and is_after(last, found)):
         at = found + len(start)
         # after a colon, only when it is a statement, or what SQLite did not understand
         if ends or starts(at) or text.endswith('": syntax error', 0, found):
             at = values.hide(at, min((seek(mark, at) for mark in ends), default=len(text)))
+        last = at
         found = text.find(start, at)
     return values.text()
 
 
-def _hide_in_brackets(text: str) -> str:
+def _hide_in_brackets(text: str, mysql: bool, sentences: AfterSentence | None) -> str:
     """Spring's ``SQL […]`` and ``bad SQL grammar […]``, and Hibernate's ``[ERROR: …] [select …]``."""
-    starts = _Statements(text)
-    values = _Values(text)
+    starts = Statements(text)
+    values = Values(text, mysql)
+    is_after = sentences(text) if sentences else None
+    last = 0
     # with the space that comes before each of them: a text full of brackets costs one search
     found = text.find(" [")
     while found >= 0:
@@ -733,21 +687,23 @@ def _hide_in_brackets(text: str) -> str:
             or (text.endswith("]", 0, found) and starts(at))
         )
         if opens:
-            at = values.hide(at, len(text), lambda start: _last_bracket(text, start), bracket=True)
+            if is_after and is_after(last, found + 1):
+                break
+            at = last = values.hide(at, len(text), lambda start: _last_bracket(text, start), bracket=True)
         found = text.find(" [", at)
     return values.text()
 
 
 _DASH = " - "
 # the first line of the stack, or another one: what the driver said ends before it
-_FRAME = re.compile(rf"(?:\n|\\n){_SPACE}{{1,20}}at ")
+_FRAME = re.compile(rf"(?:\n|\\n){A_SPACE}{{1,20}}at ")
 # a database that did not understand the statement repeats it from the word that is wrong
-_NEAR = re.compile(r"""(?= - )[^\n'"]{2,250} near \\?['"]([A-Za-z_]{0,100})""")
+_NEAR = re.compile(r"""(?= - |: (?:Error [0-9]|ERROR|pq: |near ))[^\n'"]{1,250} near \\?['"]([A-Za-z_]{0,100})""")
 _WRITTEN_BREAK = re.compile(r"\\[nrt]")
 
 
 def _starts_word(text: str, at: int) -> bool:
-    return not (at > 0 and _IN_VALUE.match(text, at - 1)) or (at > 1 and _WRITTEN_BREAK.match(text, at - 2) is not None)
+    return not (at > 0 and IN_VALUE.match(text, at - 1)) or (at > 1 and _WRITTEN_BREAK.match(text, at - 2) is not None)
 
 
 def _wrong_words(text: str, word: str, start: int, end: int) -> Iterator[int]:
@@ -755,69 +711,269 @@ def _wrong_words(text: str, word: str, start: int, end: int) -> Iterator[int]:
     at = text.find(word, start, end) if word else -1
     while at >= 0:
         after = at + len(word)
-        if _starts_word(text, at) and (after >= end or not _IN_VALUE.match(text, after)):
+        if _starts_word(text, at) and (after >= end or not IN_VALUE.match(text, after)):
             yield at
         at = text.find(word, at + 1, end)
 
 
-def _until(dash: int, end: int) -> Callable[[int], int]:
-    """Where a value that never closes ends: at the dash, unless it starts after it."""
-    return lambda start: dash if start <= dash else end
+def _until(stop: int, end: int) -> Callable[[int], int]:
+    """Where a value that never closes ends: where the error starts, unless the value starts after it."""
+    return lambda start: stop if start <= stop else end
 
 
-def _hide_before_dash(text: str) -> str:
-    """knex's ``insert into … values ('ana') - duplicate key …``, anywhere in the text."""
-    starts = _Statements(text)
-    values = _Values(text)
-    near = _find(_NEAR, text, 0)
-    first = _find(_FIRST_WORD, text, 0)
+def _hide_before_error(text: str, mysql: bool, sentences: AfterSentence | None = None, to_last: bool = False) -> str:
+    """knex's ``insert into … values ('ana') - duplicate key …``, anywhere in the text, and the same with a colon in
+    the place of the dash when what comes after it is a database's error."""
+    starts = Statements(text)
+    values = Values(text, mysql)
+    is_after = sentences(text) if sentences else None
+    near = find(_NEAR, text, 0)
+    said = find(SAID, text, 0)
+    first = find(FIRST_WORD, text, 0)
     at = 0
     while at < len(text):
-        end = _find(_FRAME, text, at)
+        end = find(_FRAME, text, at)
         following = max(end, at) + 1
         dash = text.rfind(_DASH, at, end)
-        if dash < 0:
+        colon = -1
+        while said < end:
+            if said >= at:
+                colon = said
+            said = find(SAID, text, said + 1)
+        last = max(dash, colon)
+        if last < 0:
             at = following
             continue
         if near < at:
-            near = _find(_NEAR, text, at)
+            near = find(_NEAR, text, at)
         # with the database's word that it is a statement, its first word is enough, or the wrong one
-        sure = near <= dash
-        start = dash
-        if sure and (wrong := _NEAR.match(text, near)):
-            start = next(_wrong_words(text, wrong.group(1), at, near), dash)
+        start = last
+        sure = False
+        if near <= last and (wrong := _NEAR.match(text, near)):
+            start = next(_wrong_words(text, wrong.group(1), at, near), last)
+            sure = text.startswith(_DASH, near)
         if first < at:
-            first = _find(_FIRST_WORD, text, at)
+            first = find(FIRST_WORD, text, at)
         while first < start:
-            if _starts_word(text, first) and (sure or starts(first, dash)):
+            if _starts_word(text, first) and (sure or starts(first, last)):
                 start = first
             else:
-                first = _find(_FIRST_WORD, text, first + 1)
+                first = find(FIRST_WORD, text, first + 1)
+        stop = last if to_last or colon <= start else colon
+        if start < stop and is_after and is_after(at, start):
+            break
         at = following
-        if start < dash:
-            at = max(at, values.hide(start, dash, _until(dash, len(text))))
+        if start < stop:
+            at = max(at, values.hide(start, stop, _until(stop, len(text))))
     return values.text()
 
 
-def _hide_statements(text: str) -> str:
+def _hide_statements(text: str, mysql: bool, sentences: AfterSentence | None = None) -> str:
     """The values the app wrote by hand in the statement that a library repeats in its error."""
     for start, ends in _WRITTEN:
         if start in text:
-            text = _hide_written(text, start, ends)
-    if _DASH in text:
-        text = _hide_before_dash(text)
-    return _hide_in_brackets(text) if " [" in text else text
+            text = _hide_written(text, start, ends, mysql, sentences)
+    if _DASH in text or (": " in text and SAID.search(text)):
+        text = _hide_before_error(text, mysql, sentences)
+    return _hide_in_brackets(text, mysql, sentences) if " [" in text else text
 
 
-def hide_driver_text(text: str) -> str:
+# The text says that the database is MySQL or MariaDB, where what is between double quotes is a text
+_MYSQL = re.compile(
+    r"error in your SQL syntax|my_?sql|mariadb|\berror \d{4} \(\w{5}\)|\bSQLSTATE\[\w{5}\]: [^\n:]{1,100}: [1-9]\d{3} |"
+    r"\bSQLSTATE\[42S\d\d\]|\bER_[A-Z]{2,30}_|\bUnknown column '|\bDuplicate entry '",
+    re.IGNORECASE | re.ASCII,
+)
+_NOT_MYSQL = re.compile(r"\[Microsoft\]|\bORA-[0-9]", re.ASCII)
+_MYSQL_SIGNS = ("sql", "mariadb", "error ", "er_", "unknown column '", "duplicate entry '")
+
+
+def _is_mysql(text: str) -> bool:
+    # only the double quotes are read another way
+    if '"' not in text or _NOT_MYSQL.search(text):
+        return False
+    low = text.lower()
+    return any(sign in low for sign in _MYSQL_SIGNS) and _MYSQL.search(text) is not None
+
+
+_ONE_WORD = re.compile(r"[A-Za-z0-9_.-]*")
+
+
+# Where a sentence that repeats a value starts
+_STARTS = tuple(
+    dict.fromkeys(
+        [
+            *(sentence.start for _sign, sentences in _SENTENCES for sentence in sentences),
+            "failingDocumentId",
+            "consideredValue",
+        ]
+    )
+)
+
+
+def _next_sentence(text: str) -> Callable[[int], int]:
+    """Where the next sentence starts, from a place on, which only goes forward."""
+    seek = Seeker(text)
+    starts = [start for start in _STARTS if start in text]
+    # Python's, whose value comes before it: from the start of its line
+    address = text.find(_NO_ADDRESS)
+    line = text.rfind("\n", 0, address) + 1 if address >= 0 else len(text)
+    following = -1
+
+    def find_next(at: int) -> int:
+        nonlocal following
+        if following < at:
+            own = len(text) if line < at else line
+            following = min(own, *(seek(start, at) for start in starts)) if starts else own
+        return following
+
+    return find_next
+
+
+class _Sentences:
+    """What comes first is what the text is: a query in the value of a sentence isn't one, nor a sentence in the value
+    of a query. So a query after a sentence waits for the sentences before it."""
+
+    def __init__(self) -> None:
+        #: how much of the text is left from the first of those queries on
+        self.rest = 0
+
+    def __call__(self, text: str) -> IsAfter:
+        # most texts have no query, and don't need the sentences looked for
+        find_next: Callable[[int], int] | None = None
+
+        def is_after(start: int, to: int) -> bool:
+            nonlocal find_next
+            find_next = find_next or _next_sentence(text)
+            if find_next(start) >= to:
+                return False
+            self.rest = max(self.rest, len(text) - to)
+            return True
+
+        return is_after
+
+
+def _hide_queries(text: str, known: Known, mysql: bool, sentences: AfterSentence | None = None) -> str:
+    # the object before anything reads the statement in it as one of a sentence
+    out = _hide_statements(hide_query_fields(text, mysql, sentences), mysql, sentences)
+    return hide_query_log(out, known, mysql, sentences)
+
+
+# What the sentences have: one of these marks, or else one of the texts below. Most texts have none of them
+_MARK = re.compile(r"""[\n\\"'`(\[{$]""")
+_WITH_NO_MARK = (
+    *(sign for sign in dict.fromkeys(sign for sign, _sentences in _SENTENCES) if not _MARK.search(sign)),
+    *("failingDocumentId", "consideredValue", _NO_ADDRESS),
+)
+
+
+def _may_have_sentence(text: str) -> bool:
+    if _MARK.search(text):
+        return True
+    for sign in _WITH_NO_MARK:  # a generator would cost twice as much, in every text of the app
+        if sign in text:
+            return True
+    return False
+
+
+def _hide_sentences(text: str, rest: int = 0) -> str:
+    """The values in the sentences of the databases: the ones that start before the last ``rest`` characters."""
+    if not _may_have_sentence(text):
+        return text
+    if "failingDocumentId" in text or "consideredValue" in text:
+        text = _hide_considered(text, len(text) - rest)
+    if _NO_ADDRESS in text:
+        text = _hide_not_address(text, rest)
+    # what a sentence hides may be the sign of the next one
+    for sentences in [sentences for sign, sentences in _SENTENCES if sign in text]:
+        for sentence in sentences:
+            if sentence.start in text:
+                text = _hide_sentence(text, sentence, len(text) - rest)
+    return text
+
+
+def hide_driver_text(text: str, known: Known = NOTHING_KNOWN) -> str:
     """The text without the passwords and the values a driver wrote in it."""
     # most field names and many values are one word
-    if text.isalnum():
+    if text.isalnum() or _ONE_WORD.fullmatch(text):
         return text
-    out = _hide_statements(_hide_passwords(text) if "://" in text else text)
-    # what a sentence hides may be the sign of the next one
-    for sentences in [sentences for sign, sentences in _SENTENCES if sign in out]:
-        for sentence in sentences:
-            if sentence.start in out:
-                out = _hide_sentence(out, sentence)
-    return _hide_lines(out) if "\n" in out or "\\n" in out else out
+    safe = hide_passwords(text) if "://" in text else text
+
+    def without_commands(text: str, elixir: bool) -> str:
+        return keep_both(
+            text,
+            partial(command_edits, logged=known.command),
+            lambda rest, command: _hide_the_rest(rest, known, elixir or command),
+        )
+
+    return keep_both(safe, elixir_edits, without_commands)
+
+
+def _hide_the_rest(text: str, known: Known, logged: bool) -> str:
+    """What is not the log of a command: the statements, and what a driver says around them. ``logged`` says that the
+    text has one of those logs."""
+    if not known.query:
+        return _hide_known(text, known, logged)
+    # a text that is only a row goes first: a value in it could be taken for the start of a query
+    row = hide_row(text)
+    return hide_opening(_hide_known(text, known, logged)) if row is None else row
+
+
+def _hide_known(text: str, known: Known, logged: bool) -> str:
+    """What comes first is what the text is, and the rules read it in that order. But where a statement ends is not
+    always certain: a value may have a quote nobody escaped, or a database's error in it, and a text may be many logs,
+    one after the other. So each rule also reads, alone, the text as it came, and what any of the readings hides is
+    hidden."""
+    in_order = _hide_in_order(text, known)
+    # most texts have neither a value nor a statement, and are read once
+    if in_order == text and not FIRST_WORD.search(text):
+        return text
+
+    joined = logged or in_order != text
+
+    def statements(it: str, mysql: bool) -> Iterator[tuple[str, str]]:
+        yield it, in_order if it == text else _hide_in_order(it, known)
+        yield it, _hide_statements(it, mysql)
+        if _DASH in it or ": " in it:
+            yield it, _hide_before_error(it, mysql, to_last=True)
+        yield it, hide_each_statement(it, mysql, known.gorm, joined)
+        # as though the statements with more words before the table weren't any: what follows them may be read otherwise
+        plainer = blank_words(it)
+        if plainer != it:
+            yield plainer, _hide_in_order(plainer, known)
+
+    def read(it: str) -> Iterator[tuple[str, str]]:
+        mysql = known.mysql or _is_mysql(it)
+        yield from statements(it, mysql)
+        yield it, hide_query_log(it, known, mysql, only_leads=True)
+        said = _hide_sentences(it)
+        yield it, said
+        # a value in a sentence may have `params: [` in it, which takes what is after it, a query with values too
+        told = blank_hidden(it, said)
+        if told != it:
+            yield told, _hide_in_order(told, known)
+        # in standard SQL a backslash escapes nothing: the quote after it closes the value
+        standard = it.replace("\\'", "x'")
+        if standard != it:
+            yield from statements(standard, mysql)
+
+    return hide_any(text, read)
+
+
+def _hide_in_order(text: str, known: Known) -> str:
+    if known.query:
+        # knowing the logger never hides less: its rules read what is left of the text after all the others
+        text = _hide_once(text, known._replace(query=False))
+    return _hide_once(text, known)
+
+
+def _hide_once(out: str, known: Known) -> str:
+    mysql = known.mysql or _is_mysql(out)
+    first = _Sentences()
+    out = _hide_queries(out, known, mysql, first)
+    if first.rest:
+        out = _hide_queries(_hide_sentences(out, first.rest), known, mysql)
+    out = _hide_sentences(out)
+    if "\n" in out or "\\n" in out:
+        out = _hide_lines(out)
+    return out

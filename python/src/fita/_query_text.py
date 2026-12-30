@@ -8,10 +8,25 @@ It goes forward over the text, once, and an end that isn't there takes everythin
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
-from ._driver_text import SPACES, closes, is_name, number_end
+from ._document import (
+    MAX_OUT,
+    TEXT_STOP,
+    Piece,
+    Read,
+    document,
+    is_mongo,
+    mongo_document,
+    rewrite,
+    word_end,
+)
+from ._redact import around_secrets, make_policy
+from ._statement import LETTER, SPACES, TAG, WIDE, closes, has_table_in, is_escape_mark, is_name, number_end
+
+# the names of a secret the app didn't have to say: a span goes through the app's own policy later
+_POLICY = make_policy()
 
 # The systems by how their name starts, as in the contract
 _LIKE_MYSQL = ("mysql", "mariadb", "bigquery", "gcp.bigquery", "neo4j")
@@ -31,19 +46,12 @@ _PLAIN_BACKSLASH = (
 _DOCUMENT = ("mongodb", "elasticsearch", "opensearch", "dynamodb", "aws.dynamodb", "couchdb")
 _COMMAND = ("redis", "valkey", "memcached")
 
-# What goes out is at most this size, and what comes after it isn't read (`MAX_STRING`, in `_redact`)
-_MAX_OUT = 32 * 1024
-
-_LETTER = r"A-Za-z0-9_\u0080-\U0010ffff"
-_WORD = re.compile(rf"[{_LETTER}$@#]+")
-_WORD_CHAR = re.compile(rf"[{_LETTER}]")
+_WORD_CHAR = re.compile(rf"[{LETTER}]")
 _PLACEHOLDER = re.compile(r"[$?:][0-9]+")
-_DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_\u0080-\U0010ffff][A-Za-z0-9_\u0080-\U0010ffff]*)?\$")
+_DOLLAR_TAG = re.compile(TAG)
 _PREFIX = re.compile(r"[enxb]|n?q", re.IGNORECASE)
-_TEXT_STOP = re.compile(r"""['"\\]""")
 _COMMENT_MARK = re.compile(r"/\*|\*/")
-_FIELD = re.compile(rf"[{SPACES}]*:")
-_AFTER_NAME = re.compile(rf"""[{_LETTER}"`\]]""")
+_AFTER_NAME = re.compile(rf"""[{LETTER}"`\]]""")
 _IS_DOCUMENT = re.compile(rf"[{SPACES}]*[{{\[]")
 _NO_SPACE = re.compile(rf"[^{SPACES}]")
 _WORDS = re.compile(rf"[^{SPACES}]+")
@@ -54,15 +62,12 @@ def _plain(word: str, other: str) -> re.Pattern[str]:
     """What stays as it is and only has to be passed over, many pieces at once: a word that no text comes right after,
     the signs, and what looks like the start of something else and isn't."""
     return re.compile(
-        rf"""(?:(?:{word})[{_LETTER}$@#]*(?![{_LETTER}$@#'&])|[^{_LETTER}$@#'"`/.:?-]|\.(?![0-9])|:(?![0-9])|\?[0-9]*{other})+"""
+        rf"""(?:(?:{word})[{LETTER}$@#]*(?![{LETTER}$@#'&])|[^{LETTER}$@#'"`/.:?-]|\.(?![0-9])|:(?![0-9])|\?[0-9]*{other})+"""
     )
 
 
-_PLAIN = _plain(r"[A-Za-z_@\u0080-\U0010ffff]|#(?![0-9])", r"|-(?!-)|/(?!\*)")
-_PLAIN_MYSQL = _plain(r"[A-Za-z_@\u0080-\U0010ffff]", r"|-(?!-)|/(?!\*)")
-_PLAIN_DOCUMENT = re.compile(
-    rf"""(?:[A-Za-z_$@#\u0080-\U0010ffff][{_LETTER}$@#]*|[^{_LETTER}$@#'".-]|[.-](?![0-9]))+"""
-)
+_PLAIN = _plain(rf"[A-Za-z_@{WIDE}]|#(?![0-9])", r"|-(?!-)|/(?!\*)")
+_PLAIN_MYSQL = _plain(rf"[A-Za-z_@{WIDE}]", r"|-(?!-)|/(?!\*)")
 
 
 def _past(text: str, mark: str, start: int) -> int:
@@ -76,15 +81,12 @@ def _line_end(text: str, start: int) -> int:
     return len(text) if at < 0 else at
 
 
-def _word_end(text: str, at: int) -> int:
-    found = _WORD.match(text, at)
-    return found.end() if found else at
-
-
 def _text_end(text: str, start: int, quote: str, escapes: bool | None) -> int:
     """After the quote that closes the text that starts at ``start``. ``escapes`` says whether a backslash escapes a
     quote in this database, or ``None`` when nobody said which one it is."""
-    while stop := _TEXT_STOP.search(text, start):
+    if is_escape_mark(text, start, quote):
+        return start + 2
+    while stop := TEXT_STOP.search(text, start):
         at = stop.start()
         start = at + 1
         doubled = text.startswith(quote, start)
@@ -112,35 +114,13 @@ def _comment_end(text: str, start: int) -> int:
     return len(text)
 
 
-# A piece of the query: where it ends and, when it isn't to stay, what goes in its place
-_Piece = tuple[int, "str | None"]
-_Read = Callable[[str, int], _Piece]
-
-
-def _rewrite(text: str, plain: re.Pattern[str], read: _Read, value: str = "?") -> str:
-    """The text with each piece as ``read`` says, what ``plain`` matches as it is and ``value`` for each number."""
-    out: list[str] = []
-    done = at = size = 0
-    while size + at - done <= _MAX_OUT:
-        if passed := plain.match(text, at):
-            at = passed.end()
-        if at >= len(text):
-            break
-        end, instead = (number_end(text, at), value) if "0" <= text[at] <= "9" else read(text, at)
-        if instead is not None:
-            out += (text[done:at], instead)
-            size += at - done + len(instead)
-            done = end
-        at = end
-    out.append(text[done : done + _MAX_OUT + 1])
-    return "".join(out)[: _MAX_OUT + 1]
-
-
-def _sql(system: str) -> _Read:
+def _sql(system: str, query: str) -> Read:
     mysql = system.startswith(_LIKE_MYSQL)
+    # SQLite takes a text between double quotes, and GORM writes its values so
+    texts = mysql or has_table_in(query, "`")
     escapes = True if mysql else False if system.startswith(_PLAIN_BACKSLASH) else None
 
-    def comment(text: str, at: int) -> _Piece | None:
+    def comment(text: str, at: int) -> Piece | None:
         if text.startswith("--", at) and not (mysql and _NO_SPACE.match(text, at + 2)):
             return _line_end(text, at), "-- ?" if mysql else "--?"
         if mysql and text[at] == "#":
@@ -153,17 +133,17 @@ def _sql(system: str) -> _Read:
             return end, "/*?*/" if end >= at + 4 and text.endswith("*/", at, end) else "/*?"
         return None
 
-    def quoted(text: str, at: int) -> _Piece:
+    def quoted(text: str, at: int) -> Piece:
         c = text[at]
-        if c == "'" or (c == '"' and mysql):
+        if c == "'" or (c == '"' and texts):
             return _text_end(text, at + 1, c, escapes), "?"
         end = text.find(c, at + 1)
         if end < 0:
             return len(text), "?"
         return end + 1, None if end == at + 1 or is_name(text, at + 1, end) else "?"
 
-    def word(text: str, at: int) -> _Piece:
-        end = _word_end(text, at)
+    def word(text: str, at: int) -> Piece:
+        end = word_end(text, at)
         if end == at:
             return at + 1, None
         name = text[at:end].lower() if end - at <= 2 else ""
@@ -176,7 +156,7 @@ def _sql(system: str) -> _Read:
             return _past(text, _PAIRS.get(opening, opening) + "'", end + 2), "?"
         return _text_end(text, end + 1, "'", True if name == "e" else escapes), "?"
 
-    def read(text: str, at: int) -> _Piece:
+    def read(text: str, at: int) -> Piece:
         c = text[at]
         if c in "'\"`":
             return quoted(text, at)
@@ -190,54 +170,13 @@ def _sql(system: str) -> _Read:
         if c == "." and "0" <= text[at + 1 : at + 2] <= "9":
             # `users.2fa`: the name goes on
             if at > 0 and _AFTER_NAME.match(text, at - 1):
-                return _word_end(text, at + 1), None
+                return word_end(text, at + 1), None
             return number_end(text, at), "?"
         return word(text, at)
 
     return read
 
 
-def _value(text: str, at: int) -> _Piece:
-    """A piece of a document: a text, a number or a word."""
-    c = text[at]
-    if c in "\"'":
-        end, field = _text_of(text, at)
-        return end, None if field else '"?"'
-    start = at + (c == "-")
-    if (end := number_end(text, start)) > start:
-        return end, '"?"'
-    return max(_word_end(text, at), at + 1), None
-
-
-def _text_of(text: str, at: int) -> tuple[int, str]:
-    """The end of the text of a document that starts at ``at`` and, when it is the name of a field, that name."""
-    end = at + 1
-    while (stop := _TEXT_STOP.search(text, end)) and stop.group() != text[at]:
-        end = stop.end() + (stop.group() == "\\")
-    if not stop:
-        return len(text), ""
-    is_field = _FIELD.match(text, stop.end()) and is_name(text, at + 1, stop.start())
-    return stop.end(), text[at + 1 : stop.start()] if is_field else ""
-
-
-# The commands whose first field has the name of the collection: `{"find":"users"}`
-ON_COLLECTION = frozenset(
-    """
-    aggregate collmod collstats compact count create createindexes delete distinct drop dropindexes find
-    findandmodify insert listindexes mapreduce reindex update validate
-    """.split()
-)
-# The commands of MongoDB, and the names its drivers give to an operation
-MONGO = ON_COLLECTION.union(
-    """
-    aborttransaction authenticate buildinfo bulkwrite committransaction connectionstatus countdocuments
-    createcollection createindex createuser currentop dbstats deletemany deleteone dropcollection dropdatabase
-    dropindex endsessions estimateddocumentcount explain findone findoneanddelete findoneandreplace findoneandupdate
-    getmore getparameter hello hostinfo insertmany insertone ismaster killcursors killop listcollections
-    listdatabases ping remove renamecollection replaceone runcommand rungetmore saslcontinue saslstart save
-    serverstatus startsession updatemany updateone usersinfo watch
-    """.split()
-)
 # The commands of Redis, Valkey and Memcached, and the names their clients give to an operation
 REDIS = frozenset(
     """
@@ -274,53 +213,15 @@ def _is_redis(word: str) -> bool:
     return word.lower() in REDIS or _OF_MODULE.fullmatch(word.lower()) is not None
 
 
-def _is_mongo(word: str) -> bool:
-    return word.lower() in MONGO
-
-
-def _document(text: str) -> str:
-    return _rewrite(text, _PLAIN_DOCUMENT, _value, '"?"')
-
-
-_FIRST_TEXT = re.compile(rf"""[{SPACES}{{\[]*(?=["'])""")
-_COLLECTION = re.compile(rf"""[{SPACES}]*:[{SPACES}]*(["'])""")
-
-
-def _mongo_document(text: str, operation: str) -> str:
-    """A command of MongoDB as a document: its first field is the name of the command. ``operation`` is what the span
-    says it does, when it says it."""
-    found = _FIRST_TEXT.match(text)
-    first = found.end() if found else -1
-
-    def read(text: str, at: int) -> _Piece:
-        if at != first:
-            return _value(text, at)
-        end, field = _text_of(text, at)
-        if not field:
-            return end, '"?"'
-        if operation and operation != field:
-            return end, None
-        # a command that isn't one is what somebody sent
-        if operation and not _is_mongo(field):
-            return end, '"?"'
-        if field.lower() in ON_COLLECTION and (value := _COLLECTION.match(text, end)):
-            close = text.find(value.group(1), value.end())
-            if close > value.end() and is_name(text, value.end(), close):
-                return close + 1, None
-        return end, None
-
-    return _rewrite(text, _PLAIN_DOCUMENT, read, '"?"')
-
-
 _FIRST_WORD = re.compile(rf"[{SPACES}]*([^{SPACES}{{\[]+)")
 
 
 def _mongo_text(text: str) -> str:
     """MongoDB, as a text: ``find users {…}``, ``users.find({…})``. What is not a command becomes ``?``."""
     found = _FIRST_WORD.match(text)
-    if not found or _is_mongo(found.group(1).partition("(")[0].rpartition(".")[2]):
-        return _document(text)
-    return "?" + _document(text[found.end() :])
+    if not found or is_mongo(found.group(1).partition("(")[0].rpartition(".")[2]):
+        return document(text)
+    return "?" + document(text[found.end() :])
 
 
 _COMMAND_START = re.compile(
@@ -335,7 +236,7 @@ def _is_hidden(line: str) -> bool:
 
 
 def _command(text: str) -> str:
-    if len(text) <= _MAX_OUT and all(map(_is_hidden, text.split("\n"))):
+    if len(text) <= MAX_OUT and all(map(_is_hidden, text.split("\n"))):
         return text
     found = _COMMAND_START.match(text)
     if not found or not _is_redis(found.group(1)):
@@ -349,15 +250,19 @@ def _command(text: str) -> str:
 def hide_query_values(query: str, system: str, operation: str = "") -> str:
     """The query without the values in it. ``system`` is the span's ``db.system.name``, or ``db.system``, and
     ``operation`` what it says the query does."""
+    return around_secrets(query, _POLICY, lambda text: _without_values(text, system, operation), "?")
+
+
+def _without_values(query: str, system: str, operation: str) -> str:
     name = system.lower()
     if name.startswith(_COMMAND):
         return _command(query)
     is_document = _IS_DOCUMENT.match(query)
     if name.startswith("mongodb"):
-        return _mongo_document(query, operation) if is_document else _mongo_text(query)
+        return mongo_document(query, operation) if is_document else _mongo_text(query)
     if is_document or name.startswith(_DOCUMENT):
-        return _document(query)
-    return _rewrite(query, _PLAIN_MYSQL if name.startswith(_LIKE_MYSQL) else _PLAIN, _sql(name))
+        return document(query)
+    return rewrite(query, _PLAIN_MYSQL if name.startswith(_LIKE_MYSQL) else _PLAIN, _sql(name, query))
 
 
 def _hide_word(text: str, word: str) -> str:
@@ -382,7 +287,7 @@ def hide_span_query(name: str, attributes: Mapping[str, Any] | None) -> tuple[st
         said = given.get("db.system")
     system = said.lower() if isinstance(said, str) else ""
     redis = system.startswith(_COMMAND)
-    is_known = _is_redis if redis else _is_mongo if system.startswith("mongodb") else None
+    is_known = _is_redis if redis else is_mongo if system.startswith("mongodb") else None
     queries = {key: given[key] for key in ("db.query.text", "db.statement") if isinstance(given.get(key), str)}
     operations = {
         key: given[key] for key in ("db.operation.name", "db.operation") if is_known and isinstance(given.get(key), str)
@@ -397,7 +302,7 @@ def hide_span_query(name: str, attributes: Mapping[str, Any] | None) -> tuple[st
         # a command nobody knows is what somebody sent, and goes to the operation and to the name
         words = [word for text in operations.values() for word in _WORDS.findall(text)]
         if redis:
-            words += [word for query in queries.values() for word in _WORDS.findall(query[:_MAX_OUT])[:1]]
+            words += [word for query in queries.values() for word in _WORDS.findall(query[:MAX_OUT])[:1]]
         for unknown in dict.fromkeys(word for word in words if word != "?" and not is_known(word)):
             for written in (unknown, unknown.upper(), unknown.lower()):
                 name = _hide_word(name, written)

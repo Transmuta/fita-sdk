@@ -10,7 +10,10 @@ from collections import deque
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from ._driver_text import REDACTED, hide_driver_text
+from ._driver_text import hide_driver_text
+from ._objects import REDACTED
+from ._query_log import known_of
+from ._redact import Policy, around_secrets, make_policy
 
 # how many steps a request keeps, and how much of a log's message goes in one
 MAX_CRUMBS = 50
@@ -19,7 +22,8 @@ MAX_MESSAGE = 300
 MAX_READ = 32 * 1024
 LEVELS = {"debug": "debug", "info": "info", "warn": "warning", "error": "error"}
 
-_SPACES = re.compile(r"\s+")
+# an unusual space may be part of a secret, and as a plain one it would end it before the redaction
+_SPACES = re.compile(r"[ \t\n\v\f\r]+")
 
 # the hosts that carry the secret in the path; `*.` takes the subdomains
 _SECRET_HOSTS = (
@@ -35,17 +39,20 @@ _MIN_MIXED = 16
 _MIN_ANY = 32
 
 
+_DEFAULT = make_policy()
+
+
 class Trail:
     """The last steps, oldest first."""
 
     def __init__(self) -> None:
         # a log stays as it came until an error needs the trail: most requests have none
-        self._steps: deque[dict[str, Any] | tuple[float, str, str]] = deque(maxlen=MAX_CRUMBS)
+        self._steps: deque[dict[str, Any] | tuple[float, str, str, str | None]] = deque(maxlen=MAX_CRUMBS)
 
-    def log(self, level: str, message: str) -> None:
-        """A log the app wrote: the level and the message, without its fields."""
+    def log(self, level: str, message: str, logger: str | None = None) -> None:
+        """A log the app wrote: the level and the message, without its fields. ``logger`` says when it is a query."""
         # a message of megabytes is not kept whole
-        self._steps.append((time.time(), LEVELS[level], message[:MAX_READ]))
+        self._steps.append((time.time(), LEVELS[level], message[:MAX_READ], logger))
 
     def http(self, method: str, url: str) -> dict[str, Any]:
         """An outgoing request that starts. ``answered`` adds the status to what comes back."""
@@ -53,13 +60,13 @@ class Trail:
         self._steps.append(step)
         return step
 
-    def values(self) -> list[dict[str, Any]]:
+    def values(self, policy: Policy = _DEFAULT) -> list[dict[str, Any]]:
         """The steps so far."""
-        return [step if isinstance(step, dict) else _log_step(*step) for step in self._steps.copy()]
+        return [step if isinstance(step, dict) else _log_step(*step, policy) for step in self._steps.copy()]
 
 
-def _log_step(when: float, level: str, message: str) -> dict[str, Any]:
-    return {"timestamp": when, "category": "log", "level": level, "message": short(message)}
+def _log_step(when: float, level: str, message: str, logger: str | None, policy: Policy) -> dict[str, Any]:
+    return {"timestamp": when, "category": "log", "level": level, "message": short(message, logger, policy)}
 
 
 def answered(step: dict[str, Any], status: object) -> None:
@@ -69,10 +76,12 @@ def answered(step: dict[str, Any], status: object) -> None:
         step["data"] = {**step["data"], "status_code": int(status)}
 
 
-def short(text: str) -> str:
+def short(text: str, logger: str | None = None, policy: Policy = _DEFAULT) -> str:
     """The text without line breaks or extra spaces, up to the limit. What a driver wrote is found by its
     lines and by its end, which the redaction of the event no longer sees."""
-    clean = _SPACES.sub(" ", hide_driver_text(text)).strip()
+    known = known_of(logger)
+    hidden = around_secrets(text, policy, lambda it: hide_driver_text(it, known))
+    clean = _SPACES.sub(" ", hidden).strip()
     return clean[: MAX_MESSAGE - 1] + "…" if len(clean) > MAX_MESSAGE else clean
 
 

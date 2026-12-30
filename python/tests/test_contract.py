@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import re
-import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -15,8 +14,10 @@ from fita import Client
 from fita._errors import dumps, envelope, exception_values
 from fita._flags import bucket, evaluate
 from fita._keys import Key, Secret, parse_key, region_host, safe_host
+from fita._objects import SPACE
 from fita._redact import make_policy, redact, redact_item, redact_text
 
+from .cost import build, growth_of
 from .fake_ingest import FakeIngest
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contract"
@@ -97,6 +98,11 @@ class RedactContract(unittest.TestCase):
 
         self.assertEqual(REDACTED, REDACT["redacted"])
 
+    def test_the_spaces(self) -> None:
+        space = re.compile(f"[{SPACE}]")
+        found = [f"{code:04x}" for code in range(0x110000) if space.match(chr(code))]
+        self.assertEqual(found, sorted(REDACT["v2"]["spaces"]))
+
 
 cases(
     RedactContract,
@@ -121,12 +127,9 @@ cases(RedactContract, "objects", _of_v2("objects"), lambda c: c["name"], _check_
 
 
 def _check_cost(self: unittest.TestCase, c: dict[str, Any]) -> None:
-    given, expected = ("".join(text * times for text, times in c[k]) for k in ("input", "expected"))
-    started = time.perf_counter()
-    got = redact_text(given, make_policy())
-    spent = (time.perf_counter() - started) * 1000
-    self.assertEqual(got, expected)
-    self.assertLess(spent, REDACT["cost_max_ms"])
+    policy, growth = make_policy(), REDACT["cost_growth"]
+    self.assertEqual(redact_text(build(c["input"]), policy), build(c["expected"]))
+    self.assertLessEqual(growth_of(lambda text: redact_text(text, policy), c["input"], growth), growth["max_ratio"])
 
 
 cases(RedactContract, "cost", REDACT["cost"], lambda c: c["name"], _check_cost)
