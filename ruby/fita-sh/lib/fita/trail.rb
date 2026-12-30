@@ -9,13 +9,15 @@ module Fita
     MAX = 50
     MESSAGE_MAX = 300
     LEVELS = { "debug" => "debug", "info" => "info", "warn" => "warning", "error" => "error" }.freeze
+    DEFAULT_POLICY = Redact.make_policy
 
     # The text without line breaks or extra spaces, up to the limit.
-    def self.short(text)
+    def self.short(text, logger = nil, policy = DEFAULT_POLICY)
       # What a driver wrote is found by its lines and by its end, which the redaction of the event no longer sees. After it,
       # only the start is read: a message of megabytes is not worth the pass.
-      hidden = DriverText.hide(Redact.utf8(text)[0, Redact::MAX_STRING])
-      clean = hidden[0, MESSAGE_MAX * 4].gsub(/[[:space:]]+/, " ").strip
+      known = QueryLog.logger?(logger) ? Known::QUERY : Known::NOTHING
+      hidden = Secrets.around(Redact.utf8(text)[0, Redact::MAX_STRING], policy) { |read| DriverText.hide(read, known) }
+      clean = hidden[0, MESSAGE_MAX * 4].gsub(/[ \t\n\v\f\r]+/, " ").strip
       clean.length > MESSAGE_MAX ? "#{clean[0, MESSAGE_MAX - 1]}…" : clean
     end
 
@@ -23,9 +25,9 @@ module Fita
       @steps = []
     end
 
-    # A log the app wrote: the level and the message, without its fields.
-    def log(level, message)
-      add("category" => "log", "level" => LEVELS[level], "message" => Trail.short(message))
+    # A log the app wrote: the level and the message, without its fields. `logger` says when it is a query.
+    def log(level, message, logger = nil, policy = DEFAULT_POLICY)
+      add("category" => "log", "level" => LEVELS[level], "message" => Trail.short(message, logger, policy))
     end
 
     # An outgoing request. `url` comes already clean (`Address.clean`).

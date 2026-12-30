@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "cost"
 
 # The contract shared by every SDK (`contract/flags.json`, `redact.json`, `keys.json`, `errors.json` and `text.json`), read
 # from the file itself, with one test per case. What depends on Ruby (the stack format, cycles, the language's types) is in
@@ -53,6 +54,12 @@ class RedactContractTest < Minitest::Test
     assert_equal Contract::REDACT["redacted"], Fita::Redact::REDACTED
   end
 
+  def test_the_spaces
+    codes = [*0..0xd7ff, *0xe000..0x10ffff]
+    found = codes.select { |code| [code].pack("U").match?(/[#{Fita::StatementText::SPACE}]/) }
+    assert_equal Contract::REDACT["v2"]["spaces"].map(&:hex).sort, found
+  end
+
   # Version 2 of the rule: its cases take the place of the ones in `replaces`.
   def self.version2(kind)
     v2 = Contract::REDACT["v2"]
@@ -74,13 +81,10 @@ class RedactContractTest < Minitest::Test
 
   %w[cost objects_cost].each do |kind|
     Contract.cases(self, kind, Contract::REDACT[kind], ->(c) { c["name"] }) do |t, c|
-      given, expected = %w[input expected].map { |k| c[k].map { |text, times| text * times }.join }
       policy = Fita::Redact.make_policy
-      started = Fita::Transport.monotonic
-      got = Fita::Redact.redact_text(given, policy)
-      spent = (Fita::Transport.monotonic - started) * 1000
-      t.assert_equal expected, got
-      t.assert_operator spent, :<, Contract::REDACT["cost_max_ms"]
+      rule = Contract::REDACT["cost_growth"]
+      t.assert_equal Cost.build(c["expected"]), Fita::Redact.redact_text(Cost.build(c["input"]), policy)
+      t.assert_operator Cost.growth(c["input"], rule) { |text| Fita::Redact.redact_text(text, policy) }, :<=, rule["max_ratio"]
     end
   end
 

@@ -2,23 +2,9 @@
 
 module Fita
   module Tracing
-    # The commands of the databases that have them (`contract/driver_text.json`), in small letters. A word that is in none of
-    # the lists is what somebody sent, and `QueryText` doesn't let it out.
+    # The commands of the databases like Redis (`contract/driver_text.json`), in small letters: the ones of MongoDB are in
+    # `Fita::Documents`. A word that is in none of the lists is what somebody sent, and `QueryText` doesn't let it out.
     module Commands
-      # Of MongoDB, the ones whose first field has the name of the collection: `{"find":"users"}`.
-      ON_COLLECTION = <<~NAMES.split.to_h { |name| [name, true] }.freeze
-        aggregate collmod collstats compact count create createindexes delete distinct drop dropindexes find
-        findandmodify insert listindexes mapreduce reindex update validate
-      NAMES
-      # The commands of MongoDB, and the names its drivers give to an operation.
-      MONGO = <<~NAMES.split.to_h { |name| [name, true] }.merge(ON_COLLECTION).freeze
-        aborttransaction authenticate buildinfo bulkwrite committransaction connectionstatus countdocuments
-        createcollection createindex createuser currentop dbstats deletemany deleteone dropcollection
-        dropdatabase dropindex endsessions estimateddocumentcount explain findone findoneanddelete
-        findoneandreplace findoneandupdate getmore getparameter hello hostinfo insertmany insertone ismaster
-        killcursors killop listcollections listdatabases ping remove renamecollection replaceone runcommand
-        rungetmore saslcontinue saslstart save serverstatus startsession updatemany updateone usersinfo watch
-      NAMES
       # The commands of Redis, Valkey and Memcached, and the names their clients give to an operation.
       REDIS = <<~NAMES.split.to_h { |name| [name, true] }.freeze
         acl add append asking auth batch bgrewriteaof bgsave bitcount bitfield bitfield_ro bitop bitpos blmove
@@ -52,8 +38,6 @@ module Fita
       module_function
 
       def redis?(word) = REDIS.key?(word.downcase) || OF_MODULE.match?(word.downcase)
-      def mongo?(word) = MONGO.key?(word.downcase)
-      def on_collection?(word) = ON_COLLECTION.key?(word.downcase)
     end
   end
 end

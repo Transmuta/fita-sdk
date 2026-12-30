@@ -335,13 +335,13 @@ module Fita
 
     # The `Moment` of a line of the level `level` the app is writing now, which also becomes a step of the request. `nil`
     # when the line does not go to Fita.
-    def snapshot(level, message)
+    def snapshot(level, message, origin)
       return nil unless started?
 
       @guard.run("snapshot", nil) do
         next unless logs?(level)
 
-        step(level, message)
+        step(level, message, origin)
         Moment.new(contextual, @scopes.context&.fields || {})
       end
     end
@@ -522,7 +522,7 @@ module Fita
 
       message = Redact.message_text(message, c.policy)
       # semantic_logger's line has already become a step, on the thread that wrote it
-      step(level, message) unless moment
+      step(level, message, origin) unless moment
       keep, dropped = @burst.admit(Transport.monotonic, Options::LEVELS[level] >= Options::LEVELS["warn"])
       say_dropped(dropped)
       return unless keep
@@ -542,8 +542,8 @@ module Fita
     end
 
     # The step of a log: its level and message, without its fields.
-    def step(level, message)
-      @scopes.context&.trail&.log(level, message) if @config.breadcrumbs
+    def step(level, message, origin)
+      @scopes.context&.trail&.log(level, message, origin, @config.policy) if @config.breadcrumbs
     end
 
     # The SDK's own log with what the burst cap dropped, which does not count against it.

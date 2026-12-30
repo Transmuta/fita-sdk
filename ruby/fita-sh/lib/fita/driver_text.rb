@@ -3,7 +3,8 @@
 module Fita
   # What a driver writes in a text and never leaves the app (`contract/driver_text.json`): the password in a connection
   # address (`postgres://shop:password@db/shop`), and the values of the row that a database quotes in the message of its error
-  # (`Key (email)=(…) already exists.`), with the statement a library repeats beside it (`StatementText`). The app repeats
+  # (`Key (email)=(…) already exists.`), with the statement a library repeats beside it (`StatementText`) and the queries an ORM
+  # logs (`QueryLog`). The app repeats
   # that text in its own errors and logs, so it is looked for in every text, and no option lets it through. What says where it
   # broke stays: the user and the host of the address, the constraint, the table and the columns. `ErrorDetails.without_rows`
   # takes out more, from an error known to be Postgres's.
@@ -27,6 +28,53 @@ module Fita
         return known if known && known >= from
 
         @found[mark] = @text.byteindex(mark, from) || @text.bytesize
+      end
+    end
+
+    # What comes first is what the text is: a query in the value of a sentence isn't one, nor a sentence in the value of a
+    # query. So a query after a sentence waits for the sentences before it.
+    class Sentences
+      # how much of the text is left from the first of those queries on
+      attr_reader :rest
+
+      def initialize = @rest = 0
+
+      # The sentences of one text, which is looked for only if there is a query: most texts have none.
+      def of(text) = Before.new(text) { |to| @rest = [@rest, text.bytesize - to].max }
+    end
+
+    # Where the sentences of one text start, which only goes forward.
+    class Before
+      def initialize(text, &waits)
+        @text = text
+        @waits = waits
+        @next = -1
+      end
+
+      # Does one start from `from` on and before the query at `to`? That query may be in the value the sentence repeats.
+      def any?(from, to)
+        return false if following(from) >= to
+
+        @waits.call(to)
+        true
+      end
+
+      private
+
+      def following(from)
+        return @next if @next >= from
+
+        @starts ||= STARTS.select { |start| @text.include?(start) }
+        @seek ||= Seeker.new(@text)
+        @next = [*@starts.map { |start| @seek.at(start, from) }, from > line ? @text.bytesize : line].min
+      end
+
+      # Python's sentence has its value before it: from the start of its line.
+      def line
+        @line ||= begin
+          at = @text.byteindex(NOT_ADDRESS)
+          at ? (StatementText.last_in(@text, "\n", 0, at) || -1) + 1 : @text.bytesize
+        end
       end
     end
 
@@ -95,7 +143,7 @@ module Fita
       ["{", [bare["dup key: {", "}"]]], # MongoDB
       # what a library adds: Drizzle's and SQLAlchemy's parameters
       ["params: ", [bare["\nparams: ", :text_end], bare["\\nparams: ", :text_end]]],
-      ["[", [bare["[parameters: ", "]"]]],
+      ["[parameters: ", [bare["[parameters: ", :parameters_end]]],
       # Go, about an address it could not read
       ["\"", [
         double["invalid port ", ["\" after host", "\\\" after host"]], double["invalid URL escape "],
@@ -143,18 +191,50 @@ module Fita
         single["Error in ACL SETUSER modifier ", ["': "]], single["user_script:", middle: " near "]
       ]],
       ["Command # ", [bare["Command # ", [") of pipeline caused error"], middle: " ("]]],
+      # a number that does not fit, with the expression around it, in MySQL
+      ["'", [single[" value is out of range in "]]],
+      # what Postgres says of a JSON, without the label of its line
+      ["\"", [double["Token ", ["\" is invalid", "\\\" is invalid"]]]],
+      ["\"", ["end of input", "array element or \"]\"", "\",\" or \"]\"", "\":\"", "JSON value", "string", "string or \"}\"",
+              "\",\" or \"}\""].map { |what| double["Expected #{what}, but found "] }],
+      ["JSON data, line ", [bare["JSON data, line ", :end_of_line, middle: ": "]]],
+      # asyncpg
+      ["for query argument $", [bare["invalid input for query argument $", :reason, middle: ": "]]],
+      # pgx, which writes any value of Go there
+      ["unable to encode ", [bare["unable to encode ", :format_end]]],
+      ["'", [single["invalid UUID "]]],
+      ["\"", [double["invalid UUID "], double["near ", :mixed_end]]],
+      # MongoDB, the query it could not run
+      ["error processing query: ", [bare["error processing query: ", :filter_end, middle: "Tree: ", within: CODE]]],
+      ["[", [
+        # Hibernate's parameters, and what it read
+        bare["binding parameter ", :last_bracket_of_text, middle: "- ["],
+        bare["extracted value ", :last_bracket_of_text, middle: "-> ["],
+        bare["extracted value ", :last_bracket_of_text, middle: "- ["],
+        # EF Core's
+        bare["[Parameters=[", :command_type_end],
+        # TypeORM's and Drizzle's, when the query is in a text of its own
+        bare["-- PARAMETERS: [", "]"], bare["-- params: [", "]"],
+        # knex's
+        bare["bindings: [", :knex_end], bare["bindings\":[", :knex_end], bare["bindings\\\":[", :knex_end]
+      ]],
       # Prisma: the object of the call, with the values in it, up to the blank line
       ["` invocation", [
         bare["` invocation", :blank_line, middle: "{\n", within: CODE],
         bare["` invocation", :written_blank_line, middle: "{\\n", within: CODE]
-      ]],
-      # MongoDB repeats the filter of a query it could not plan: more than the contract asks
-      ["error processing query: ns=", [bare["error processing query: ns=", :filter_end, middle: "Tree: "]]]
+      ]]
     ].freeze
     SIGNS = SENTENCES.map(&:first).uniq.freeze
-    # What each text to look for has. Most texts have none, and cost only this search.
-    ANY_SIGN = %r{[\n\\"'`(\[\{$]|://|\ -\ |Failed\ query:\ |\#\#\#\ SQL:\ |no\ such\ column:\ |unknown\ operator:\ |
-                  Bad\ value\ for\ type\ |\ in\ SQL\ |error\ processing\ query:\ }x
+    # Where a sentence that repeats a value starts.
+    STARTS = (SENTENCES.flat_map { |_, sentences| sentences.map(&:start) } + %w[failingDocumentId consideredValue]).uniq.freeze
+    # Python's words for a text that is not an address, whose value comes before them.
+    NOT_ADDRESS = " does not appear to be an IPv4 or IPv6 "
+    # What each text to look for has: one of these marks, or one of these words. Most texts have none, and cost only this
+    # search, which is many times faster than one expression with all of them.
+    ANY_MARK = /[\n\\"'`(\[{$]/
+    ANY_WORD = ["://", " - ", "Failed query: ", "### SQL: ", "no such column: ", "unknown operator: ", "Bad value for type ",
+                "unable to encode ", NOT_ADDRESS, " in SQL ", "error processing query: ", "JSON data, line ",
+                "failingDocumentId", "consideredValue"].freeze
     # What Ruby's `full_message` writes around the class of the error for a terminal, and the colours it puts in every line,
     # also in an `inspect` or a JSON. They would hide the start of a line from the searches.
     COLOURED = "[1;4m"
@@ -164,29 +244,68 @@ module Fita
 
     # Postgres's lines, with the two spaces only it writes, in the languages of the server Fita's customers use
     LINE = /(?:\n|\\n)(?:(?:DETAIL|DETALHE|DETALLE|CONTEXTO?|QUERY|CONSULTA|STATEMENT|COMANDO|SENTENCIA):[ ]{2}|
-              (?:LINE|LINHA|L[IÍ]NEA)[ ][0-9]{1,9}:[ ])/x
+              (?:LINE|LINHA|L[IÍ]NEA)[ ](?:[0-9]{1,9}|\[redacted\]):[ ])/x
     # what may come after one: another of its lines, a library's, or the stack
     AFTER_LINE = /(?:\n|\\n)(?:[A-ZÇÃÉÍ]{4,12}(?: [0-9]{1,9})?: |\[|\(|[ \t]++(?:at |\.\.\. )|Caused by: )/
+    OPENS_VALUE = /(?:\A|[^A-Za-z0-9_])b?(['"])/
+    # asyncpg's sentence with those words has the value twice
+    ARGUMENT = "invalid input for query argument $"
+    # pgx's end of a value
+    FORMATS = [" into binary format for ", " into text format for "].freeze
+    # EF Core's, and what it writes when it hid the values itself
+    COMMAND_TYPE = "], CommandType='"
+    NO_VALUES = /\G(?:@?[A-Za-z0-9_]{1,100}='\?'(?: \([^()]{0,100}\))*(?:, )?){1,300}\]/
+    # what MongoDB puts in `errInfo` when a document does not pass the collection's validation
+    CONSIDERED = /(?:failingDocumentId|consideredValues?)(?:\\*+["'])?[#{StatementText::SPACES}]{0,20}(?:=>|[:=])
+                  [#{StatementText::SPACES}]{0,20}/x
+
+    # The text says that the database is MySQL or MariaDB, where what is between double quotes is a text.
+    MYSQL = /error[ ]in[ ]your[ ]SQL[ ]syntax|my_?sql|mariadb|(?<!\w)error[ ][0-9]{4}[ ]\([A-Za-z0-9_]{5}\)|
+             (?<!\w)SQLSTATE\[[A-Za-z0-9_]{5}\]:[ ][^\n:]{1,100}:[ ][1-9][0-9]{3}[ ]|(?<!\w)SQLSTATE\[42S[0-9]{2}\]|
+             (?<!\w)ER_[A-Z]{2,30}_|(?<!\w)Unknown[ ]column[ ]'|(?<!\w)Duplicate[ ]entry[ ]'/ix
+    NOT_MYSQL = /\[Microsoft\]|(?<![A-Za-z0-9_])ORA-[0-9]/
+    MYSQL_SIGNS = ["sql", "mariadb", "error ", "er_", "unknown column '", "duplicate entry '"].freeze
+
+    # most field names and many values: nothing here is written with no sign nor space
+    ONE_WORD = /\A[A-Za-z0-9_.-]*+\z/
     HIDDEN_ALREADY = /\A\[redacted\]|(?:\)=\(|contains \()\[redacted\]/
 
     module_function
 
     # The text, in valid UTF-8, without the passwords and the values a driver wrote in it.
-    def hide(text)
-      return text unless text.match?(ANY_SIGN)
+    def hide(text, known = Known::NOTHING)
+      return text if text.match?(ONE_WORD)
 
-      text = text.gsub(COLOUR, "") if text.include?(COLOURED)
-      out = StatementText.hide(text.include?("://") ? passwords(text) : text)
+      text = passwords(text) if text.include?("://")
+      Edits.keep_both(text, CommandLog.method(:elixir_edits)) do |safe, elixir|
+        Edits.keep_both(safe, CommandLog.method(:edits)) { |rest, command| Readings.hide(rest, known, elixir || command) }
+      end
+    end
+
+    def signed?(text) = text.match?(ANY_MARK) || ANY_WORD.any? { |word| text.include?(word) }
+
+    # The text without what the databases say of a value, in the sentences that start before its last `rest` bytes.
+    def said(out, rest = 0)
+      out = considered(out, out.bytesize - rest) if out.include?("failingDocumentId") || out.include?("consideredValue")
+      out = without_address(out, rest) if out.include?(NOT_ADDRESS)
       # what a sentence hides may be the sign of the next one
       signs = SIGNS.select { |sign| out.include?(sign) }
-      return lines_of(out) if signs.empty?
+      return out if signs.empty?
 
       SENTENCES.each do |sign, sentences|
         next unless signs.include?(sign)
 
-        sentences.each { |sentence| out = without(sentence, out) if out.include?(sentence.start) }
+        sentences.each { |sentence| out = without(sentence, out, out.bytesize - rest) if out.include?(sentence.start) }
       end
-      lines_of(out)
+      out
+    end
+
+    def mysql?(text)
+      # only the double quotes are read another way
+      return false if !text.include?("\"") || text.match?(NOT_MYSQL)
+
+      low = text.downcase(:ascii)
+      MYSQL_SIGNS.any? { |sign| low.include?(sign) } && text.match?(MYSQL)
     end
 
     def lines_of(out)
@@ -245,14 +364,63 @@ module Fita
       last
     end
 
-    # The text without the values of a sentence.
-    def without(sentence, text)
+    # The text without the document MongoDB considered.
+    def considered(text, limit)
+      spans(text) do |at|
+        found = nil
+        while !found && text.byteindex(CONSIDERED, at)
+          at = Regexp.last_match.byteoffset(0)[1]
+          break if at > limit
+
+          to = Redact.end_of_value(text, at)
+          found = [at, to] if to > at
+        end
+        found
+      end
+    end
+
+    # Python's `'ana' does not appear to be an IPv4 or IPv6 interface`, where the value comes before the sentence.
+    def without_address(text, rest)
+      at = 0
+      spans(text) do |done|
+        value = nil
+        while !value && (finish = text.byteindex(NOT_ADDRESS, at))
+          from = [done, at].max
+          from = (StatementText.last_in(text, "\n", from, finish) || (from - 1)) + 1
+          at = finish + NOT_ADDRESS.bytesize
+          value = address_value(text, from, finish, rest)
+        end
+        value
+      end
+    end
+
+    # The value of the line that starts at `line`, before the sentence at `finish`, or `nil`.
+    def address_value(text, line, finish, rest)
+      return if text.byteslice(line, finish - line).include?(ARGUMENT)
+
+      opening = finish
+      opening -= 1 while opening > line && text.getbyte(opening - 1).between?(48, 57)
+      return [opening, finish] if opening < finish
+
+      # the first quote of the line that opens a value: this one may have others inside
+      base = line.positive? ? StatementText.character_before(text, line) : 0
+      near = text.byteslice(base, finish - base)
+      at = 0
+      while near.byteindex(OPENS_VALUE, at)
+        at = Regexp.last_match.byteoffset(0)[1]
+        return if rest.positive? && base + at > text.bytesize - rest
+        return [base + at, finish - 1] if near.getbyte(at - 1) == near.getbyte(-1) && base + at < finish - 1
+      end
+    end
+
+    # The text without the values of a sentence that starts before `limit`.
+    def without(sentence, text, limit)
       seek = Seeker.new(text)
       at = 0
       spans(text) do |done|
         at = done if at < done
         found = nil
-        while !found && (opening = text.byteindex(sentence.start, at))
+        while !found && (opening = text.byteindex(sentence.start, at)) && opening < limit
           at = opening + sentence.start.bytesize
           from = value_start(sentence, text, at, seek)
           to = from && value_end(sentence, text, from, seek)
@@ -344,7 +512,54 @@ module Fita
     def text_end(text, _from, _seek) = text.bytesize
     def end_of_line(_text, from, seek) = line_end(from, seek)
     def blank_line(_text, from, seek) = seek.at("\n\n", from)
-    def filter_end(_text, from, seek) = [seek.at("\nSort: ", from), seek.at("\\nSort: ", from)].min
+
+    def filter_end(_text, from, seek)
+      ["\nSort: ", "\\nSort: ", " planner returned error"].map { |mark| seek.at(mark, from) }.min
+    end
+
+    # SQLAlchemy writes them as a `repr`, whose `\n` is a value's and doesn't end the line.
+    def parameters_end(text, from, seek)
+      StatementText.last_in(text, "]", from, seek.at("\n", from)) || text.bytesize
+    end
+
+    # What is wrong with the value, which may repeat it.
+    def reason(text, from, seek)
+      line = seek.at("\n", from)
+      StatementText.last_in(text, NOT_ADDRESS, from, line) || StatementText.last_in(text, " (", from, line) || text.bytesize
+    end
+
+    # A piece of the statement with a value in it, in a database that says nothing after the quote.
+    def mixed_end(_text, from, seek)
+      to = seek.at(NEAR_END, from)
+      to if seek.at("'", from) < to
+    end
+
+    # The bracket right before what only knex writes next.
+    def knex_end(text, from, seek)
+      uid = seek.at("__knexQueryUid", from)
+      # with none between the two, looking back for each one would read the text again
+      StatementText.last_in(text, "]", from, uid) if uid < text.bytesize && seek.at("]", from) < uid
+    end
+
+    # The last ` into text format for ` of the line.
+    def format_end(text, from, seek)
+      line = seek.at("\n", from)
+      return if FORMATS.all? { |mark| seek.at(mark, from) >= line }
+
+      FORMATS.filter_map { |mark| StatementText.last_in(text, mark, from, line) }.max
+    end
+
+    # The last end mark of the line, because a value may have one, or the first one further on. With none the text was cut,
+    # and it goes to the end, unless there is no value: `@p='?'`.
+    def command_type_end(text, from, seek)
+      following = seek.at(COMMAND_TYPE, from)
+      if following < text.bytesize
+        return [following, StatementText.last_in(text, COMMAND_TYPE, from, seek.at("\n", from)) || 0].max
+      end
+
+      text.bytesize unless text.byteindex(NO_VALUES, from)
+    end
+
     def written_blank_line(_text, from, seek) = seek.at("\\n\\n", from)
 
     # The rest of the line, unless what is there, with no quotes around it, is a name and nothing else.
@@ -361,10 +576,12 @@ module Fita
 
     def expected_end(_text, from, seek) = seek.at(". Expected ", from)
 
-    def last_of_text(text, from, _seek)
-      at = text.byterindex(")")
+    def last_of_text(text, from, _seek, mark = ")")
+      at = text.byterindex(mark)
       at && at >= from ? at : text.bytesize
     end
+
+    def last_bracket_of_text(text, from, seek) = last_of_text(text, from, seek, "]")
 
     # The text without what Postgres says in lines of its own. A line whose value is already gone stays: it says the
     # constraint's columns.

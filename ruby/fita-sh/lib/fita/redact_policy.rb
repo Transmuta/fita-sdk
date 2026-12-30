@@ -11,6 +11,8 @@ module Fita
     # The names of a secret parameter in a text (`?code=…`), a longer list.
     SECRET_WORD = /token|key|senha|secret|password|passwd|code|signature|sig|auth/i
 
+    TIME = /\A[0-9]+(?:\.[0-9]+)?(?:ms|[uµμn]?s)\z/
+
     # The redaction policy, from the `redact` option: what a name hides, and what cannot be a secret (`true`, `false` and
     # a count of tokens, `prompt_tokens: 812`). The app has the last word: `allow` lets an exact name through,
     # credentials included, and `fields` hides every value of a name.
@@ -50,6 +52,9 @@ module Fita
 
         chosen = chosen(name, Redact.normalize(name))
         return chosen unless chosen.nil?
+
+        # Ecto's time to read the rows, whose name has `code` in it
+        return false if name.casecmp?("decode") && TIME.match?(value)
 
         !harmless?(name, Redact.bare_value(value)) { |rest| SECRET_WORD.match?(rest) }
       end

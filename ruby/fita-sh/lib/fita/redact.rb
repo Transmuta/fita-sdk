@@ -1,8 +1,15 @@
 # frozen_string_literal: true
 
 require_relative "statement_text"
+require_relative "command_log"
+require_relative "query_log"
+require_relative "query_leads"
+require_relative "query_fields"
+require_relative "known"
 require_relative "driver_text"
+require_relative "readings"
 require_relative "redact_policy"
+require_relative "secrets"
 
 module Fita
   # What never leaves the app (https://fita.sh/docs/sdk, "What never leaves the app").
@@ -44,21 +51,15 @@ module Fita
     # and the equals sign, and the secret word is searched for in the name, in `hide_params`: with the word inside the
     # expression, a URL with "key" repeated and no equals sign would make the search backtrack at every letter. The second
     # group is what the object search has already redacted, and stays: the quoted value, or the whole `[redacted]`.
-    PARAM = /(?:\A|[?&;[:space:]\u{feff}])([a-z0-9_-]*+)=(?=(\\*+["']|(?-i:\[redacted\])(?=[,}\])"'#{StatementText::SPACES}&#]|\z))?)/i
-    PARAM_END = /[&##{StatementText::SPACES}"']/
-    # `Bearer <token>`: 8 or more token characters. Something short with only letters is a word ("Bearer authentication
-    # failed"), and stays.
-    BEARER = %r{(\A|[^a-z0-9])(bearer[ \t]++)([a-z0-9._~+/=-]{8,}+)}i
-    WORD = /\A[a-z]{1,19}\.?\z/i
-    # A JWT on its own. What comes before it cannot be from its alphabet: otherwise, a repeated "eyJ" would restart the
-    # search every three letters.
-    JWT = /(\A|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]++\.eyJ[A-Za-z0-9_-]++\.[A-Za-z0-9_-]*+/
-
+    PARAM = /(?:\A|[?&;[:space:]\u{feff}])([a-z0-9_-]*+)=(?=(\\*+["']|(?-i:\[redacted\])(?=[,}\])"' \t\n\r&#]|\z))?)/i
+    # an unusual space is part of the value: nobody knows which side of it the secret is on
+    PARAM_END = /[&# \t\n\r"']/
     # The object inside a text, by the `objects_about` rule of the contract: the name, what closes it (the quote, with the
     # backslashes of a JSON inside another, or the `]` of print_r), and the separator, which does not count when followed
     # by another one (`Token::create`, `token == x`). With `(?<!…)`, the search only starts at the beginning of a name, and
     # never backtracks.
-    NAMED = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]++)(?:(\\*+["'])|(\]))?+ *+(=>|:|=(?!>))(?![:=])( *+)(?=(\\*+["'])?)/
+    NAMED = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]++)(?:(\\*+["'])|(\]))?+[#{StatementText::SPACE}]*+(=>|:|=(?!>))(?![:=])
+             ([#{StatementText::SPACE}]*+)(?=(\\*+["'])?)/x
     # what opens, what closes and the quote, inside which brackets do not count. The `(?<!…)` reads each run of backslashes
     # only once
     NESTED = /([{\[])|([}\]])|(?<!\\)\\*+["']/
@@ -70,6 +71,8 @@ module Fita
     # what comes before a field's name
     OPENING = "{[(,".bytes.freeze
     SPACE = " ".ord
+    IS_SPACE = /\A[#{StatementText::SPACE}]\z/
+    MARK = /\G\\*+["']/
     BACKSLASH = "\\".ord
 
     # What the SDK itself puts in a log. Not an app field, so the field limit neither counts nor cuts it.
@@ -137,7 +140,7 @@ module Fita
 
     # The text with the value of every parameter that has a secret's name hidden. Positions are in bytes: in characters,
     # each one would cost a whole pass over text with accents.
-    def hide_params(text, policy)
+    def hide_params(text, policy, cover = nil)
       out = nil
       start = position = 0
       while (position = text.byteindex(PARAM, position))
@@ -148,7 +151,8 @@ module Fita
         finish = text.byteindex(PARAM_END, position) || text.bytesize
         next unless policy.secret_param?(found[1], text.byteslice(position, finish - position))
 
-        out = (out || +"") << text.byteslice(start, position - start) << REDACTED
+        out = (out || +"") << text.byteslice(start, position - start)
+        out << (cover ? cover.call(text.byteslice(position, finish - position)) : REDACTED)
         # the separator of the next one is not part of the value
         start = position = finish
       end
@@ -158,7 +162,7 @@ module Fita
     # The text without the values of the hidden-name fields of an object that became text: a JSON, an `inspect`, another
     # language's dump. In a single pass, which skips what it has already hidden. Positions are in bytes, as in
     # `hide_params`.
-    def hide_objects(text, policy)
+    def hide_objects(text, policy, cover = nil)
       out = nil
       last = position = 0
       while (start = text.byteindex(NAMED, position))
@@ -171,10 +175,12 @@ module Fita
         next if finish == position
         next if !mark && finish && !policy.secret_name?(found[1], bare_value(text.byteslice(position, finish - position)))
 
-        out = (out || +"") << text.byteslice(last, position - last) << mark.to_s << REDACTED
-        out << mark if mark && finish
+        hidden = "#{mark}#{REDACTED}#{mark if finish}" unless cover
         # what does not close (text that was cut) is hidden to the end
-        last = position = finish || text.bytesize
+        finish ||= text.bytesize
+        out = (out || +"") << text.byteslice(last, position - last)
+        out << (hidden || cover.call(text.byteslice(position, finish - position)))
+        last = position = finish
       end
       out ? out << text.byteslice(last, text.bytesize - last) : text
     end
@@ -186,14 +192,21 @@ module Fita
       return before == "[".ord && separator == "=>" if bracket
       return before == closing.getbyte(-1) if closing
       return true if mark || OPENING.include?(before)
-      return true if before == SPACE && start > 1 && OPENING.include?(text.getbyte(start - 2))
+      return true if after_opening?(text, start)
 
       glued?(text, separator, spaces, position)
     end
 
+    # Is there only a space between what opens an object and the name at `start`?
+    def after_opening?(text, start)
+      at = start - 1
+      at -= 1 while at.positive? && text.getbyte(at) & 0xC0 == 0x80
+      at.positive? && OPENING.include?(text.getbyte(at - 1)) && IS_SPACE.match?(text.byteslice(at, start - at))
+    end
+
     # `name:value`, the way Go writes a map. With a space after it, it may be prose, and `token://` is a URL.
     def glued?(text, separator, spaces, position)
-      separator == ":" && spaces.empty? && text.byteslice(position, 2) != "//"
+      separator == ":" && !spaces.start_with?(" ") && text.byteslice(position, 2) != "//"
     end
 
     # Where the value that starts at `position` ends, or `nil` if it does not close (the text was cut).
@@ -207,10 +220,27 @@ module Fita
         elsif closing || glued?(text, separator, spaces, position) then WORD_END
         else ITEM_END
         end
+      bare_end(text, position, stop)
+    end
+
+    # Where the value with no quotes that starts at `position` ends, without the spaces after it: `Login { Senha = s3 }`.
+    def bare_end(text, position, stop)
       finish = text.byteindex(stop, position) || text.bytesize
-      # trailing spaces are not part of the value: `Login { Senha = s3 }`
       finish -= 1 while finish > position && text.getbyte(finish - 1) == SPACE
       finish
+    end
+
+    # Where the value of a field that starts at `position` ends, whatever it is: quoted, a list, an object or bare.
+    def end_of_value(text, position)
+      finish =
+        if text.byteindex(MARK, position)
+          quoted_end(text, Regexp.last_match.byteoffset(0)[1], Regexp.last_match[0])
+        elsif [123, 91].include?(text.getbyte(position)) # { and [
+          nested_end(text, position)
+        else
+          bare_end(text, position, ITEM_END)
+        end
+      finish || text.bytesize
     end
 
     # The end of the quoted text that starts at `position`: after the same quote preceded by the same backslashes.
@@ -241,26 +271,14 @@ module Fita
       end
     end
 
-    # The text without what a driver wrote in it (the password of an address, the row), without credentials (`Bearer`, the
-    # JWT, an object's field and a parameter with a secret's name), always, and without cards, CPF and CNPJ when `patterns`
-    # is on. Order matters: a document replaced in the middle of a JWT would break it apart, and in
+    # The text without credentials (`Bearer` and the JWT, always; an object's field and a parameter with a secret's name),
+    # without what a driver wrote in it (the password of an address, the row), and without cards, CPF and CNPJ when `patterns`
+    # is on. Order matters: a document or a number replaced in the middle of a token would break it apart, and in
     # `authorization=Bearer abc` the field and the parameter only go up to the space.
-    def redact_text(value, policy)
+    def redact_text(value, policy, known = Known::NOTHING)
       out = utf8(value)
       out = "#{out[0, MAX_STRING]}…" if out.length > MAX_STRING
-      out = DriverText.hide(out)
-      if out.match?(/bearer/i)
-        out = out.gsub(BEARER) do |all|
-          m = Regexp.last_match
-          WORD.match?(m[3]) ? all : "#{m[1]}#{m[2]}#{REDACTED}"
-        end
-      end
-      out = out.gsub(JWT) { "#{Regexp.last_match(1)}#{REDACTED}" } if out.include?("eyJ")
-      out = hide_objects(out, policy) if out.match?(/[:=]/)
-      if policy.patterns && out.match?(/[0-9]/)
-        out = out.gsub(DIGIT_RUN) { |all| document(Regexp.last_match(1), Regexp.last_match(2), all) }
-      end
-      out.include?("=") ? hide_params(out, policy) : out
+      Secrets.hide(Secrets.around(out, policy) { |text| DriverText.hide(text, known) }, policy)
     end
 
     # The text in valid UTF-8: JSON would reject anything else. A byte that is not UTF-8 becomes U+FFFD.
@@ -339,7 +357,8 @@ module Fita
     # The data of an item (`type`: "log", "error", "event"…) redacted, with the SDK's ids untouched.
     def redact_item(type, data, policy)
       log = type.to_s == "log"
-      clean = log ? walk_entries(within_ceiling(data), 0, policy, {}.compare_by_identity) : redact(data, policy)
+      known = Known.of(log, data)
+      clean = log ? walk_entries(within_ceiling(data), 0, policy, {}.compare_by_identity, known) : redact(data, policy, known)
       if log && clean.is_a?(Hash) && clean["message"].is_a?(String)
         clean["message"] = scrub_message(clean["message"], data, policy)
       end
@@ -354,6 +373,9 @@ module Fita
     rescue StandardError
       clean
     end
+
+    # what MongoDB says of a document that does not pass the collection's validation: the value it had
+    CONSIDERED = %w[failingDocumentId consideredValue consideredValues].freeze
 
     # The log with the app's first `MAX_KEYS` fields, and with all of the SDK's.
     def within_ceiling(data)
@@ -412,19 +434,19 @@ module Fita
 
     # A copy of the value that can become JSON, already without what cannot leave. Never raises: what cannot be read (a
     # `to_s` that raises, a cycle, an odd type) becomes text or disappears.
-    def redact(value, policy)
+    def redact(value, policy, known = Known::NOTHING)
       seen = {}.compare_by_identity
-      result = walk(value, 0, policy, seen)
+      result = walk(value, 0, policy, seen, known)
       result.equal?(MISSING) ? nil : result
     end
 
     # The redacted value, or `MISSING` for what disappears. What cannot be read becomes `[unreadable]`, only in its place.
-    def walk(v, depth, policy, seen)
+    def walk(v, depth, policy, seen, known)
       case v
       when nil, true, false, Integer then return v
       when Float then return v.finite? ? v : v.to_s
-      when String then return redact_text(v, policy)
-      when Symbol then return redact_text(v.to_s, policy)
+      when String then return redact_text(v, policy, known)
+      when Symbol then return redact_text(v.to_s, policy, known)
       when Proc, Method, UnboundMethod then return MISSING
       end
       return "[…]" if depth >= MAX_DEPTH || (seen[:objects] = seen.fetch(:objects, 0) + 1) > MAX_OBJECTS
@@ -432,7 +454,7 @@ module Fita
 
       seen[v] = true
       begin
-        walk_object(v, depth, policy, seen)
+        walk_object(v, depth, policy, seen, known)
       rescue *Guard::INTERNAL
         "[unreadable]"
       ensure
@@ -440,43 +462,75 @@ module Fita
       end
     end
 
-    def walk_object(v, depth, policy, seen)
+    def walk_object(v, depth, policy, seen, known)
       case v
       when Time then time_text(v)
       when Exception
-        walk(Errors.field(v), depth, policy, seen)
-      when Array then walk_list(v.first(MAX_ITEMS), depth, policy, seen)
-      when Hash then walk_entries(v.first(MAX_KEYS), depth, policy, seen)
-      when Struct then walk_entries(v.to_h.first(MAX_KEYS), depth, policy, seen)
+        walk(Errors.field(v), depth, policy, seen, known)
+      when Array then walk_list(v.first(MAX_ITEMS), depth, policy, seen, known)
+      when Hash then walk_entries(v.first(MAX_KEYS), depth, policy, seen, known)
+      when Struct then walk_entries(v.to_h.first(MAX_KEYS), depth, policy, seen, known)
       else
         if defined?(::Date) && ::Date === v
           v.iso8601
         elsif defined?(::Set) && ::Set === v
-          walk_list(v.first(MAX_ITEMS), depth, policy, seen)
+          walk_list(v.first(MAX_ITEMS), depth, policy, seen, known)
         elsif defined?(::Data) && ::Data === v && v.respond_to?(:to_h)
-          walk_entries(v.to_h.first(MAX_KEYS), depth, policy, seen)
+          walk_entries(v.to_h.first(MAX_KEYS), depth, policy, seen, known)
         else
-          redact_text(text_of(v), policy)
+          redact_text(text_of(v), policy, known)
         end
       end
     end
 
-    def walk_list(items, depth, policy, seen)
+    def walk_list(items, depth, policy, seen, known)
       items.map do |item|
-        clean = walk(item, depth + 1, policy, seen)
+        clean = walk(item, depth + 1, policy, seen, known)
         clean.equal?(MISSING) ? nil : clean
       end
     end
 
-    def walk_entries(entries, depth, policy, seen)
+    def walk_entries(entries, depth, policy, seen, known)
+      named = entries.map { |k, val| [k.is_a?(String) ? utf8(k) : text_of(k), val] }
+      fields = named.to_h
+      inside = !known.mysql && Known.mysql_error?(fields) ? Known::Facts.new(true, known.query, known.gorm) : known
+      query = known.query || QueryFields.in?(fields)
+      # only the query's own fields are read as one, and in an ORM's logger the message too
+      its = query ? Known::Facts.new(inside.mysql, true, inside.gorm || QueryFields.gorm?(fields)) : inside
+      # Laravel's log has the query as its message, and the parameters as fields
+      listed = depth.zero? && QueryFields.waits?(fields["message"].nil? ? fields["msg"] : fields["message"])
+      command = CommandLog.command_of(fields)
       out = {}
-      entries.each do |k, val|
-        key = k.is_a?(String) ? utf8(k) : text_of(k)
-        clean = policy.secret_name?(key, val) ? REDACTED : walk(val, depth + 1, policy, seen)
+      named.each do |key, val|
+        val = if command && CommandLog.document_field?(key) && !blank?(val) then CommandLog.hide_field(val, command)
+              elsif query then piece(key, val, policy, inside)
+              else val
+              end
+        clean = if CONSIDERED.include?(key) || parameters?(key, val, query, listed) || policy.secret_name?(key, val) then REDACTED
+                else walk(val, depth + 1, policy, seen, QueryFields.query?(key) ? its : inside)
+                end
         # the name is the app's text as much as the value is
         out[redact_text(key, policy)] = clean unless clean.equal?(MISSING)
       end
       out
+    end
+
+    # Are they the parameters of the query beside them?
+    def parameters?(name, value, query, listed)
+      return false unless ((query || listed) && QueryFields.bind?(name)) || (listed && QueryFields.listed?(name, value))
+
+      !blank?(value)
+    end
+
+    def blank?(value) = NilClass === value || TrueClass === value || FalseClass === value || (Array === value && value.empty?)
+
+    # A piece of the query beside it. A database's sentence in it is read before the piece takes the number that tells which
+    # database it is.
+    def piece(name, value, policy, known)
+      return value unless name == "where" && String === value
+
+      aside = Known::Facts.new(known.mysql, false, known.gorm)
+      Secrets.around(utf8(value), policy) { |text| QueryLog.piece(DriverText.hide(text, aside)) }
     end
   end
 end

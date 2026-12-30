@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "../../fita-sh/test/cost"
 
 # The query of a database span without its values (`contract/driver_text.json`): the rule, from the file itself, and the way
 # out of the app, whatever instrumentation made the span.
@@ -15,11 +16,24 @@ class QueryTextTest < Minitest::Test
     assert_operator DRIVER["query_spans"].size, :>, 5
   end
 
+  def test_a_secret_with_no_quotes_goes_whole
+    value = "ab-4932-notasecret-77-x"
+    ["a = Bearer ", "api_key: ", "token = ", "`token` = "].each do |name|
+      ["postgresql", "mysql", ""].each do |system|
+        refute_includes QueryText.hide("select * from t where #{name}#{value} and b = 1", system), "notasecret"
+      end
+    end
+    assert_equal "select ? from t where token = ? and b = ?",
+                 QueryText.hide("select 1 from t where token = #{value} and b = 1", "postgresql")
+    kept = "select * from t where token = ?::text and key = $1"
+    assert_equal kept, QueryText.hide(kept, "postgresql")
+  end
+
   def test_the_commands_are_the_ones_of_the_contract
     assert_equal DRIVER["redis_commands"].sort, Commands::REDIS.keys.sort
     assert_equal DRIVER["redis_modules"].sort, Commands::MODULES.sort
-    assert_equal DRIVER["mongodb_commands"].sort, Commands::MONGO.keys.sort
-    assert_equal DRIVER["mongodb_on_collection"].sort, Commands::ON_COLLECTION.keys.sort
+    assert_equal DRIVER["mongodb_commands"].sort, Fita::Documents::MONGO.keys.sort
+    assert_equal DRIVER["mongodb_on_collection"].sort, Fita::Documents::ON_COLLECTION.keys.sort
   end
 
   DRIVER["queries"].each do |c|
@@ -42,17 +56,9 @@ class QueryTextTest < Minitest::Test
 
   DRIVER["query_cost"].each do |c|
     define_method("test_cost_#{c["name"]}") do
-      given, expected = %w[input expected].map { |k| c[k].map { |text, times| text * times }.join }
-      best = Array.new(3) do
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        got = QueryText.hide(given, c["system"].to_s)
-        spent = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000
-        assert_equal expected, got
-        spent
-      end.min
-      # counting the lines makes each one slower, and the limit is of the code without it
-      slower = defined?(Coverage) && Coverage.running? ? 2 : 1
-      assert_operator best, :<, DRIVER["cost_max_ms"] * slower
+      assert_equal Cost.build(c["expected"]), QueryText.hide(Cost.build(c["input"]), c["system"].to_s)
+      rule = DRIVER["cost_growth"]
+      assert_operator Cost.growth(c["input"], rule) { |text| QueryText.hide(text, c["system"].to_s) }, :<=, rule["max_ratio"]
     end
   end
 

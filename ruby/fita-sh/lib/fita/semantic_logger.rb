@@ -76,7 +76,7 @@ module Fita
 
         moment = captured(log)
         @client.log_line("semantic_logger", level_of(log),
-                         origin: log.name.is_a?(String) && !log.name.empty? ? log.name : nil,
+                         origin: origin(log),
                          moment: moment.is_a?(Client::Moment) ? moment : Client::Moment.new({}, {}),
                          at: log.time.is_a?(Time) ? log.time : nil) { read(log) }
         true
@@ -102,6 +102,8 @@ module Fita
 
       private
 
+      def origin(log) = (log.name if log.name.is_a?(String) && !log.name.empty?)
+
       def level_of(log) = LEVELS[log.level.to_s.to_sym] || "info"
 
       # The line as `[message, fields]`: the named tags, the tags, the payload, the duration and the error.
@@ -121,7 +123,7 @@ module Fita
 
       # On the thread that wrote the line: the user, the flags and the trace at that moment.
       def capture(log)
-        context = @client.snapshot(level_of(log), log.message.to_s)
+        context = @client.snapshot(level_of(log), log.message.to_s, origin(log))
         return if context.nil?
 
         if log.respond_to?(:capture)

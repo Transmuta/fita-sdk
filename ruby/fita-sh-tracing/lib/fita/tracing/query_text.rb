@@ -19,17 +19,18 @@ module Fita
       DOCUMENT = %w[elasticsearch opensearch dynamodb aws.dynamodb couchdb].freeze
       COMMAND = %w[redis valkey memcached].freeze
 
+      # The names of a secret the app didn't have to say: a span goes through the app's own policy later.
+      DEFAULT_POLICY = Redact.make_policy
+
       # What goes out is at most this size, in characters, and what comes after it isn't read.
       MAX_OUT = Redact::MAX_STRING
 
-      LETTER = "A-Za-z0-9_\\u{80}-\\u{10ffff}"
-      IN_WORD = "#{LETTER}$@#".freeze
-      WORD = /[#{IN_WORD}]+/
+      LETTER = Documents::LETTER
+      IN_WORD = Documents::IN_WORD
       PLACEHOLDER = /[$?:][0-9]+/
       PREFIX = /\A(?:[enxb]|n?q)\z/i
-      TEXT_STOP = /['"\\]/
+      TEXT_STOP = Documents::TEXT_STOP
       COMMENT_MARK = %r{/\*|\*/}
-      FIELD = /[#{StatementText::SPACES}]*:/
       CHARACTER = /./m
       PAIRS = { "[" => "]", "(" => ")", "<" => ">", "{" => "}" }.freeze
 
@@ -38,9 +39,8 @@ module Fita
       plain = lambda do |first|
         %r{(?:(?:#{first})[#{IN_WORD}]*+(?!['&])|[^#{IN_WORD}'"`/.:?-]|\.(?![0-9])|:(?![0-9])|\?[0-9]*+|-(?!-)|/(?!\*))+}
       end
-      PLAIN = plain.call("[A-Za-z_@\\u{80}-\\u{10ffff}]|#(?![0-9])")
-      PLAIN_MYSQL = plain.call("[A-Za-z_@\\u{80}-\\u{10ffff}]")
-      PLAIN_DOCUMENT = /(?:[A-Za-z_$@#\u{80}-\u{10ffff}][#{IN_WORD}]*+|[^#{IN_WORD}'".-]|[.-](?![0-9]))+/
+      PLAIN = plain.call("[A-Za-z_@#{StatementText::WIDE}]|#(?![0-9])")
+      PLAIN_MYSQL = plain.call("[A-Za-z_@#{StatementText::WIDE}]")
 
       COMMAND_START = /\A[#{StatementText::SPACES}]*([A-Za-z][A-Za-z0-9_.-]{0,29})(?![^#{StatementText::SPACES}])(?:[#{StatementText::SPACES}]+([A-Za-z][A-Za-z_-]{0,39}:)?)?/
       HIDDEN_COMMAND = /\A([A-Za-z][A-Za-z0-9_.-]{0,29})(?: \?)*+\z/
@@ -74,7 +74,7 @@ module Fita
       def known_by(system)
         return Commands.method(:redis?) if system.start_with?(*COMMAND)
 
-        Commands.method(:mongo?) if system.start_with?("mongodb")
+        Documents.method(:mongo?) if system.start_with?("mongodb")
       end
 
       def texts(attributes, keys)
@@ -100,15 +100,18 @@ module Fita
       # The query without the values in it. `system` is the span's `db.system.name`, or `db.system`, and `operation` what it
       # says the query does.
       def hide(query, system, max = MAX_OUT, operation: nil)
-        text = Redact.utf8(query)
+        Secrets.around(Redact.utf8(query), DEFAULT_POLICY, "?") { |text| without_values(text, system, max, operation) }
+      end
+
+      def without_values(text, system, max, operation)
         name = system.downcase
         return command(text) if name.start_with?(*COMMAND)
 
         document = text.match?(IS_DOCUMENT)
         if name.start_with?("mongodb")
-          return document ? MongoDocument.new(text, max, operation.to_s).to_s : mongo_text(text, max)
+          return document ? Documents::Command.new(text, max, operation.to_s).to_s : mongo_text(text, max)
         end
-        return Document.new(text, max).to_s if document || name.start_with?(*DOCUMENT)
+        return Documents::Document.new(text, max).to_s if document || name.start_with?(*DOCUMENT)
 
         Sql.new(text, max, name).to_s
       end
@@ -131,70 +134,18 @@ module Fita
       def mongo_text(text, max)
         found = FIRST_WORD.match(text)
         name = found && found[1].partition("(").first.rpartition(".").last
-        return Document.new(text, max).to_s if name.nil? || Commands.mongo?(name)
+        return Documents::Document.new(text, max).to_s if name.nil? || Documents.mongo?(name)
 
-        "?#{Document.new(found.post_match, max)}"
-      end
-
-      # The text with each value replaced. `piece` says where the one at a position ends and, when it isn't to stay, what goes
-      # in its place.
-      class Reader
-        def initialize(text, max)
-          @text = text
-          @size = text.bytesize
-          @scanner = StringScanner.new(text)
-          @max = max
-        end
-
-        def to_s
-          out = +""
-          done = at = 0
-          # a character has up to 4 bytes
-          while out.bytesize + at - done <= @max * 4
-            at = after(plain, at)
-            break if at >= @size
-
-            finish, instead = piece(at)
-            if instead
-              out << @text.byteslice(done, at - done) << instead
-              done = finish
-            end
-            at = finish
-          end
-          out << @text.byteslice(done, at - done)
-          out.length > @max ? out[0, @max + 1] : out
-        end
-
-        private
-
-        # The end of what `pattern` matches at `at`, or `at` when it doesn't.
-        def after(pattern, at)
-          return at if at >= @size
-
-          @scanner.pos = at
-          at + (@scanner.skip(pattern) || 0)
-        end
-
-        # After the first `mark` from `from` on, or the end of the text.
-        def past(mark, from) = (at = @text.byteindex(mark, from)) ? at + mark.bytesize : @size
-
-        def digit?(at) = (byte = @text.getbyte(at)) && byte.between?(48, 57)
-
-        # Is it the byte of a letter, a digit, `_` or a character that is not ASCII at `at`?
-        def letter?(at) = !at.negative? && StatementText.letter?(@text.getbyte(at))
-
-        # After the word at `at`, or after the character when there is none.
-        def word_end(at)
-          finish = after(WORD, at)
-          finish > at ? finish : at + 1
-        end
+        "?#{Documents::Document.new(found.post_match, max)}"
       end
 
       # A query in SQL, or in a language that writes its values like it.
-      class Sql < Reader
+      class Sql < Documents::Reader
         def initialize(text, max, system)
           super(text, max)
           @mysql = system.start_with?(*LIKE_MYSQL)
+          # SQLite takes a text between double quotes, and GORM writes its values so
+          @texts = @mysql || StatementText.backticks?(text)
           # does a backslash escape a quote in this database? `nil` when nobody said which one it is
           @escapes = if @mysql then true
                      elsif system.start_with?(*PLAIN_BACKSLASH) then false
@@ -217,7 +168,7 @@ module Fita
         end
 
         def quoted(at, byte)
-          return [text_end(at + 1, byte, @escapes), "?"] if byte == 39 || (byte == 34 && @mysql)
+          return [text_end(at + 1, byte, @escapes), "?"] if byte == 39 || (byte == 34 && @texts)
 
           finish = @text.byteindex(byte.chr, at + 1) or return [@size, "?"]
           name = finish == at + 1 || StatementText.name?(@text, at + 1, finish)
@@ -245,7 +196,7 @@ module Fita
         end
 
         def placeholder(at, byte)
-          return if byte == 58 && letter?(at - 1) # :
+          return if byte == 58 && letter_before?(at) # :
 
           finish = after(PLACEHOLDER, at)
           return [finish, nil] if finish > at
@@ -258,7 +209,7 @@ module Fita
         def number_after_dot(at)
           return [at + 1, nil] unless digit?(at + 1)
           # `users.2fa`: the name goes on
-          return [word_end(at + 1), nil] if letter?(at - 1) || (at.positive? && [34, 96, 93].include?(@text.getbyte(at - 1)))
+          return [word_end(at + 1), nil] if letter_before?(at) || (at.positive? && [34, 96, 93].include?(@text.getbyte(at - 1)))
 
           [after(StatementText::NUMBER, at), "?"]
         end
@@ -287,6 +238,8 @@ module Fita
 
         # After the quote that closes the text that starts at `from`.
         def text_end(from, quote, escapes)
+          return from + 2 if StatementText.escape_mark?(@text, from, quote)
+
           while (at = @text.byteindex(TEXT_STOP, from))
             from = at + 1
             following = @text.getbyte(from)
@@ -314,75 +267,6 @@ module Fita
             return from if depth.zero?
           end
           @size
-        end
-      end
-
-      # A command as a document, in JSON or as a language writes it (MongoDB, Elasticsearch).
-      class Document < Reader
-        private
-
-        def plain = PLAIN_DOCUMENT
-
-        def piece(at)
-          byte = @text.getbyte(at)
-          return text(at, byte) if [34, 39].include?(byte) # " '
-
-          finish = after(StatementText::NUMBER, byte == 45 ? at + 1 : at) # -
-          finish > at + 1 || digit?(at) ? [finish, "\"?\""] : [word_end(at), nil]
-        end
-
-        def text(at, quote)
-          finish, field = text_of(at, quote)
-          [finish, field ? nil : "\"?\""]
-        end
-
-        # The end of the text that starts at `at` and, when it is the name of a field, that name.
-        def text_of(at, quote)
-          finish = at + 1
-          while (finish = @text.byteindex(TEXT_STOP, finish)) && (found = @text.getbyte(finish)) != quote
-            escaped = found == 92 && [34, 39, 92].include?(@text.getbyte(finish + 1))
-            finish += escaped ? 2 : 1
-          end
-          return [@size, nil] unless finish
-
-          field = finish > at + 1 && after(FIELD, finish + 1) > finish + 1 && StatementText.name?(@text, at + 1, finish)
-          [finish + 1, field ? @text.byteslice(at + 1, finish - at - 1) : nil]
-        end
-      end
-
-      # A command of MongoDB as a document: its first field is the name of the command. `operation` is what the span says it
-      # does, or an empty text.
-      class MongoDocument < Document
-        FIRST_TEXT = /[#{StatementText::SPACES}{\[]*(?=["'])/
-        COLLECTION = /[#{StatementText::SPACES}]*:[#{StatementText::SPACES}]*["']/
-
-        def initialize(text, max, operation)
-          super(text, max)
-          @operation = operation
-          @first = @scanner.skip(FIRST_TEXT)
-        end
-
-        private
-
-        def text(at, quote)
-          return super unless at == @first
-
-          finish, field = text_of(at, quote)
-          return [finish, "\"?\""] unless field
-          return [finish, nil] unless [field, ""].include?(@operation)
-          # a command that isn't one is what somebody sent
-          return [finish, "\"?\""] unless @operation.empty? || Commands.mongo?(field)
-
-          [collection_end(field, finish), nil]
-        end
-
-        # Where the name of the collection after the command ends, or `at` when there is none.
-        def collection_end(field, at)
-          from = after(COLLECTION, at)
-          return at if from == at || !Commands.on_collection?(field)
-
-          close = @text.byteindex(@text.byteslice(from - 1, 1), from)
-          close && close > from && StatementText.name?(@text, from, close) ? close + 1 : at
         end
       end
     end
