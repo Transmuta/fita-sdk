@@ -10,8 +10,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
@@ -68,31 +70,29 @@ class ContractTest {
         return cases;
     }
 
-    /** A text in repeated pieces: {@code [text, times]}. */
-    static String join(Object pieces) {
-        StringBuilder out = new StringBuilder();
-        for (List<Object> p : (List<List<Object>>) pieces) out.append(((String) p.get(0)).repeat(((Number) p.get(1)).intValue()));
-        return out.toString();
-    }
-
     @Test
     void redactCost() throws Exception {
         Map<String, Object> c = load("redact.json");
-        long max = ((Number) c.get("cost_max_ms")).longValue() * 1_000_000;
+        Growth growth = new Growth(c);
         List<Map<String, Object>> cases = new ArrayList<>(list(c, "cost"));
         cases.addAll(list(c, "objects_cost"));
         assertTrue(cases.size() >= 20);
         for (Map<String, Object> k : cases) {
-            String text = join(k.get("input"));
-            String want = join(k.get("expected"));
-            long best = Long.MAX_VALUE;
-            for (int i = 0; i < 3; i++) {
-                long started = System.nanoTime();
-                String got = Redact.redactText(text, Redact.Policy.defaults());
-                best = Math.min(best, System.nanoTime() - started);
-                assertEquals(want, got, (String) k.get("name"));
-            }
-            assertTrue(best <= max, k.get("name") + ": " + best / 1_000_000 + " ms");
+            String name = (String) k.get("name");
+            assertEquals(Growth.join(k.get("expected")), Redact.redactText(Growth.join(k.get("input")), Redact.Policy.defaults()), name);
+            growth.check(name, k.get("input"), text -> Redact.redactText(text, Redact.Policy.defaults()));
+        }
+    }
+
+    /** The spaces are written out in each language, whose own {@code \\s} may have others. */
+    @Test
+    void spaces() throws Exception {
+        Set<Character> spaces = new HashSet<>();
+        for (Object space : (List<Object>) ((Map<String, Object>) load("redact.json").get("v2")).get("spaces")) spaces.add((char) Integer.parseInt((String) space, 16));
+        Pattern inside = Pattern.compile("[" + Redact.SPACES + "]");
+        for (int c = 0; c <= Character.MAX_VALUE; c++) {
+            assertEquals(spaces.contains((char) c), ObjectText.isSpace((char) c), Integer.toHexString(c));
+            assertEquals(spaces.contains((char) c), inside.matcher(String.valueOf((char) c)).matches(), Integer.toHexString(c));
         }
     }
 

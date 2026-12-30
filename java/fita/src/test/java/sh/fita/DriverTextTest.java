@@ -2,13 +2,16 @@ package sh.fita;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /** What a driver writes in a text never leaves the app, by any path ({@code contract/driver_text.json}). */
@@ -16,8 +19,6 @@ import org.junit.jupiter.api.Test;
 class DriverTextTest extends WithClient {
     // no option lets it through
     private static final Redact.Policy OPEN = new Redact.Policy(null, null, List.of("password"), false);
-
-    private static final ThreadMXBean CLOCK = ManagementFactory.getThreadMXBean();
 
     private static final String ADDRESS = "connect failed: postgres://shop:test@db.example/shop";
     private static final String ROW = "Duplicate entry 'ana@example.com' for key 'users.email'";
@@ -32,11 +33,69 @@ class DriverTextTest extends WithClient {
         List<Map<String, Object>> cases = new ArrayList<>(ContractTest.list(c, "passwords"));
         cases.addAll(ContractTest.list(c, "rows"));
         cases.addAll(ContractTest.list(c, "statements"));
-        assertTrue(cases.size() >= 154);
+        cases.addAll(ContractTest.list(c, "query_logs"));
+        assertTrue(cases.size() >= 237);
         for (Map<String, Object> k : cases) {
-            assertEquals(k.get("expected"), clean((String) k.get("input")), (String) k.get("name"));
-            assertEquals(k.get("expected"), clean((String) k.get("expected")), "again: " + k.get("name"));
+            DriverText.Known known = new DriverText.Known(false, QueryLog.isLogger(k.get("logger")));
+            assertEquals(k.get("expected"), Redact.redactText((String) k.get("input"), OPEN, known), (String) k.get("name"));
+            assertEquals(k.get("expected"), Redact.redactText((String) k.get("expected"), OPEN, known), "again: " + k.get("name"));
         }
+    }
+
+    @Test
+    void theLoggersOfTheQueries() throws Exception {
+        List<String> names = (List<String>) ContractTest.load("driver_text.json").get("query_loggers");
+        assertEquals(names.stream().map(name -> name.toLowerCase(Locale.ROOT)).collect(Collectors.toList()), QueryLog.LOGGERS);
+        for (String name : names) {
+            for (String logger : new String[] {name, name + ".x", name + ":x", name.toUpperCase(Locale.ROOT)}) assertTrue(QueryLog.isLogger(logger), logger);
+            for (String logger : new String[] {name + "x", "x." + name}) assertFalse(QueryLog.isLogger(logger), logger);
+        }
+        assertFalse(QueryLog.isLogger(null));
+    }
+
+    /** A whole item, whose fields say more than the text. */
+    @Test
+    void items() throws Exception {
+        List<Map<String, Object>> cases = ContractTest.list(ContractTest.load("driver_text.json"), "items");
+        assertTrue(cases.size() >= 11);
+        for (Map<String, Object> k : cases) {
+            assertEquals(k.get("expected"), Redact.redactItem(k.get("type"), (Map<String, Object>) k.get("input"), Redact.Policy.defaults()), (String) k.get("name"));
+        }
+    }
+
+    /** Knowing the logger never hides less: no word stays only because of it. */
+    @Test
+    void theLoggerNeverHidesLess() throws Exception {
+        Map<String, Object> c = ContractTest.load("driver_text.json");
+        for (String list : new String[] {"passwords", "rows", "statements", "query_logs", "steps"}) {
+            for (Map<String, Object> k : ContractTest.list(c, list)) {
+                String text = (String) k.get("input");
+                String without = Redact.redactText(text, OPEN, DriverText.Known.NOTHING);
+                assertNothingMore(without, Redact.redactText(text, OPEN, new DriverText.Known(false, true)), (String) k.get("name"));
+            }
+        }
+        for (Map<String, Object> k : ContractTest.list(c, "items")) {
+            Map<String, Object> item = new LinkedHashMap<>((Map<String, Object>) k.get("input"));
+            item.remove("logger");
+            String without = String.valueOf(Redact.redactItem("log", item, OPEN));
+            for (String logger : QueryLog.LOGGERS) {
+                item.put("logger", logger);
+                Map<String, Object> with = new LinkedHashMap<>(Redact.redactItem("log", item, OPEN));
+                with.remove("logger");
+                assertNothingMore(without, with.toString(), logger + ": " + k.get("name"));
+            }
+        }
+    }
+
+    private static void assertNothingMore(String without, String with, String name) {
+        List<String> more = words(with);
+        for (String word : words(without)) more.remove(word);
+        more.removeIf(word -> word.isEmpty() || word.equals("redacted"));
+        assertEquals(List.of(), more, name + "\n" + with + "\n" + without);
+    }
+
+    private static List<String> words(String text) {
+        return new ArrayList<>(List.of(text.split("[^\\p{L}\\p{N}@.]+")));
     }
 
     /** A log as a step of the trail: hidden before it is joined in one line and cut. */
@@ -46,19 +105,80 @@ class DriverTextTest extends WithClient {
         assertTrue(cases.size() >= 2);
         for (Map<String, Object> k : cases) {
             Trail trail = new Trail();
-            trail.log("info", (String) k.get("input"));
+            trail.log("info", (String) k.get("input"), (String) k.get("logger"), OPEN);
             assertEquals(k.get("expected"), trail.values().get(0).get("message"), (String) k.get("name"));
         }
+    }
+
+    /** A statement takes its numbers out, and never one of the middle of a token, which would let the rest go. */
+    @Test
+    void tokensInAStatement() {
+        for (String token : new String[] {"Bearer 8S-4932-joRpTiLi", "eyJhbGciOi-7-J9.eyJzdWIi-4932-OiJ1.c2ln-41-bmF0"}) {
+            String left = token.startsWith("Bearer") ? "Bearer [redacted]" : "[redacted]";
+            for (String text : new String[] {
+                "select * from t where a = %s and b = 1", "updaet %s set a = 1", "Failing row contains (7, %s).",
+                "insert into t values (%s, 7) - duplicate entry", "(raised as a result of Query-invoked: select * from t where a = %s)",
+            }) {
+                String written = text.replace("%s", token);
+                for (boolean query : new boolean[] {false, true}) {
+                    DriverText.Known known = new DriverText.Known(false, query);
+                    assertNoToken(Redact.redactText(written, OPEN, known));
+                }
+                Trail trail = new Trail();
+                trail.log("info", written, "sequelize", OPEN);
+                assertNoToken(trail.values().toString());
+                assertNoToken(Errors.message(new IllegalStateException(written)));
+            }
+            Map<String, Object> item = Map.of("message", "x", "logger", "sequelize", "query", "select 1", "where", "a = " + token + " and b = 1");
+            Map<String, Object> clean = Redact.redactItem("log", item, OPEN);
+            assertEquals("a = " + left + " and b = [redacted]", clean.get("where"));
+        }
+    }
+
+    /** The same for what a secret name has, and the names the app added are known too, also in an error's message. */
+    @Test
+    void secretsByNameInAStatement() {
+        Redact.Policy policy = new Redact.Policy(List.of("voucher"), null, null, false);
+        Redact.Policy before = Errors.policy;
+        Errors.policy = policy;
+        try {
+            for (String field : new String[] {"token=%s", "token = %s", "api_key: %s", "{token:%s, b:1}", "{'token': '%s'}", "password=\"%s\"", "voucher = %s", "[token] => %s"}) {
+                String written = "updaet t set a = 7 where b in (3) and " + field.replace("%s", "8S-4932-joRpTiLi");
+                for (boolean query : new boolean[] {false, true}) assertNoToken(Redact.redactText(written, policy, new DriverText.Known(false, query)));
+                assertNoToken(Redact.redactText(Errors.message(new IllegalStateException("insert into t values (7) - " + written)), policy));
+                Trail trail = new Trail();
+                trail.log("info", written, "sequelize", policy);
+                assertNoToken(trail.values().toString());
+            }
+            assertNoToken(Redact.redactText("syntax error at or near \"{\"token\":[\"joRp','8S-4932']}\"", policy));
+        } finally {
+            Errors.policy = before;
+        }
+    }
+
+    private static void assertNoToken(String text) {
+        for (String piece : new String[] {"8S", "joRp", "eyJ", "OiJ1", "c2ln", "bmF0"}) assertFalse(text.contains(piece), text);
+    }
+
+    @Test
+    void aLongStep() {
+        Trail trail = new Trail();
+        trail.log("info", "Failing row contains (" + "ana, ".repeat(500) + "7).", null, OPEN);
+        assertEquals("Failing row contains ([redacted]).", trail.values().get(0).get("message"));
     }
 
     @Test
     void cost() throws Exception {
         Map<String, Object> c = ContractTest.load("driver_text.json");
+        Growth growth = new Growth(c);
         List<Map<String, Object>> cases = ContractTest.list(c, "cost");
-        assertTrue(cases.size() >= 17);
-        // the machine compiles the code on the way
-        for (int i = 0; i < 3; i++) for (Map<String, Object> k : cases) clean(ContractTest.join(k.get("input")));
-        for (Map<String, Object> k : cases) assertFast(ContractTest.join(k.get("input")), ContractTest.join(k.get("expected")), c, (String) k.get("name"));
+        assertTrue(cases.size() >= 27);
+        for (Map<String, Object> k : cases) {
+            DriverText.Known known = new DriverText.Known(false, QueryLog.isLogger(k.get("logger")));
+            String name = (String) k.get("name");
+            assertEquals(Growth.join(k.get("expected")), Redact.redactText(Growth.join(k.get("input")), OPEN, known), name);
+            growth.check(name, k.get("input"), text -> Redact.redactText(text, OPEN, known));
+        }
         // each beginning over and over, with no end
         for (String piece : new String[] {
             "a://b:c@", "a://b:c@d@", "invalid input syntax for ", "invalid input syntax for : \\\\\"", " at or near \"", "Failing row contains ()x",
@@ -66,21 +186,32 @@ class DriverTextTest extends WithClient {
             "\\nLINE 1: x", "[SQL: ''", "a://b:c d", "jdbc:oracle:a/",
             "SQL ['", "SQL [", "SQL ['a'b", "] [select '", "] [update x", "SQL ['a']; ", "SQL [[", "SQL [\"@", "SQL [\\\"@", "SQL [\"@\"]; ", " started at position ", " started at position  in SQL ", " and token 'a@", " input 'a@", "update a set b = c ", "[update a set b ", "[insert into a ", "[with a ", "[delete from a ", "[create user a ", "[merge into a ", "select 'a - ", " - near 'select ",
             "$a$ select 'a' - ", "\n at select a, - ", "` invocation{", " query, but found `", " query, but found 'a' ", "Failed to parse ", "could not execute [", "Failed query: $a", "executing SQL [] ['", " [from 'a",
+            "Token \"", "Expected JSON value, but found \"", "error processing query: Tree: ", "failingDocumentId: {", "consideredValue: \"", "bindings: [", "bindings: []__knexQueryUid", "binding parameter - [",
+            "[Parameters=[", "near \"'", "select 'a': pq: ", ": ERROR: near 'select ", "do cast(", "Query: ", "Hibernate: select ", "(0.001) select a; args=(", "(0.001) select a; alias=", "Executing (default): select 'a'; ",
+            "Execut", "(1ms) ", "(1ms) select ", "(1ms) /* ", "QUERY OK db=1 ", "[1ms] [rows:1] [", "[1ms] [rows:1] a {'", "[generated in 1s] (", "\nselect a from b ", "\nselect a from b where ", "\nupdate a set ", "\nwith a as (", "select a from b where c = 1 - ", "__knexQueryUid: 'a', ",
+            "Setting SQL statement parameter value: , parameter value [", "The following parameters are used for x with: [", "Binding variable 1: ", "Named parameters: {", "Processing attribute `a` : value = ", "[QUOTED_STRING] x: '",
+            "processQuery() : ", "HQL: from ", "SQL: 'prep0: ", "statement [prep0: select ", "generating (from ", "from a where b = 'c', time: 1ms, rows: 1", "==> Parameters: ", "                    : |", "a.", "a.b{",
+            "[1ms] [rows:1] [ \"", "\u001b[1m query ",
+            "{\"sql\": \"select ", "{\"sql\":\"", "{\"sql\":\"select a\",\"binds\":[", "unable to encode ", "unable to encode a into text format for ", "'a' does not appear to be an IPv4 or IPv6 ", "b'", "SlowQuery: 1 milliseconds. SQL: 'select ", "while executing `", "no such table: a\n", "\": syntax error\n", "select a from `b` where c = \"", "[a] ", "select ?1 args: [",
+            "; update a set b = 'c'", "'insert into a (b) values (1)' ", "\"insert into a (b) values ('c') ", "\\\"select a from b where c = 1\\\", ", " - merge into a using b on c = d ", "caused by: insert into a as b values ('c",
         }) {
-            assertFast(piece.repeat(32_000 / piece.length()), null, c, piece);
+            for (DriverText.Known known : new DriverText.Known[] {DriverText.Known.NOTHING, new DriverText.Known(true, true), new DriverText.Known(false, true, true)}) {
+                growth.check(piece, text -> Redact.redactText(text, OPEN, known));
+            }
         }
     }
 
-    /** The time of this thread, and not of what else the machine is doing. */
-    private static void assertFast(String text, String want, Map<String, Object> c, String name) {
-        long best = Long.MAX_VALUE;
-        for (int i = 0; i < 3; i++) {
-            long started = CLOCK.getCurrentThreadCpuTime();
-            String got = clean(text);
-            best = Math.min(best, CLOCK.getCurrentThreadCpuTime() - started);
-            if (want != null) assertEquals(want, got, name);
-        }
-        assertTrue(best <= ((Number) c.get("cost_max_ms")).longValue() * 1_000_000, name + ": " + best / 1_000_000 + " ms");
+    /** What measures the cost sees a rule that is quadratic. */
+    @Test
+    void theMeasureOfTheCost() throws Exception {
+        Growth growth = new Growth(ContractTest.load("driver_text.json"));
+        Consumer<String> quadratic = text -> {
+            int found = 0;
+            for (int i = text.indexOf("ab"); i >= 0; i = text.indexOf("ab", i + 1)) if (text.indexOf("no end", i) >= 0) found++;
+            assertEquals(0, found);
+        };
+        assertThrows(AssertionError.class, () -> growth.check("ab", quadratic));
+        growth.check("ab", text -> assertEquals(-1, text.indexOf("no end")));
     }
 
     @Test
@@ -141,7 +272,7 @@ class DriverTextTest extends WithClient {
             assertEquals(k[1], clean(k[0]));
         }
         // which the rule of the names hides too
-        assertEquals("unrecognized token: \"[redacted]\"", DriverText.clean("unrecognized token: \"'ana\"", false));
+        assertEquals("unrecognized token: \"[redacted]\"", DriverText.clean("unrecognized token: \"'ana\"", false, DriverText.Known.NOTHING));
     }
 
     @Test
@@ -229,7 +360,71 @@ class DriverTextTest extends WithClient {
             assertEquals(k[1], clean(k[0]));
         }
         // a cut text may have lost the end of the value, and the bracket is of the value
-        assertEquals("SQL [select '[redacted]", DriverText.clean("SQL [select 'ana]; ana", true));
+        assertEquals("SQL [select '[redacted]", DriverText.clean("SQL [select 'ana]; ana", true, DriverText.Known.NOTHING));
+    }
+
+    /** The logs of the libraries of the JVM, as each one wrote them, with the logger of the app's mapper in MyBatis's. */
+    @Test
+    void theLogsOfTheJvm() {
+        for (String[] k : new String[][] {
+            {"==>  Preparing: select * from users where email = 'ana@example.com' and id = ?", "==>  Preparing: select * from users where email = '[redacted]' and id = ?"},
+            {"==> Parameters: 7(Integer), ana@example.com(String)", "==> Parameters: [redacted]"},
+            {"<==        Row: 7, ana@example.com, 41", "<==        Row: [redacted]"},
+            {"                         : |   9|ana@example.com|41|", "                         : |[redacted]|"},
+            {"Binding variable 2       : ana (b) (varchar /* java.lang.String */)", "Binding variable 2       : [redacted] (varchar /* java.lang.String */)"},
+            {"-> with bind values      : insert into users values (9, 'ana')", "-> with bind values      : insert into users values ([redacted], '[redacted]')"},
+            {"Setting SQL statement parameter value: column index 2, parameter value [ana] b], value class [java.lang.String], SQL type unknown",
+                "Setting SQL statement parameter value: column index 2, parameter value [[redacted]], value class [java.lang.String], SQL type unknown"},
+            {"The following parameters are used for insert INSERT INTO users (id, email) VALUES(?, ?) with: [2, ana@example.com]",
+                "The following parameters are used for insert INSERT INTO users (id, email) VALUES(?, ?) with: [[redacted]]"},
+            {"Executing SQL query [select id from users where email = 'ana']", "Executing SQL query [select id from users where email = '[redacted]']"},
+            {"SlowQuery: 3 milliseconds. SQL: 'prep8: select id from users where email = 'ana' group by id'", "SlowQuery: 3 milliseconds. SQL: 'prep8: select id from users where email = '[redacted]' group by id'"},
+            {"HHH10002503: Releasing statement [prep0: select id from users where email = 'ana']", "HHH10002503: Releasing statement [prep0: select id from users where email = '[redacted]']"},
+            {"HHH000117: HQL: from Person p where p.email = 'ana', time: 25ms, rows: 1", "HHH000117: HQL: from Person p where p.email = '[redacted]', time: 25ms, rows: 1"},
+            {"Find: from Person p where p.email = 'ana'", "Find: from Person p where p.email = '[redacted]'"},
+            {"Unable to locate HQL query plan in cache; generating (from Person p where p.email = 'ana')", "Unable to locate HQL query plan in cache; generating (from Person p where p.email = '[redacted]')"},
+            {"QueryPlan#resolveHqlInterpretation( `from Person p where p.email = 'ana'` )", "QueryPlan#resolveHqlInterpretation( `from Person p where p.email = '[redacted]'` )"},
+            {"Named parameters: {e=ana} b}", "Named parameters: {[redacted]}"},
+            {"Processing attribute `email` : value = ana\nb", "Processing attribute `email` : value = [redacted]"},
+        }) {
+            assertEquals(k[1], clean(k[0]));
+            assertEquals(k[1], clean(k[1]));
+        }
+        // the entity has no word of its own, and only the logger says what it is
+        String entity = "com.shop.User{address=component[street]{street=Rua A}, email=ana@example.com}";
+        assertEquals(entity, clean(entity));
+        for (String logger : new String[] {"org.hibernate.internal.util.EntityPrinter", "org.hibernate.orm.core"}) {
+            assertEquals("com.shop.User{[redacted]}", Redact.redactItem("log", Map.of("logger", logger, "message", entity), OPEN).get("message"));
+            Trail trail = new Trail();
+            trail.log("info", entity, logger, OPEN);
+            assertEquals("com.shop.User{[redacted]}", trail.values().get(0).get("message"));
+        }
+    }
+
+    /** Ordinary logs, and what only looks like the log of a query. */
+    @Test
+    void theLogsThatStay() {
+        for (String text : new String[] {
+            "(0.001) ]select 'ana'", "Query: [updates] 5 rows, 'gold'", "Hibernate: ]update the 'docs'", "Query: _select 'ana'", "invalid input for query argument $1 of 'charge'",
+            "error processing query: users", "binding parameter 7", "==> Parameters of the job: 7", "<== Row: ", ": | 1|2|", "Find: the 'gold' plan", "HQL: 5 queries in 'shop'",
+            "Closing statement [7]", "Named parameters: 3", "Binding variable 2 of 'charge'", "com.shop.Order{id=7, plan='gold'}", "Registering statement ['march']",
+            "HHH000204: Processing PersistenceUnitInfo [name: shop]", "HHH000400: Using dialect: org.hibernate.dialect.PostgreSQLDialect",
+        }) {
+            assertEquals(text, clean(text));
+            for (String logger : new String[] {"com.shop.App", "org.hibernate.orm.boot"}) assertEquals(text, Redact.redactItem("log", Map.of("logger", logger, "message", text), OPEN).get("message"));
+        }
+    }
+
+    /** Between double quotes there is a value only when the error is of MySQL. */
+    @Test
+    void theErrorsOfMysql() {
+        String text = "oops [select id from users where name = \"ana\"]";
+        String hidden = "oops [select id from users where name = \"[redacted]\"]";
+        assertEquals(hidden, Redact.redactItem("log", Map.of("message", text, "error", Map.of("errno", 1064, "sqlState", "42000")), OPEN).get("message"));
+        for (Map<String, Object> other : List.<Map<String, Object>>of(Map.of("errno", 1064), Map.of("errno", 1, "sqlState", "23000", "stack", "x\n\tat oracle.jdbc.driver.T4CTTIoer11.processError(T4CTTIoer11.java:1)"),
+                Map.of("errno", 42000, "sqlState", "42000", "stack", "org.h2.jdbc.JdbcSQLSyntaxErrorException: x"), Map.of("stack", Map.of("a", "mysql2")))) {
+            assertEquals(text, Redact.redactItem("log", Map.of("message", text, "error", other), OPEN).get("message"), other.toString());
+        }
     }
 
     @Test

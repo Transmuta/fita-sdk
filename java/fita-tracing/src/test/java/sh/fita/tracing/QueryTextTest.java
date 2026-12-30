@@ -4,19 +4,33 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.opentelemetry.api.trace.SpanKind;
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadMXBean;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import sh.fita.ContractFile;
+import sh.fita.MainSecrets;
 
 /** The values in the query of a database span never leave the app ({@code contract/driver_text.json}, {@code queries}). */
 @SuppressWarnings("unchecked")
 class QueryTextTest extends WithSink {
-    private static final ThreadMXBean CLOCK = ManagementFactory.getThreadMXBean();
+
+    /** With the main package's own answer about the secrets. */
+    @Override
+    Map<String, Object> fakeSink() {
+        Map<String, Object> sink = super.fakeSink();
+        sink.put("aroundSecrets", MainSecrets.around());
+        return sink;
+    }
+
+    /** A main package from before the question: what may be a token goes whole. */
+    @Test
+    void withAnOlderMainPackage() {
+        Mailbox.sink().set(super.fakeSink());
+        assertEquals("select a from t where b = Bearer ? and c = ?", QueryText.hideValues("select a from t where b = Bearer 8S-4932-joRpTiLi and c = 7", "postgresql", ""));
+        assertEquals("select first-name from t where token = ?", QueryText.hideValues("select first-name from t where token = 8S-4932-joRpTiLi", "postgresql", ""));
+    }
 
     private static List<Map<String, Object>> cases(String list) throws Exception {
         return (List<Map<String, Object>>) ContractFile.read("driver_text.json").get(list);
@@ -28,12 +42,6 @@ class QueryTextTest extends WithSink {
 
     private static String hide(Map<String, Object> k) {
         return QueryText.hideValues((String) k.get("input"), system(k), (String) k.getOrDefault("operation", ""));
-    }
-
-    private static String join(Object pieces) {
-        StringBuilder out = new StringBuilder();
-        for (List<Object> p : (List<List<Object>>) pieces) out.append(((String) p.get(0)).repeat(((Number) p.get(1)).intValue()));
-        return out.toString();
     }
 
     @Test
@@ -78,23 +86,14 @@ class QueryTextTest extends WithSink {
 
     @Test
     void cost() throws Exception {
-        for (Map<String, Object> k : cases("query_cost")) assertFast(join(k.get("input")), system(k), join(k.get("expected")));
+        Growth growth = new Growth(ContractFile.read("driver_text.json"));
+        for (Map<String, Object> k : cases("query_cost")) {
+            assertEquals(Growth.join(k.get("expected")), QueryText.hideValues(Growth.join(k.get("input")), system(k), ""));
+            growth.check((String) k.get("name"), k.get("input"), text -> QueryText.hideValues(text, system(k), ""));
+        }
         for (String piece : new String[] {"q'[", "$a$", "\"a", "'\\", "-- ", "#", "/**/", "a:1", "\"a\" ", "1e", "E'", "x\n", "GET ?\n", " ", "🙂"}) {
-            for (String system : new String[] {"", "mysql", "postgresql", "mongodb", "redis"}) assertFast(piece.repeat(32_000 / piece.length()), system, null);
+            for (String system : new String[] {"", "mysql", "postgresql", "mongodb", "redis"}) growth.check(piece, text -> QueryText.hideValues(text, system, ""));
         }
-    }
-
-    /** The time of this thread, and not of what else the machine is doing. */
-    private static void assertFast(String text, String system, String want) throws Exception {
-        long best = Long.MAX_VALUE;
-        for (int i = 0; i < 3; i++) {
-            long started = CLOCK.getCurrentThreadCpuTime();
-            String got = QueryText.hideValues(text, system, "");
-            best = Math.min(best, CLOCK.getCurrentThreadCpuTime() - started);
-            if (want != null) assertEquals(want, got);
-        }
-        long max = ((Number) ContractFile.read("driver_text.json").get("cost_max_ms")).longValue();
-        assertTrue(best <= max * 1_000_000, system + " " + text.substring(0, 10) + ": " + best / 1_000_000 + " ms");
     }
 
     /** What the cases of the contract do not say. */
@@ -108,6 +107,8 @@ class QueryTextTest extends WithSink {
             {"postgresql", "select /* /* 7 */", "select /*?*/"},
             {"mysql", "select 1 --", "select ? -- ?"},
             {"mysql", "select `ana@example.com`, $$ana$$", "select ?, ?"},
+            {"", "update or ignore `people` set name = \"ana\"", "update or ignore `people` set name = ?"},
+            {"", "update people set name = \"ana\", x = `y`", "update people set name = \"ana\", x = `y`"},
             {"oracle", "select q'!ana", "select ?"},
             {"oracle", "select q'", "select ?"},
             {"mongodb", "{'a\\'b': -1.5, x: .5}", "{\"?\": \"?\", x: \"?\"}"},
@@ -118,6 +119,9 @@ class QueryTextTest extends WithSink {
             {"redis", "a".repeat(31), "?"},
             {"redis", "", "?"},
             {"redis", "PING ", "PING"},
+            {"postgresql", "select a from t where b = Bearer 8S-4932-joRpTiLi", "select a from t where b = Bearer [redacted]"},
+            {"mysql", "select eyJhbGciOi-7-J9.eyJzdWIi-4932-OiJ1.c2ln-41-bmF0, 7", "select [redacted], ?"},
+            {"postgresql", "select bearer authorization, 7", "select bearer authorization, ?"},
         }) {
             assertEquals(k[2], QueryText.hideValues(k[1], k[0], ""), k[1]);
         }

@@ -69,6 +69,9 @@ class WithFitaTest {
                 span.setStatus(StatusCode.ERROR, c[0]);
                 span.end();
             }
+            // the main package tells the secrets in a query
+            provider.get("app").spanBuilder("select").setSpanKind(SpanKind.CLIENT).setAttribute("db.system.name", "postgresql")
+                    .setAttribute("db.query.text", "select a from t where b = Bearer 8S-4932-joRpTiLi and token = 8S-4932-joRpTiLi").startSpan().end();
             Span request = provider.get("app").spanBuilder("GET /v1/checkout").setSpanKind(SpanKind.SERVER)
                     .setAttribute("url.query", "token=must-not-leak").startSpan();
             try (Scope s = request.makeCurrent()) {
@@ -98,6 +101,7 @@ class WithFitaTest {
         }
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"trace_id\":\"([0-9a-f]{32})\"").matcher(logs);
         assertTrue(m.find(), logs);
+        assertTrue(traces.contains("select a from t where b = Bearer [redacted] and token = ?"), traces);
         traceId = m.group(1);
         assertTrue(traces.contains("\"traceId\":\"" + traceId + "\""), traces);
         assertTrue(envelope.contains("\"trace_id\":\"" + traceId + "\""), envelope);

@@ -120,7 +120,7 @@ class ServerContractTest {
         assertEquals(number(c.get("message_max")), Trail.MAX_MESSAGE);
         for (Map.Entry<String, Object> level : ((Map<String, Object>) c.get("levels")).entrySet()) {
             Trail trail = new Trail();
-            trail.log(level.getKey(), "x");
+            trail.log(level.getKey(), "x", null, Redact.Policy.defaults());
             assertEquals(level.getValue(), trail.values().get(0).get("level"));
         }
         for (Map<String, Object> k : cases("breadcrumbs.json", "urls", 10)) {

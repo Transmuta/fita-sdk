@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The query of a database span ({@code db.query.text}, {@code db.statement}) without the values written in it
@@ -35,11 +37,32 @@ final class QueryText {
     private static final int COMMAND = 30;
     private static final int KEY = 40;
 
+    // a space, or one written out, as in a text shown as code
+    private static final String SPACE = "(?:[\\t-\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]|\\\\[nrtNRT])";
+    private static final Pattern AFTER_ESCAPE = Pattern.compile("(?:^|[^A-Za-z0-9_$])(?i:escape)" + SPACE + "{0,20}\\z");
+    private static final Pattern TABLE = Pattern.compile("(?<![A-Za-z0-9_])(?i:from|into|update|join|table)" + SPACE + "{1,20}\\\\?");
+
+    private static final Pattern UPDATED = Pattern.compile("(?i:update)" + SPACE + "{1,20}(?:(?:(?i:or)" + SPACE + "{1,20}"
+            + "(?i:abort|fail|ignore|replace|rollback)|(?i:low_priority|ignore|only))" + SPACE + "{1,20}){0,2}\\\\?");
+
+    /** Is the name of the first table between backticks? */
+    private static boolean isTableInBackticks(String text) {
+        if (text.indexOf('`') < 0) return false;
+        Matcher table = TABLE.matcher(text);
+        if (!table.find()) return false;
+        if (text.startsWith("`", table.end())) return true;
+        // update or ignore `people`: the words between are not the name
+        Matcher updated = UPDATED.matcher(text).region(table.start(), text.length());
+        return updated.lookingAt() && text.startsWith("`", updated.end());
+    }
+
     /** What a backslash does in a text of the query. */
     private enum Backslash { ESCAPES, PLAIN, UNKNOWN }
 
     private final String text;
     private final boolean mysql;
+    // whether what is between double quotes is a text, and not a name
+    private final boolean texts;
     private final Backslash backslash;
     // where the piece just read ends, and what goes in its place: null when it stays
     private int end;
@@ -51,6 +74,8 @@ final class QueryText {
     private QueryText(String text, String system) {
         this.text = text;
         mysql = startsWithAny(system, LIKE_MYSQL);
+        // SQLite takes a text between double quotes, and GORM writes its values so
+        texts = mysql || isTableInBackticks(text);
         backslash = mysql ? Backslash.ESCAPES : startsWithAny(system, PLAIN_BACKSLASH) ? Backslash.PLAIN : Backslash.UNKNOWN;
     }
 
@@ -126,6 +151,10 @@ final class QueryText {
 
     /** The query without the values in it. {@code operation} is what the span says it does, or an empty text. */
     static String hideValues(String query, String system, String operation) {
+        return MainPackage.aroundSecrets(query, text -> withoutValues(text, system, operation));
+    }
+
+    private static String withoutValues(String query, String system, String operation) {
         String name = system.toLowerCase(Locale.ROOT);
         if (startsWithAny(name, LIKE_REDIS)) return command(query);
         boolean mongodb = name.startsWith(MONGODB);
@@ -152,7 +181,7 @@ final class QueryText {
     }
 
     private String rewrite(boolean document) {
-        StringBuilder out = new StringBuilder(Math.min(text.length(), MAX_OUT));
+        StringBuilder out = new StringBuilder();
         int done = 0;
         int at = 0;
         while (at < text.length() && out.length() + at - done <= MAX_OUT) {
@@ -184,7 +213,7 @@ final class QueryText {
         char c = text.charAt(at);
         char next = charAt(at + 1);
         char before = charAt(at - 1);
-        if (c == '\'' || (c == '"' && mysql)) hide(textEnd(at + 1, c, backslash), "?");
+        if (c == '\'' || (c == '"' && texts)) hide(textEnd(at + 1, c, backslash), "?");
         else if (c == '"' || c == '`') name(at, c);
         else if (c == '-' && next == '-' && (!mysql || at + 2 >= text.length() || isSpace(text.charAt(at + 2)))) hide(lineEnd(at), mysql ? "-- ?" : "--?");
         else if (c == '#' && mysql) hide(lineEnd(at), "#?");
@@ -244,8 +273,15 @@ final class QueryText {
         else keep(to);
     }
 
+    /** {@code like '%a%' escape '\'}: right after that word, the backslash is the whole value, and escapes no quote. */
+    private boolean isEscapeMark(int from, char quote) {
+        return charAt(from) == '\\' && charAt(from + 1) == quote && charAt(from + 2) != quote
+                && AFTER_ESCAPE.matcher(text.substring(Math.max(0, from - 50), from - 1)).find();
+    }
+
     /** After the quote that closes the text that starts at {@code from}. */
     private int textEnd(int from, char quote, Backslash how) {
+        if (isEscapeMark(from, quote)) return from + 2;
         for (int i = from; i < text.length(); i++) {
             char c = text.charAt(i);
             boolean twice = charAt(i + 1) == quote;
@@ -407,7 +443,7 @@ final class QueryText {
 
     /** What a quote before it is part of the value: {@code 'O'Brien'}, which nobody escaped. */
     private static boolean isInValue(char c) {
-        return isWord(c) || c >= '\u0080';
+        return isWord(c) || (c >= '\u0080' && !isSpace(c));
     }
 
     private static boolean isWord(char c) {
@@ -423,6 +459,6 @@ final class QueryText {
     }
 
     private static boolean isSpace(char c) {
-        return (c >= '\t' && c <= '\r') || Character.isSpaceChar(c) || c == '\ufeff';
+        return (c >= '\t' && c <= '\r') || c == '\u0085' || Character.isSpaceChar(c) || c == '\ufeff';
     }
 }

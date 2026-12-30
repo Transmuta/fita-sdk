@@ -55,6 +55,9 @@ final class Errors {
         return dot >= 0 ? name.substring(0, dot) : "";
     }
 
+    /** The policy of the SDK that is on, by which a message is read: what it says before {@code Fita.init} is the default. */
+    static volatile Redact.Policy policy = Redact.Policy.defaults();
+
     /** The message, without the values of the row a database driver writes in it, or in that of the errors around its. */
     static String message(Throwable t) {
         String m = rawMessage(t);
@@ -62,7 +65,7 @@ final class Errors {
         for (Throwable link : chain(t, MAX_CAUSES)) {
             for (String values : ErrorDetails.rowValues(link)) m = m.replace(values, Redact.REDACTED);
         }
-        return DriverText.clean(m, false);
+        return Secrets.around(m, policy, it -> DriverText.clean(it, false, DriverText.Known.NOTHING));
     }
 
     private static String rawMessage(Throwable t) {

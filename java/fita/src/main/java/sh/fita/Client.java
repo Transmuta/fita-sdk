@@ -97,6 +97,7 @@ final class Client {
         rules = new FlagRules(c, transport, guard, stop);
         decisions = new Decisions(rules, new Cohorts(c, transport, stop), people, analytics, guard);
         config = c;
+        Errors.policy = c.policy;
 
         cleanups.push(TracingSink.install(c, lanes, outbox, people, guard));
         if (o.julBridge) cleanups.push(JulBridge.install(guard, logs, () -> logLibraries.get() > 0));

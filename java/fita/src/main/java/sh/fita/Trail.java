@@ -25,14 +25,18 @@ final class Trail {
         }
     }
 
-    /** A log the app wrote: its level, in Sentry's words, and its message, without the fields. */
-    void log(String level, String message) {
+    /**
+     * A log the app wrote: its level, in Sentry's words, and its message, without the fields. The {@code logger} says when
+     * it is a query's.
+     */
+    void log(String level, String message, String logger, Redact.Policy policy) {
         Map<String, Object> step = new LinkedHashMap<>();
         step.put("category", "log");
         step.put("level", level.equals("warn") ? "warning" : level);
         // before the cut, which could leave half a password, and with the lines, by which a driver's are known
-        String start = Text.cut(message, MAX_MESSAGE * 4);
-        step.put("message", shorten(DriverText.clean(start, start.length() < message.length())));
+        String start = Text.cut(message, Redact.MAX_STRING);
+        DriverText.Known known = new DriverText.Known(false, JvmLogs.isQueryLogger(logger));
+        step.put("message", shorten(Secrets.around(start, policy, it -> DriverText.clean(it, start.length() < message.length(), known))));
         add(step);
     }
 
@@ -56,12 +60,15 @@ final class Trail {
         }
     }
 
-    /** The text without line breaks or extra spaces, up to the limit. */
+    /**
+     * The text without line breaks or extra spaces, up to the limit. An unusual space stays: it may be part of a secret, and
+     * a plain one would end it before the redaction.
+     */
     static String shorten(String text) {
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < text.length() && out.length() <= MAX_MESSAGE; i++) {
             char c = text.charAt(i);
-            if (!Character.isWhitespace(c)) out.append(c);
+            if (c != ' ' && (c < '\t' || c > '\r')) out.append(c);
             else if (out.length() > 0 && out.charAt(out.length() - 1) != ' ') out.append(' ');
         }
         String clean = out.toString().trim();

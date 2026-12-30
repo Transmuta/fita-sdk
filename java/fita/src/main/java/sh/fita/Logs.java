@@ -49,7 +49,7 @@ final class Logs {
         RequestContext request = people.request();
         Map<String, Object> own = Fields.copy(fields);
         // before the cap: the step is the request's, and costs nothing to Fita
-        if (config.breadcrumbs && request != null) request.trail.log(level, hideSecretValues(text, own, config.policy));
+        if (config.breadcrumbs && request != null) request.trail.log(level, hideSecretValues(text, own, config.policy), logger, config.policy);
         Burst.Entry entry = burst.admit(System.currentTimeMillis(), LEVELS.get(level) >= LEVELS.get("warn"));
         if (entry.dropped > 0) sayDropped(entry.dropped);
         if (!entry.keep) return;

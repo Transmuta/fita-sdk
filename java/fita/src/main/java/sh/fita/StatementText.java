@@ -5,9 +5,8 @@ import java.util.regex.Pattern;
 
 /**
  * The statement a library repeats in its error, or in a log beside it, with the values the app wrote in it by hand:
- * the statement stays, and its values do not ({@code contract/driver_text.json}, {@code statements}). A value is what is
- * between single quotes, between {@code $$} or {@code $tag$}, and a number; between double quotes there is the name of a
- * column, or the value of who mixed them up.
+ * the statement stays, and its values do not ({@code contract/driver_text.json}, {@code statements}). What is a value is
+ * in {@link StatementValues}.
  */
 final class StatementText {
     // What comes before a statement, and what may come after it
@@ -19,56 +18,88 @@ final class StatementText {
         {":\\n"},
     };
     private static final String DASH = " - ";
+    // beyond the contract, the code H2 writes after the statement: […]; SQL statement:\ninsert … [23505-232]
+    static final Pattern CODE_OF_H2 = Pattern.compile(" \\[[0-9A-Z]{5}-[0-9]{3}\\]");
     // the first line of the stack, or another one: what the driver said ends before it
     private static final Pattern FRAME = Pattern.compile("(?:\\n|\\\\n)[" + StatementStart.SPACES + "]{1,20}at ");
+    // what Go puts between the statement and the error: insert …: Error 1062 (23000): Duplicate entry …
+    static final Pattern SAID = Pattern.compile(": (?=Error [0-9]{4}(?: \\([A-Za-z0-9_]{5}\\))?: |ERROR: |ERROR [0-9]{4} |pq: |SQLSTATE\\[|SQL logic error"
+            + "|near \"|no such (?:table|column): |(?:UNIQUE|NOT NULL|CHECK|FOREIGN KEY) constraint failed)");
     // a database that did not understand the statement repeats it from the word that is wrong
-    private static final Pattern NEAR = Pattern.compile("(?= - )[^\\n'\"]{2,250} near \\\\?['\"]([A-Za-z_]{0,100})");
-    private static final Pattern FIRST_WORD = Pattern.compile(
-            "(?i:insert|replace|merge|update|delete|with|call|create|alter|select)(?=[" + StatementStart.SPACES + "]|\\\\[nrtNRT])");
-    // the pieces of a statement: what opens a value, a placeholder, a number, and the words, whose digits stay
-    private static final Pattern PIECE = Pattern.compile("['\"\\[\\]]|\\\\[nrt]"
-            + "|\\$(?:[A-Za-z_\\x{80}-\\x{10FFFF}][" + StatementStart.IN_VALUE + "]*)?\\$|[$?:][0-9]+|#?\\.?[0-9]"
-            + "|[A-Za-z_$@#\\x{80}-\\x{10FFFF}][$@#" + StatementStart.IN_VALUE + "]*(?:\\.[0-9][A-Za-z0-9_]*)?");
+    private static final Pattern NEAR = Pattern.compile("(?= - |: (?:Error [0-9]|ERROR|pq: |near ))[^\\n'\"]{1,250} near \\\\?['\"]([A-Za-z_]{0,100})");
+    static final Pattern FIRST_WORD = Pattern.compile(
+            "(?i:insert|replace|merge|update|delete|with|do|call|create|alter|select)(?=[" + StatementStart.SPACES + "]|\\\\[nrtNRT])");
+    private static final String[] FIRST_WORDS = {"insert", "replace", "merge", "update", "delete", "with", "do", "call", "create", "alter", "select"};
+
+    /** Is any of them in the text, before a space or one written out? Every text is asked, and a pattern would cost more. */
+    static boolean hasFirstWord(String text) {
+        for (int i = 2; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\' ? i + 1 == text.length() || "nrtNRT".indexOf(text.charAt(i + 1)) < 0 : c != ' ' && !DriverText.isSpace(c)) continue;
+            for (String word : FIRST_WORDS) {
+                if (text.regionMatches(true, i - word.length(), word, 0, word.length())) return true;
+            }
+        }
+        return false;
+    }
+
     // the texts of Hibernate that have the error in a bracket, and the statement in the next one
     private static final Pattern HIBERNATE = Pattern.compile("executing SQL \\[|(?i:could not (?:prepare|execute|extract)) [A-Za-z ]{1,30}\\[");
 
     // Hibernate's Expecting a mutation query, but found `select …`, in 7 also between single quotes
     private static final String FOUND = " query, but found ";
 
-    /** Where a value that never closes ends. */
-    private interface Unclosed {
-        int end(int from);
+    /**
+     * What tells, of a text, whether a sentence of a driver starts from a place on and before another, where a statement
+     * would start: it may be in the value the sentence repeats, which whoever fills in a form chooses, and the sentence is
+     * read first. {@code null} when nobody asks.
+     */
+    interface Sentences {
+        AfterSentence in(String text);
+    }
+
+    /** Does a sentence start from {@code from} on and before {@code to}? */
+    interface AfterSentence {
+        boolean test(int from, int to);
     }
 
     private final String text;
     private final boolean cut;
-    private final DriverText.Copy out;
+    private final AfterSentence sentence;
+    private final StatementValues values;
     private final StatementStart statements;
-    private final Unclosed toTheEnd;
+    private final StatementValues.Unclosed toTheEnd;
 
-    private StatementText(String text, boolean cut) {
+    private StatementText(String text, boolean cut, boolean mysql, Sentences sentences) {
         this.text = text;
+        sentence = sentences == null ? (from, to) -> false : sentences.in(text);
         this.cut = cut || text.endsWith("…");
-        out = new DriverText.Copy(text);
+        values = new StatementValues(text, mysql);
         statements = new StatementStart(text);
         toTheEnd = from -> text.length();
     }
 
-    static String hide(String text, boolean cut) {
+    /** {@code mysql}: the text is about that database, or MariaDB, where double quotes have a value. */
+    static String hide(String text, boolean cut, boolean mysql, Sentences sentences) {
         String out = text;
         for (String[] written : WRITTEN) {
-            if (out.contains(written[0])) out = new StatementText(out, cut).written(written);
+            if (out.contains(written[0])) out = new StatementText(out, cut, mysql, sentences).written(written);
         }
-        if (out.contains(FOUND)) out = found(out, cut);
-        if (out.contains(DASH)) out = new StatementText(out, cut).beforeDash();
-        return out.indexOf('[') >= 0 ? new StatementText(out, cut).inBrackets() : out;
+        if (out.contains(DASH) || (out.contains(": ") && SAID.matcher(out).find())) out = new StatementText(out, cut, mysql, sentences).beforeError(false);
+        return out.indexOf('[') >= 0 ? new StatementText(out, cut, mysql, sentences).inBrackets() : out;
+    }
+
+    /** Only the statements before a dash or a colon, each one up to the later of the last of both. */
+    static String hideToLastError(String text, boolean cut, boolean mysql) {
+        return new StatementText(text, cut, mysql, null).beforeError(true);
     }
 
     /**
      * Beyond the contract: the statement Hibernate found in place of another kind, up to the last quote before the
      * stack. The quote around it is not doubled inside, so the statement is read apart from the rest.
      */
-    private static String found(String text, boolean cut) {
+    static String found(String text, boolean mysql) {
+        if (!text.contains(FOUND)) return text;
         StringBuilder out = new StringBuilder(text.length());
         Matcher frames = FRAME.matcher(text);
         int done = 0;
@@ -79,9 +110,10 @@ final class StatementText {
             int end = stack - 1;
             while (end > open && text.charAt(end) != text.charAt(open)) end--;
             if (end == open) end = stack;
-            StatementText statement = new StatementText(text.substring(open + 1, end), cut);
-            statement.hideIn(0, end - open - 1, statement.toTheEnd, false);
-            out.append(text, done, open + 1).append(statement.out.end());
+            int length = end - open - 1;
+            StatementValues statement = new StatementValues(text.substring(open + 1, end), mysql);
+            statement.hide(0, length, from -> length);
+            out.append(text, done, open + 1).append(statement.end());
             done = end;
         }
         return out.append(text, done, text.length()).toString();
@@ -91,48 +123,68 @@ final class StatementText {
     private String written(String[] marks) {
         String start = marks[0];
         DriverText.Seeker s = new DriverText.Seeker(text);
+        int last = 0;
         for (int i = text.indexOf(start); i >= 0; ) {
+            if (sentence.test(last, i)) break;
             int at = i + start.length();
             // after a colon, only when it is a statement, or what SQLite did not understand
             if (marks.length > 1 || statements.isAt(at) || endsAt(i, "\": syntax error")) {
                 int end = text.length();
                 for (int m = 1; m < marks.length; m++) end = Math.min(end, s.seek(marks[m], at));
-                at = hideIn(at, end, toTheEnd, false);
+                if (isOfH2(text, at)) end = StatementStart.find(CODE_OF_H2.matcher(text), at, end);
+                at = values.hide(at, end, toTheEnd);
             }
+            last = at;
             i = text.indexOf(start, at);
         }
-        return out.end();
+        return values.end();
     }
 
-    // ----- before a dash: insert into … values ('ana') - duplicate key … -----
+    /** Is the statement at {@code at} the one H2 repeats after its error? */
+    static boolean isOfH2(String text, int at) {
+        String mark = "; SQL statement:";
+        return text.startsWith(mark + "\n", at - mark.length() - 1) || text.startsWith(mark + "\\n", at - mark.length() - 2);
+    }
 
-    /** knex's, anywhere in the text: the statement goes up to the last dash before the stack. */
-    private String beforeDash() {
+    // ----- before the error: insert into … values ('ana') - duplicate key … -----
+
+    /**
+     * knex's, anywhere in the text: the statement goes up to the last dash before the stack. And the same with a colon in
+     * the place of the dash, when what comes after it is a database's error.
+     */
+    private String beforeError(boolean toLast) {
         int length = text.length();
         Matcher frames = FRAME.matcher(text);
         Matcher nears = NEAR.matcher(text);
         Matcher words = FIRST_WORD.matcher(text);
+        Matcher sayings = SAID.matcher(text);
         int near = StatementStart.find(nears, 0, length);
+        int said = StatementStart.find(sayings, 0, length);
         int first = StatementStart.find(words, 0, length);
         for (int at = 0; at < length; ) {
             int end = StatementStart.find(frames, at, length);
             int next = end + 1;
             int dash = lastDash(at, end);
-            if (dash < 0) {
+            int colon = -1;
+            for (; said < end; said = StatementStart.find(sayings, said + 1, length)) if (said >= at) colon = said;
+            int last = Math.max(dash, colon);
+            if (last < 0) {
                 at = next;
                 continue;
             }
             if (near < at) near = StatementStart.find(nears, at, length);
             // with the database's word that it is a statement, its first word is enough, or the wrong one
-            boolean sure = near <= dash;
-            int start = sure ? wrongWord(at, near, nears.group(1), dash) : dash;
+            boolean sure = near <= last && text.startsWith(DASH, near);
+            int start = near <= last ? wrongWord(at, near, nears.group(1), last) : last;
             if (first < at) first = StatementStart.find(words, at, length);
             for (; first < start; first = StatementStart.find(words, first + 1, length)) {
-                if (startsWord(first) && (sure || statements.isAt(first, dash))) start = first;
+                if (startsWord(first) && (sure || statements.isAt(first, last))) start = first;
             }
-            at = start == dash ? next : Math.max(next, hideIn(start, dash, from -> from <= dash ? dash : length, false));
+            int stop = toLast || colon <= start ? last : colon;
+            if (start < stop && sentence.test(at, start)) break;
+            at = start >= stop ? next : Math.max(next, values.hide(start, stop, from -> from <= stop ? stop : length));
         }
-        return out.end();
+        return values.end();
     }
 
     private int lastDash(int from, int to) {
@@ -144,14 +196,14 @@ final class StatementText {
     private int wrongWord(int from, int to, String wrong, int none) {
         if (wrong.isEmpty()) return none;
         for (int i = text.indexOf(wrong, from); i >= 0 && i + wrong.length() <= to; i = text.indexOf(wrong, i + 1)) {
-            if (startsWord(i) && (i + wrong.length() == to || !isInValue(text.charAt(i + wrong.length())))) return i;
+            if (startsWord(i) && (i + wrong.length() == to || !StatementValues.isInValue(text.charAt(i + wrong.length())))) return i;
         }
         return none;
     }
 
     /** Is there no other word right before {@code at}? A {@code \n} written out ends with a letter. */
     private boolean startsWord(int at) {
-        if (at == 0 || !isInValue(text.charAt(at - 1))) return true;
+        if (at == 0 || !StatementValues.isInValue(text.charAt(at - 1))) return true;
         return at > 1 && text.charAt(at - 2) == '\\' && "nrt".indexOf(text.charAt(at - 1)) >= 0;
     }
 
@@ -166,7 +218,10 @@ final class StatementText {
     private String inBrackets() {
         DriverText.Seeker s = new DriverText.Seeker(text);
         // the statement is in the bracket after the one of the error
-        boolean second = HIBERNATE.matcher(text).find();
+        Matcher hibernate = HIBERNATE.matcher(text);
+        int said = StatementStart.find(hibernate, 0, text.length());
+        boolean second = said < text.length();
+        int last = 0;
         for (int open = text.indexOf('['); open >= 0; ) {
             int at = open + 1;
             boolean opens;
@@ -174,13 +229,22 @@ final class StatementText {
                 opens = isFirst(s, open);
                 second = !opens;
             } else {
-                opens = endsAt(open, "SQL grammar ") || endsAt(open, "SQL ") || (second && endsAt(open, "] "))
+                boolean isSecond = second && open > said && endsAt(open, "] ");
+                if (isSecond) {
+                    said = StatementStart.find(hibernate, open, text.length());
+                    second = said < text.length();
+                }
+                opens = endsAt(open, "SQL grammar ") || endsAt(open, "SQL ") || isSecond
                         || (endsAt(open, " ") && (statements.isAt(at) || statements.isHql(at)));
             }
-            if (opens) at = hideIn(at, text.length(), this::lastBracket, true);
+            if (opens) {
+                if (sentence.test(last, open)) break;
+                at = values.hideInBracket(at, this::lastBracket);
+                last = at;
+            }
             open = text.indexOf('[', at);
         }
-        return out.end();
+        return values.end();
     }
 
     /**
@@ -197,71 +261,6 @@ final class StatementText {
         return text.startsWith(mark, end - mark.length());
     }
 
-    // ----- the values -----
-
-    /** Hides the values up to {@code to}, or to the bracket that closes, and says where it stopped. */
-    private int hideIn(int from, int to, Unclosed unclosed, boolean bracket) {
-        Matcher pieces = PIECE.matcher(text);
-        int depth = 1;
-        int at = from;
-        while (at <= text.length() && pieces.find(at) && pieces.start() < to) {
-            int open = pieces.start();
-            at = pieces.end();
-            char c = text.charAt(open);
-            if (c == '[') depth++;
-            else if (c == ']') {
-                if (--depth == 0 && bracket) return at;
-            } else if (c == '\'' || c == '"') at = quoted(open, unclosed);
-            else if (c == '$' && at - open > 1 && text.charAt(at - 1) == '$') {
-                int close = text.indexOf(text.substring(open, at), at);
-                at = close < 0 ? unclosed.end(at) : close + at - open;
-                out.hide(open, at);
-            } else {
-                // of a[1:3], the 3 is a number, and :3 is a placeholder
-                boolean slice = c == ':' && open > from && isInValue(text.charAt(open - 1));
-                int number = c == '#' || slice ? open + 1 : open;
-                if (!slice && !isNumber(number)) continue;
-                at = numberEnd(number);
-                out.hide(number, at);
-            }
-        }
-        return Math.max(to, out.done());
-    }
-
-    /** Hides the value of the quote at {@code open}, and says what comes after it. */
-    private int quoted(int open, Unclosed unclosed) {
-        int from = open + 1;
-        char quote = text.charAt(open);
-        int end = quote == '\'' ? singleEnd(from) : doubleEnd(from);
-        if (end == text.length()) {
-            // the quote that ends a text shown as code, with nothing after it
-            if (onlySigns(from)) return end;
-            end = unclosed.end(from);
-        }
-        boolean name = quote == '"' && end > from && end - from <= DriverText.SHORT && DriverText.isName(text, from, end);
-        if (end > from && !name) out.hide(from, end);
-        if (text.startsWith("\\\"", end)) end++;
-        return end < text.length() && text.charAt(end) == quote ? end + 1 : end;
-    }
-
-    /** {@code ''} and {@code \'} are part of the value, and so is a quote before a letter ({@code 'O'Brien'}). */
-    private int singleEnd(int from) {
-        int at = from;
-        while (at < text.length()) {
-            char c = text.charAt(at);
-            if (c == '\\' || (c == '\'' && text.startsWith("'", at + 1))) at += 2;
-            else if (c != '\'' || (at + 1 < text.length() && isInValue(text.charAt(at + 1)))) at++;
-            else return at;
-        }
-        return text.length();
-    }
-
-    /** In a text shown as code, both quotes have a backslash before. */
-    private int doubleEnd(int from) {
-        int end = text.indexOf(from > 1 && text.charAt(from - 2) == '\\' ? "\\\"" : "\"", from);
-        return end < 0 ? text.length() : end;
-    }
-
     /** For a quote that never closes: the statement goes up to the last bracket, and what the database said stays. */
     private int lastBracket(int from) {
         if (cut) return text.length(); // the bracket may be the value's
@@ -269,35 +268,5 @@ final class StatementText {
         if (at < from) at = text.lastIndexOf(']');
         boolean hidden = text.startsWith(Redact.REDACTED, from) && at == from + Redact.REDACTED.length() - 1;
         return at < from || hidden ? text.length() : at;
-    }
-
-    private boolean onlySigns(int from) {
-        for (int i = from; i < text.length(); i++) if (isInValue(text.charAt(i))) return false;
-        return true;
-    }
-
-    /** Is there a digit at {@code at}, or a dot and a digit? */
-    private boolean isNumber(int at) {
-        int digit = text.startsWith(".", at) ? at + 1 : at;
-        return digit < text.length() && DriverText.isDigit(text.charAt(digit));
-    }
-
-    /** The end of the number at {@code at}: {@code 1.5}, {@code 0xFF}, {@code 1e-5}. */
-    private int numberEnd(int at) {
-        int end = at + 1;
-        while (end < text.length() && (isWord(text.charAt(end)) || text.charAt(end) == '.')) end++;
-        boolean exponent = "eE".indexOf(text.charAt(end - 1)) >= 0 && !text.regionMatches(true, at, "0x", 0, 2);
-        if (!exponent || end + 1 >= text.length() || "+-".indexOf(text.charAt(end)) < 0 || !DriverText.isDigit(text.charAt(end + 1))) return end;
-        end++;
-        while (end < text.length() && DriverText.isDigit(text.charAt(end))) end++;
-        return end;
-    }
-
-    private static boolean isWord(char c) {
-        return DriverText.isLetter(c) || DriverText.isDigit(c);
-    }
-
-    private static boolean isInValue(char c) {
-        return isWord(c) || c >= '\u0080';
     }
 }

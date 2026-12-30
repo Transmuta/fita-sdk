@@ -49,7 +49,9 @@ import javax.management.ObjectName;
  *       the path), {@code inRoutine} ({@code Supplier<Boolean>}, is the request of this thread routine?),
  *       {@code isTarget} ({@code Predicate<String>}, does the {@code traceparent} go to this URL?),
  *       {@code cleanUrl} ({@code UnaryOperator<String>}) and {@code cleanPath} ({@code BinaryOperator<String>}, of the
- *       host and the path) for an outgoing call, and {@code step} ({@code Supplier<Consumer<Object[]>>}, called when
+ *       host and the path) for an outgoing call, {@code aroundSecrets}
+ *       ({@code BiFunction<String,UnaryOperator<String>,String>}, what the function leaves of a query, with each secret in
+ *       it seen whole and as {@code ?}), and {@code step} ({@code Supplier<Consumer<Object[]>>}, called when
  *       an outgoing call starts, which gives who to tell the method, the URL and the status when it ends, or
  *       {@code null}).
  * </ul>

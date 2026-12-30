@@ -62,7 +62,7 @@ class DriverErrorTest extends WithClient {
     }
 
     private static String clean(String text) {
-        return DriverText.clean(text, false);
+        return DriverText.clean(text, false, DriverText.Known.NOTHING);
     }
 
     @Test
@@ -92,7 +92,7 @@ class DriverErrorTest extends WithClient {
         assertEquals("Duplicate entry '[redacted]", clean("Duplicate entry 'x"), "without the end, the rest");
         assertEquals("Batch entry 0 [redacted] was aborted: ERROR", clean("Batch entry 0 insert into users values ('ana') was aborted: ERROR"));
         assertEquals("Batch entry 0 insert", clean("Batch entry 0 insert"), "without the end, it is not the driver's");
-        assertEquals("Batch entry 0 [redacted]", DriverText.clean("Batch entry 0 insert", true), "cut in the middle, it is");
+        assertEquals("Batch entry 0 [redacted]", DriverText.clean("Batch entry 0 insert", true, DriverText.Known.NOTHING), "cut in the middle, it is");
         assertEquals("Key (a) is good", clean("Key (a) is good"));
     }
 

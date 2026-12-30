@@ -33,12 +33,16 @@ class RedactErrorsTest {
     /** What counts as a space before a name and after a value is what JavaScript, where the rule comes from, has. */
     @Test
     void theParametersAroundAnUnusualSpace() {
-        for (char space : "\u00a0\ufeff\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000".toCharArray()) {
-            assertEquals("a" + space + "token=[redacted]", clean("a" + space + "token=abc"), "U+" + Integer.toHexString(space));
-            assertEquals(space + "id=7&token=[redacted]", clean(space + "id=7&token=abc"));
+        for (char space : "\t\u000b\f\u0085\u00a0\ufeff\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000".toCharArray()) {
+            String code = "U+" + Integer.toHexString(space);
+            assertEquals("a" + space + "token=[redacted]", clean("a" + space + "token=abc"), code);
+            assertEquals(space + "id=7&token=[redacted]", clean(space + "id=7&token=abc"), code);
+            assertEquals("{token" + space + ":" + space + "[redacted]}", clean("{token" + space + ":" + space + "abc}"), code);
+            assertEquals("{" + space + "token: [redacted]}", clean("{" + space + "token: abc}"), code);
+            assertEquals("Bearer" + space + "[redacted]", clean("Bearer" + space + "abc123def456"), code);
         }
-        // these are part of the value
-        for (char other : "\u0085\u001c\u001f\u200b".toCharArray()) {
+        // in the middle of a value they are part of it: nobody knows which side of them the secret is on
+        for (char other : "\u000b\f\u0085\u001c\u001f\u00a0\u200b\u2003\ufeff".toCharArray()) {
             assertEquals("token=[redacted] x", clean("token=abc" + other + "def x"), "U+" + Integer.toHexString(other));
             assertEquals("token=[redacted] x", clean("token=[redacted]" + other + "def x"));
         }

@@ -1,5 +1,7 @@
 package sh.fita;
 
+import java.util.function.UnaryOperator;
+
 /**
  * An object the app turned into text before sending: the {@code toString} of a map ({@code {password=x}}),
  * of a record ({@code Login[password=x]}) or of a Lombok class ({@code User(password=x, id=7)}), a JSON in the message,
@@ -23,12 +25,23 @@ final class ObjectText {
         this.policy = policy;
     }
 
-    /** The text with the value of each field with a secret name hidden. */
-    static String hide(String text, Redact.Policy policy) {
-        return new ObjectText(text, policy).hide();
+    /** The text with the value of each field with a secret name covered, or, with no {@code cover}, hidden. */
+    static String hide(String text, Redact.Policy policy, UnaryOperator<String> cover) {
+        return new ObjectText(text, policy).hide(cover);
     }
 
-    private String hide() {
+    /** Where the value of a field that starts at {@code start} ends, whatever it is: quoted, a list, an object or bare. */
+    static int endOfValue(String text, int start) {
+        ObjectText field = new ObjectText(text, null);
+        field.value = start;
+        field.stop = PHRASE;
+        int end = field.endOfValue(field.quoteAt(start));
+        return end < 0 ? text.length() : end;
+    }
+
+    private static final String PHRASE = ",}])\r\n";
+
+    private String hide(UnaryOperator<String> cover) {
         StringBuilder out = null;
         int from = 0;
         int i = 0;
@@ -48,10 +61,11 @@ final class ObjectText {
             // bare, it may be what cannot be a secret: true, or a count of tokens
             if (quote < 0 && end > 0 && !policy.isSecret(text.substring(start, i), Redact.bareValue(text.substring(value, end)))) continue;
             if (out == null) out = new StringBuilder(text.length());
-            out.append(text, from, value).append(mark).append(Redact.REDACTED);
+            out.append(text, from, value);
             // without the closing quote, the text was cut in the middle of the value
-            if (end > 0) out.append(mark);
             from = i = end > 0 ? end : text.length();
+            if (cover != null) out.append(cover.apply(text.substring(value, i)));
+            else out.append(mark).append(Redact.REDACTED).append(end > 0 ? mark : "");
         }
         return out == null ? text : out.append(text, from, text.length()).toString();
     }
@@ -65,7 +79,7 @@ final class ObjectText {
         int quote = quoteAt(end);
         boolean quoted = quote >= 0 && before == text.charAt(quote);
         boolean bracket = before == '[' && is(end, "]"); // PHP's [name] =>
-        int at = skip(quoted ? quote + 1 : bracket ? end + 1 : end, ' ');
+        int at = skipSpaces(quoted ? quote + 1 : bracket ? end + 1 : end);
         boolean colon = false;
         if (text.startsWith("=>", at)) {
             at += 2;
@@ -77,23 +91,23 @@ final class ObjectText {
         }
         // Token::new is a code name, and token == x, a comparison
         if (is(at, ":=")) return false;
-        value = skip(at, ' ');
+        value = skipSpaces(at);
         if (value == text.length()) return false;
         if (bracket) {
             stop = "\r\n";
             return true;
         }
         // name:value with no space is how Go writes a map; name://, a URL
-        boolean glued = colon && value == at && !text.startsWith("//", value);
-        stop = quoted || glued ? ",}] \r\n" : ",}])\r\n";
-        return quoted || glued || opensField(before) || (before == ' ' && start >= 2 && opensField(text.charAt(start - 2)))
+        boolean glued = colon && text.charAt(at) != ' ' && !text.startsWith("//", value);
+        stop = quoted || glued ? ",}] \r\n" : PHRASE;
+        return quoted || glued || opensField(before) || (start >= 2 && isSpace(before) && opensField(text.charAt(start - 2)))
                 || quoteAt(value) >= 0;
     }
 
     /** Where the value ends; {@code quote} is the quote that opens it, or -1. Open and without a closing quote, -1. */
     private int endOfValue(int quote) {
-        if (quote >= 0) return closingQuote(value, quote);
-        if (is(value, "{[")) return closingBracket(value);
+        if (quote >= 0) return closingQuote(text, value, quote);
+        if (is(value, "{[")) return closingBracket(text, value);
         int end = value;
         while (end < text.length() && stop.indexOf(text.charAt(end)) < 0) end++;
         while (end > value && text.charAt(end - 1) == ' ') end--;
@@ -114,8 +128,18 @@ final class ObjectText {
         return i < text.length() && any.indexOf(text.charAt(i)) >= 0;
     }
 
-    private int skip(int i, char c) {
-        return skip(text, i, c);
+    /**
+     * A space inside a line: the ones of the keyboard and the ones a text gets from a page, a document or a phone
+     * ({@code contract/redact.json}, {@code spaces}).
+     */
+    static boolean isSpace(char c) {
+        return c != '\n' && c != '\r' && DriverText.isSpace(c);
+    }
+
+    private int skipSpaces(int i) {
+        int at = i;
+        while (at < text.length() && isSpace(text.charAt(at))) at++;
+        return at;
     }
 
     private static int skip(String text, int i, char c) {
@@ -137,7 +161,7 @@ final class ObjectText {
      * After the quote that closes the one at {@code quote} (with its backslashes, from {@code start}): the same one,
      * with the same number of backslashes before it. -1 without it.
      */
-    private int closingQuote(int start, int quote) {
+    static int closingQuote(String text, int start, int quote) {
         int from = quote + 1;
         while (true) {
             int i = text.indexOf(text.charAt(quote), from);
@@ -153,15 +177,15 @@ final class ObjectText {
      * After the end of the list or object that starts at {@code start}, not counting what is inside quotes; without
      * one, the end of the text.
      */
-    private int closingBracket(int start) {
+    static int closingBracket(String text, int start) {
         int depth = 0;
         int i = start;
         while (i < text.length()) {
             char c = text.charAt(i);
             if (c == '"' || c == '\'' || c == '\\') {
-                int quote = quoteAt(i);
+                int quote = quoteAt(text, i);
                 // backslashes without a quote: skip them all at once, or each one would read the remaining ones again
-                i = quote < 0 ? skip(i, '\\') : closingQuote(i, quote);
+                i = quote < 0 ? skip(text, i, '\\') : closingQuote(text, i, quote);
                 if (i < 0) return text.length();
                 continue;
             }

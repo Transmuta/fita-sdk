@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
@@ -28,6 +29,7 @@ final class TracingSink {
             else lanes.push(Lanes.TRACES, Json.writeBytes(resourceSpans), 1);
         }));
         sink.put("clean", (Function<Map<String, Object>, Map<String, Object>>) attributes -> Redact.redactMap(attributes, c.policy));
+        sink.put("aroundSecrets", (BiFunction<String, UnaryOperator<String>, String>) (query, read) -> Secrets.around(query, c.policy, "?", read));
         sink.put("resource", (Supplier<Map<String, String>>) () -> {
             Map<String, String> r = new HashMap<>();
             r.put("service", c.service);

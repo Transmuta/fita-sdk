@@ -42,10 +42,15 @@ final class ServerLines {
         }
         for (String label : NUMBERED) {
             if (!text.startsWith(label, at)) continue;
-            int end = number(text, at + label.length());
+            int end = numberOfLine(text, at + label.length());
             if (end > at + label.length() && text.startsWith(": ", end)) return end + 2;
         }
         return -1;
+    }
+
+    /** After a space and the number of a line, which may be hidden as one of a statement's, or {@code at} itself. */
+    private static int numberOfLine(String text, int at) {
+        return text.startsWith(" " + Redact.REDACTED, at) ? at + 1 + Redact.REDACTED.length() : number(text, at);
     }
 
     /** After a space and up to nine digits, or {@code at} itself. */
