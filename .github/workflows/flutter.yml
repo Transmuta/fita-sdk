@@ -73,6 +73,15 @@ jobs:
           flutter analyze --fatal-infos
           dart format --set-exit-if-changed lib test
           flutter test
+      - name: fita_sh_replay, which reads Flutter's own tree
+        working-directory: flutter/fita_sh_replay
+        env:
+          FITA_CONTRACT: required
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
+          dart format --set-exit-if-changed lib test
+          flutter test
 
   # The coverage, with each package's floor in flutter/scripts/coverage.py. On a single Flutter: the answer is the
   # same on the other one.
@@ -94,7 +103,7 @@ jobs:
         env:
           FITA_CONTRACT: required
         run: |
-          for p in fita_sh fita_sh_logging; do (cd "$p" && flutter pub get); done
+          for p in fita_sh fita_sh_logging fita_sh_replay; do (cd "$p" && flutter pub get); done
           scripts/coverage.py -v
 
   # logging belongs to the app: pubspec asks for a range, and the app is the one that picks the version. Here
@@ -148,6 +157,8 @@ jobs:
       - name: Fita's Android SDK in the Maven repository of the build
         working-directory: android
         run: ./gradlew --console=plain -Dorg.gradle.daemon=false :fita-android:publishReleasePublicationToLocalRepository
+      - name: the rules of the app's start on Android
+        run: flutter/scripts/test-starts.sh
       - name: the end-to-end test app, in release
         working-directory: flutter/e2e
         run: |
@@ -171,18 +182,18 @@ jobs:
           scripts/flutter.sh 3.50.2 "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: the dependencies
-        run: for p in fita_sh fita_sh_logging e2e; do (cd "$p" && flutter pub get); done
+        run: for p in fita_sh fita_sh_logging fita_sh_replay e2e; do (cd "$p" && flutter pub get); done
       # no pub.dev package (not even for tests, nor the ones Flutter pins) and no Flutter published less than
       # 7 days ago
       - name: the quarantine
-        run: scripts/quarantine.py fita_sh/pubspec.lock fita_sh_logging/pubspec.lock e2e/pubspec.lock
+        run: scripts/quarantine.py fita_sh/pubspec.lock fita_sh_logging/pubspec.lock fita_sh_replay/pubspec.lock e2e/pubspec.lock
       - name: what goes in each package, as it would go to pub.dev
         run: scripts/packages.py
 
   ios:
     name: the end-to-end test on the iOS simulator
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     # the iOS SDK is the published one, as a customer's app gets it: Flutter copies the plugin elsewhere, and the
     # relative path to swift/ (FITA_SWIFT_LOCAL) does not reach it
     steps:
@@ -196,9 +207,28 @@ jobs:
       - name: the scenario, the crash and the next launch, against a stand-in for Fita (e2e/fake_fita.py)
         run: |
           export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_RELEASE="run$GITHUB_RUN_ID"
-          e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" &
+          nohup e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" >"$RUNNER_TEMP/fake-fita.log" 2>&1 &
           FITA_HOST=http://127.0.0.1:8480 e2e/flutter-ios.sh scenario
           # nobody answers on this port: the errors stay on the device
           FITA_HOST=http://127.0.0.1:8481 e2e/flutter-ios.sh crash
           FITA_HOST=http://127.0.0.1:8480 e2e/flutter-ios.sh reopen
           e2e/fake_fita.py check "$RUNNER_TEMP/fita" "$FITA_RELEASE" - "native crash $FITA_RELEASE"
+      - name: the session recording, against a stand-in for Fita inside the app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: FITA_KEEP="$RUNNER_TEMP/replay" flutter/scripts/replay-ios.sh
+      # which launches become a cold or a warm start of the device traces. The last one: it leaves the simulator stuck
+      - name: the app's starts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_RELEASE="run$GITHUB_RUN_ID" FITA_HOST=http://127.0.0.1:8480
+          e2e/flutter-ios.sh starts
+      - name: the pictures, real and sent, to be looked at
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-replay-ios
+          path: ${{ runner.temp }}/replay
+          if-no-files-found: ignore
+          retention-days: 7

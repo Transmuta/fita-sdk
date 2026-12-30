@@ -4,6 +4,12 @@
 #   e2e/react-native.sh scenario   # the steps of the scenario, with the public key
 #   e2e/react-native.sh crash      # a JavaScript error escapes, offline: the app closes and the error is stored
 #   e2e/react-native.sh reopen     # the app opens again, online, and sends the stored error
+#   e2e/react-native.sh traces     # screens and requests of the device traces, in one go (checked by
+#                                  # e2e/fake_fita.py traces)
+#   e2e/react-native.sh starts     # which launches become an app.start, and which don't (the device traces have to be
+#                                  # on in the project, sending all of them)
+#   e2e/react-native.sh replay     # the session recording: every screen with two secrets and two answers, and the
+#                                  # pictures that leave have to be the same. It brings its own stand-in for Fita
 #   e2e/react-native.sh symbols    # sends the JavaScript source map of the built app (the Gradle task that calls
 #                                  # dist/symbols.js), with the secret key in FITA_KEY
 #
@@ -44,7 +50,7 @@ a() { "$adb" -s "$serial" "$@"; }
 
 # the test's emulator: starts without a window if it is not running (the same way as e2e/android.sh)
 boot() {
-	if [ "$(a get-state 2>/dev/null || true)" = device ] && [ "$(a shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+	if [ "$(a get-state 2>/dev/null || true)" = device ] && [ "$(timeout 10 "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
 		return
 	fi
 	if [ ! -d "$HOME/.android/avd/$avd.avd" ]; then
@@ -56,7 +62,7 @@ boot() {
 	nohup "$sdk/emulator/emulator" -avd "$avd" -port "${serial#emulator-}" -no-window -no-audio -no-boot-anim \
 		-no-snapshot -gpu swiftshader_indirect >"$log" 2>&1 &
 	for _ in $(seq 1 360); do
-		if [ "$(a shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+		if [ "$(timeout 10 "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
 			for s in window_animation_scale transition_animation_scale animator_duration_scale; do
 				a shell settings put global "$s" 0 >/dev/null
 			done
@@ -82,7 +88,13 @@ port() {
 # the fake shop, eight ports above the test Fita: answers with the traceparent it got
 shop_port() { echo "$(($(port) + 8))"; }
 shop() {
-	node -e 'require("node:http").createServer((req, res) => res.end(req.headers.traceparent ?? "none")).listen(Number(process.argv[1]), "127.0.0.1")' "$1" >/dev/null 2>&1 &
+	# /wait/<ms> answers late and /fail/<status> with that status
+	node -e '
+	require("node:http").createServer((req, res) => {
+		const [, what, n] = req.url.split("/");
+		if (what === "fail") res.statusCode = Number(n);
+		setTimeout(() => res.end(req.headers.traceparent ?? "none"), what === "wait" ? Number(n) : 0);
+	}).listen(Number(process.argv[1]), "127.0.0.1")' "$1" >/dev/null 2>&1 &
 	shop_pid=$!
 	trap 'kill "$shop_pid" 2>/dev/null || true' EXIT
 	a reverse "tcp:$1" "tcp:$1" >/dev/null
@@ -95,16 +107,19 @@ config() {
 
 # builds the app as a customer would: the built package, the Android SDK in a local repository (until it is on
 # Maven Central), the app's dependencies from the lockfile (with the quarantine) and the release APK
+# $@: what else to tell Gradle
 build() {
-	(cd "$root/js" && pnpm install --frozen-lockfile --silent && pnpm --silent --filter @fita-sh/react-native build >/dev/null)
-	(cd "$root/android" && ./gradlew --console=plain -q :fita-android:publishToMavenLocal -Dmaven.repo.local="$root/android/build/m2")
+	(cd "$root/js" && pnpm install --frozen-lockfile --silent && pnpm --silent --filter @fita-sh/react-native --filter @fita-sh/react-native-replay build >/dev/null)
+	(cd "$root/android" && ./gradlew --console=plain -q :fita-android:publishToMavenLocal :fita-android-replay:publishToMavenLocal -Dmaven.repo.local="$root/android/build/m2")
 	(cd "$app" && pnpm install --frozen-lockfile --silent)
 	mkdir -p "$app/generated"
 	config >"$app/generated/config.json"
 	# the JavaScript bundle is always built again: Gradle only looks at the app's .js files, and not at the
 	# package (in node_modules) nor at generated/config.json
 	(cd "$app/android" && FITA_ANDROID_REPO="$root/android/build/m2" ./gradlew --console=plain -q \
-		:app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease)
+		:app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease "$@")
+	# Android opens again, by itself and without the step, an app that is updated while it is on the screen
+	a shell am force-stop "$pkg" >/dev/null 2>&1 || true
 	a install -r "$apk" >/dev/null
 	config >"$app/generated/installed.json"
 }
@@ -194,6 +209,83 @@ reopen)
 	check "the stored error left the device" "! saved_errors | grep -q 'unhandled crash'"
 	exit "$fail"
 	;;
+traces)
+	p="$(port)"
+	boot
+	current || build
+	a shell pm clear "$pkg" >/dev/null
+	a reverse "tcp:$p" "tcp:$p" >/dev/null
+	shop "$(shop_port)"
+	step traces
+	;;
+starts)
+	p="$(port)"
+	boot
+	current || build
+	a shell pm clear "$pkg" >/dev/null
+	a reverse "tcp:$p" "tcp:$p" >/dev/null
+	shop "$(shop_port)"
+	# as the person's tap: MAIN and LAUNCHER, without a step
+	tap() { a shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/.MainActivity" >/dev/null; }
+	# the starts since the last clearing, in one line; the first waits for Fita's answer, so it gets time
+	starts() { sleep "${1:-6}"; a logcat -d -s ReactNativeJS:I | tr -d '\r' | sed -nE 's/.*FITA_SPAN .*"(app\.start [a-z]+)".*/\1/p' | paste -sd, -; }
+	# what this test changes on the device goes back to how it was, also when it fails
+	trap 'a shell settings put system font_scale 1.0 >/dev/null 2>&1; kill "$shop_pid" 2>/dev/null || true' EXIT
+	alive() { a shell dumpsys activity activities | grep -c "ActivityRecord.*$pkg/.MainActivity" || true; }
+
+	a shell am force-stop "$pkg"; a logcat -c; tap
+	got="$(starts 10)"
+	check "the app opened from zero is one cold start (got: ${got:-none})" '[ "$got" = "app.start cold" ]'
+
+	a logcat -c; a shell input keyevent HOME; sleep 2; tap
+	got="$(starts)"
+	check "back to an activity that was still there is no start (got: ${got:-none})" '[ -z "$got" ]'
+
+	a logcat -c; a shell settings put system font_scale 1.15 >/dev/null
+	got="$(starts)"
+	check "the activity recreated by a change of configuration is no start (got: ${got:-none})" '[ -z "$got" ]'
+
+	# the activity is destroyed, and the process stays
+	a logcat -c; a shell am start -n "$pkg/.MainActivity" --ez finish true >/dev/null; sleep 3
+	left="$(alive)"; pid="$(a shell pidof "$pkg" | tr -d '\r')"; tap
+	got="$(starts)"
+	check "the activity created again in the same process is one warm start (got: ${got:-none}; activities left before: $left)" \
+		'[ "$got" = "app.start warm" ] && [ "$left" = 0 ] && [ -n "$pid" ] && [ "$pid" = "$(a shell pidof "$pkg" | tr -d "\r")" ]'
+
+	a shell am force-stop "$pkg"; a logcat -c
+	a shell am broadcast --include-stopped-packages -n "$pkg/.QuietReceiver" >/dev/null; sleep 5
+	pid="$(a shell pidof "$pkg" | tr -d '\r')"; tap
+	got="$(starts 10)"
+	check "the process born for a broadcast, and opened 5 s later, has no start (got: ${got:-none})" \
+		'[ -z "$got" ] && [ -n "$pid" ] && [ "$pid" = "$(a shell pidof "$pkg" | tr -d "\r")" ]'
+	exit "$fail"
+	;;
+replay)
+	# the stand-in for Fita, which keeps what arrives
+	here="$(mktemp -d -t fita-replay-XXXXXX)"
+	export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:8491 FITA_RELEASE="replay"
+	out="${FITA_PICTURES:-$here/pictures}"
+	boot
+	fake=""
+	trap 'kill "$fake" 2>/dev/null || true; a shell settings put secure show_ime_with_hard_keyboard 0 >/dev/null 2>&1 || true; rm -f "$app/generated/installed.json"' EXIT
+	a shell settings put secure show_ime_with_hard_keyboard 1
+	for kind in plain minified; do
+		echo "$kind"
+		if [ "$kind" = minified ]; then build -Pminified=true; else build; fi
+		mkdir -p "$here/$kind"
+		touch "$here/$kind/replay"
+		"$root/e2e/fake_fita.py" serve 8491 "$here/$kind" &
+		fake=$!
+		a shell pm clear "$pkg" >/dev/null
+		a reverse tcp:8491 tcp:8491 >/dev/null
+		launch replay
+		node "$root/js/e2e/react-native-replay.mjs" android "$adb" "$serial" "$here/$kind" "$out/$kind" || fail=1
+		kill "$fake"
+		wait "$fake" 2>/dev/null || true
+	done
+	echo "the pictures, real and sent: $out"
+	exit "$fail"
+	;;
 symbols)
 	# the map of the app already built, through the Gradle task a customer's release build runs by itself
 	[ -f "$app/android/app/build/generated/sourcemaps/react/release/index.android.bundle.map" ] || { boot; build; }
@@ -201,7 +293,7 @@ symbols)
 	(cd "$app/android" && FITA_ANDROID_REPO="$root/android/build/m2" ./gradlew --console=plain -q :app:fitaSymbolsRelease)
 	;;
 *)
-	echo "usage: e2e/react-native.sh scenario|crash|reopen|symbols" >&2
+	echo "usage: e2e/react-native.sh scenario|crash|reopen|traces|starts|replay|symbols" >&2
 	exit 64
 	;;
 esac

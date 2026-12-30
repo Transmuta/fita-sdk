@@ -9,6 +9,11 @@
 #                             # launch with a Fita that does not answer (without Fita)
 #   e2e/android.sh screens    # which screens arrive from Fragments and Navigation, and the flags of an app that dies
 #                             # right after they arrive, in debug and with R8 (without Fita)
+#   e2e/android.sh traces     # the device's traces: the screens, the requests and why one had no answer (without Fita)
+#   e2e/android.sh replay     # the session recording: screens with a secret in every kind of view, and that none of what
+#                             # leaves shows it, in debug and with R8 (without Fita)
+#   e2e/android.sh starts     # which launches become an app.start, and how long Android itself says they took (without
+#                             # Fita)
 #   e2e/android.sh symbols    # the app with R8: the Gradle plugin sends the symbols, and the app sends a Java error
 #                             # and a native crash with the names shrunk (it also needs FITA_KEY, the secret one)
 #   e2e/android.sh stop       # turns off the test emulator
@@ -57,7 +62,8 @@ boot() {
 	nohup "$sdk/emulator/emulator" -avd "$avd" -port "${serial#emulator-}" -no-window -no-audio -no-boot-anim \
 		-no-snapshot -gpu swiftshader_indirect >"$log" 2>&1 &
 	for _ in $(seq 1 360); do
-		if [ "$(a shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+		# while it boots, adb can also never answer
+		if [ "$(timeout 10 "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
 			for s in window_animation_scale transition_animation_scale animator_duration_scale; do
 				a shell settings put global "$s" 0 >/dev/null
 			done
@@ -133,7 +139,12 @@ scenario)
 	# the app as if just installed: no saved flags, no queue and no device id
 	a shell pm clear "$pkg" >/dev/null
 	a reverse "tcp:$p" "tcp:$p" >/dev/null
-	step scenario
+	step scenario || fail=1
+	# and as the user opens it, for the device's traces: its start, and the checkout, which it opens by itself
+	a shell am force-stop "$pkg"
+	a shell am start -W -n "$pkg/.LaunchActivity" --es key "'$FITA_PUBLIC_KEY'" --es host "'$FITA_HOST'" --es release "'$FITA_RELEASE'" --ez replay true >/dev/null || fail=1
+	sleep 10
+	exit "$fail"
 	;;
 crash)
 	p="$(port)"
@@ -219,6 +230,82 @@ screens)
 	a shell pm clear "$pkg" >/dev/null
 	exit "$fail"
 	;;
+traces)
+	boot
+	export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:9 FITA_RELEASE=1
+	(cd "$root/android" && env -u FITA_KEY ./gradlew --console=plain -q :e2e:assembleDebug :e2e:assembleRelease)
+	trap 'a shell cmd connectivity airplane-mode disable >/dev/null 2>&1 || true' EXIT
+	for app in "$apk" "$minified"; do
+		echo "$(basename "$app")"
+		a install -r -t "$app" >/dev/null
+		a shell pm clear "$pkg" >/dev/null
+		step traces || fail=1
+		a shell cmd connectivity airplane-mode enable >/dev/null
+		sleep 5
+		step traces-offline || fail=1
+		a shell cmd connectivity airplane-mode disable >/dev/null
+		sleep 10
+	done
+	a shell pm clear "$pkg" >/dev/null
+	exit "$fail"
+	;;
+replay)
+	boot
+	export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:9 FITA_RELEASE=1
+	(cd "$root/android" && env -u FITA_KEY ./gradlew --console=plain -q :e2e:assembleDebug :e2e:assembleRelease)
+	# the transitions between screens are part of the test
+	trap 'for s in window_animation_scale transition_animation_scale; do a shell settings put global "$s" 0; done >/dev/null 2>&1 || true' EXIT
+	for s in window_animation_scale transition_animation_scale; do a shell settings put global "$s" 1; done
+	a shell settings put secure show_ime_with_hard_keyboard 1
+	for app in "$apk" "$minified"; do
+		echo "$(basename "$app")"
+		a install -r -t "$app" >/dev/null
+		a shell pm clear "$pkg" >/dev/null
+		step replay || fail=1
+	done
+	[ -n "${FITA_KEEP:-}" ] || a shell pm clear "$pkg" >/dev/null
+	exit "$fail"
+	;;
+starts)
+	boot
+	(cd "$root/android" && env -u FITA_KEY ./gradlew --console=plain -q :e2e:assembleRelease)
+	a install -r -t "$minified" >/dev/null
+	a shell pm clear "$pkg" >/dev/null
+	a logcat -c
+	starts() { a logcat -d -s fita-starts:I 2>/dev/null | tr -d '\r' | sed -n 's/.*fita-starts *: //p'; }
+	# opens the app as the user does, waits for what it sends, and compares with the time Android itself gives
+	launch() {
+		local want="$1" before said got ours
+		before="$(starts | wc -l)"
+		said="$(a shell am start -W -n "$pkg/.LaunchActivity" | tr -d '\r' | sed -n 's/^TotalTime: //p')"
+		sleep 4
+		got="$(starts | tail -n "+$((before + 1))")"
+		ours="$(printf '%s' "$got" | sed -nE 's/.* ([0-9]+) ms$/\1/p')"
+		echo "  $2: '$got'; Android says ${said:-nothing} ms"
+		if [ -z "$want" ]; then
+			check "$2: it is no start" "[ -z \"\$got\" ]"
+		else
+			check "$2: one $want" "printf '%s' \"\$got\" | grep -qE '^$want [0-9]+ ms$'"
+			check "$2: close to what Android says" "[ \"\$(( ours > said ? ours - said : said - ours ))\" -lt 700 ]"
+		fi
+	}
+	launch 'app.start cold' 'just installed'
+	a shell input keyevent KEYCODE_HOME
+	sleep 1
+	launch '' 'back to one that was still there'
+	for i in 1 2 3 4 5; do
+		a shell input keyevent KEYCODE_BACK
+		sleep 2
+		launch 'app.start warm' "$i: the process alive, and no screen left"
+	done
+	for i in 1 2 3 4 5; do
+		a shell am force-stop "$pkg"
+		sleep 1
+		launch 'app.start cold' "$i: the process gone"
+	done
+	a shell pm clear "$pkg" >/dev/null
+	exit "$fail"
+	;;
 symbols)
 	p="$(port)"
 	[ -n "${FITA_KEY:-}" ] || { echo "symbols needs FITA_KEY (the secret one, as in CI)" >&2; exit 64; }
@@ -248,7 +335,7 @@ stop)
 	a emu kill >/dev/null 2>&1 || true
 	;;
 *)
-	echo "usage: e2e/android.sh scenario|crash|reopen|contract|native|screens|symbols|stop" >&2
+	echo "usage: e2e/android.sh scenario|crash|reopen|contract|native|screens|traces|replay|starts|symbols|stop" >&2
 	exit 64
 	;;
 esac

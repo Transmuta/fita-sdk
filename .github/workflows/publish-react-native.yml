@@ -1,4 +1,4 @@
-# Publishing the React Native SDK to npm (@fita-sh/react-native). Apart from Node and the browser: it carries
+# Publishing the React Native SDK to npm (@fita-sh/react-native and react-native-replay). Apart from Node and the browser: it carries
 # the Android and iOS SDKs inside, and only goes out after them.
 #
 # Two ways in, and only one publishes (docs/publishing.md):
@@ -72,7 +72,9 @@ jobs:
       - name: build the package
         run: |
           mkdir "$RUNNER_TEMP/packages"
-          cd js/packages/react-native && pnpm pack --pack-destination "$RUNNER_TEMP/packages"
+          for p in react-native react-native-replay; do
+            (cd "js/packages/$p" && pnpm pack --pack-destination "$RUNNER_TEMP/packages")
+          done
       - name: check it the way npm would receive it
         run: for f in "$RUNNER_TEMP"/packages/*.tgz; do npm publish --dry-run --access public --provenance=false "$f"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

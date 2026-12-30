@@ -1,10 +1,10 @@
-# Publishing the Flutter SDK to pub.dev (fita_sh and fita_sh_logging). pub.dev asks for one tag per package, and
+# Publishing the Flutter SDK to pub.dev (fita_sh, fita_sh_logging and fita_sh_replay). pub.dev asks for one tag per package, and
 # only accepts from here a package that already exists: the first version of each one goes out by hand.
 #
 # Two ways in, and only one publishes (docs/publishing.md):
 #   - the "Run workflow" button is the rehearsal: it builds and checks the packages, and keeps the result. It
 #     never publishes;
-#   - the fita_sh-vX.Y.Z or fita_sh_logging-vX.Y.Z tag publishes: it checks the gate (scripts/publish/gate.sh), runs
+#   - the fita_sh-vX.Y.Z, fita_sh_logging-vX.Y.Z or fita_sh_replay-vX.Y.Z tag publishes: it checks the gate (scripts/publish/gate.sh), runs
 #     all the checks, builds, and waits for a person to approve in the "publish" environment.
 # Only the last job has the identity pub.dev accepts. pub does not take a ready-made file: it sends the folder of
 # the tag's commit, the same one the previous job checked.
@@ -13,7 +13,7 @@ name: publish-flutter
 on:
   workflow_dispatch:
   push:
-    tags: ['fita_sh-v[0-9]+.[0-9]+.[0-9]+', 'fita_sh_logging-v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['fita_sh-v[0-9]+.[0-9]+.[0-9]+', 'fita_sh_logging-v[0-9]+.[0-9]+.[0-9]+', 'fita_sh_replay-v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -64,7 +64,7 @@ jobs:
       - name: checks it as pub.dev would receive it
         working-directory: flutter
         run: |
-          for p in fita_sh fita_sh_logging; do (cd "$p" && flutter pub get); done
+          for p in fita_sh fita_sh_logging fita_sh_replay; do (cd "$p" && flutter pub get); done
           scripts/packages.py
 
   publish:

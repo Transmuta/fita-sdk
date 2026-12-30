@@ -95,10 +95,22 @@ Android, iOS, Flutter and React Native use the **public** key (`FITA_PUBLIC_KEY`
 
 **`reopen`**: opens the app again, starts the SDK, which sends the error it kept, and `close(10000)`: `true`. Exits with 0.
 
-Afterwards, Fita has to show the same as in the browser (the log, the redaction, both errors, the user with the screen view, the exposure of `new-checkout` only), without replay and without traces.
+Afterwards, Fita has to show the same as in the browser (the log, the redaction, both errors, the user with the screen view, the exposure of `new-checkout` only) and, on Android, Flutter and React Native, the device's traces: the app's start, the `/checkout` screen and a request with its status. On Android, and on Flutter and React Native for Android, also the recording of the visit, which the project turns on, from the user `u_4932`.
 
 **`symbols`** (Android, Flutter and React Native), the only one with the **secret** key, in `FITA_KEY`: sends the symbols of the built app, as a customer does in CI. It exits with 0 only when Fita has read the files, and the stack of the errors then shows the file and line of the test app. On Flutter and React Native, it is the package's command, and the errors are the two from the scenario.
 
 On Android, the symbols go out in the build itself, through the Gradle plugin: `symbols` builds the app again, minified and with the run's version, checks that the key is not in the APK, and runs in it a handled Java error (`insufficient funds <run>`), a native crash and the next launch. Fita has to show the stack of both translated: `checkBalance` and `charge` in `Payment.java`, with the type `InsufficientFunds`, and `approve` and `charge_card` in `checkout.c`, with the user and the version from when the app closed.
+
+On Flutter and React Native, `starts` opens and leaves the app in each way and checks which of them become an `app.start` of the device traces (`docs/new-language.md`, "The app's start"). It needs a Fita that asks for all of them: the device traces on in the project, at 100%, or `e2e/fake_fita.py`, which always answers that.
+
+On React Native for Android, `traces` goes through the screens (one of them takes 300 ms to draw) and makes requests that answer, answer late, fail, are aborted and time out. `e2e/fake_fita.py traces <folder>` then checks each span and its time.
+
+On React Native for Android, `replay` does the same as the Android one below, with React Native's own views: every screen with two secrets and two different answers, in an app as it is and in one R8 went through. It brings its own stand-in for Fita (`e2e/fake_fita.py`), and `js/e2e/react-native-replay.mjs` follows the app, touches it and compares the pictures in Chromium. `FITA_PICTURES` says where the pictures, real and sent, go. On the iOS simulator (`e2e/react-native-ios.sh replay`) it is the same test, against the `e2e/fake_fita.py` of the other steps; the app touches itself, because nothing outside does, and the build only goes on with a single copy of the Swift package in the app.
+
+On Android, `replay` opens screens with a secret in every kind of view, twice, each time with another secret, and compares the pictures that leave: they have to be the same. It also scrolls, animates, turns the device and changes screens while it records. `e2e/android-weight.sh` measures what the recording weighs on a real phone, with it and without it in turns, and removes the app at the end.
+
+On Flutter, `replay` does the same on Android, in debug and in release, with a Fita inside the app: each screen with two secrets and two answers, dialogs, menus, the keyboard, a view of Android's and a protected window, and then what scrolls, animates, turns and changes. The same comparison runs on the real screens, where it has to find the difference. It also says what each part of the recording takes, and `FITA_KEEP=<folder>` keeps the pictures.
+
+On Android, `starts` and `traces` bring a fake Fita inside the app: `starts` compares each launch with the time Android itself gives (`am start -W`), and `traces` checks the screens, the requests and why each one had no answer, offline included, in debug and with R8.
 
 The test Fita, the account and the checks are set up by Fita itself, outside this repository.

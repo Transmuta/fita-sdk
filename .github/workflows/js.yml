@@ -65,15 +65,17 @@ jobs:
       - name: what goes in each package
         working-directory: js/packages
         run: |
-          for pkg in node node-tracing browser browser-replay react-native edge; do (cd "$pkg" && \
+          for pkg in node node-tracing browser browser-replay react-native react-native-replay edge; do (cd "$pkg" && \
           npm pack --dry-run --json > /tmp/pack.json && \
           node -e "
             const files = require('/tmp/pack.json')[0].files.map((f) => f.path);
             function pkg_is_rn() { return require('./package.json').name === '@fita-sh/react-native'; }
             // React Native also carries the native module (the code, without what Gradle generates) and the
             // specification the app's codegen reads
-            const native = pkg_is_rn() ? ['src/NativeFitaReactNative.ts', 'android/build.gradle', 'FitaReactNative.podspec'] : [];
-            const nativeDirs = pkg_is_rn() ? ['android/src/main/', 'ios/'] : [];
+            const isReplay = require('./package.json').name === '@fita-sh/react-native-replay';
+            const native = pkg_is_rn() ? ['src/NativeFitaReactNative.ts', 'android/build.gradle', 'FitaReactNative.podspec']
+              : isReplay ? ['src/NativeFitaReactNativeReplay.ts', 'android/build.gradle', 'android/consumer-rules.pro', 'FitaReactNativeReplay.podspec'] : [];
+            const nativeDirs = pkg_is_rn() ? ['android/src/main/', 'ios/'] : isReplay ? ['android/src/main/', 'ios/'] : [];
             const extra = files.filter((f) => !f.startsWith('dist/') && !nativeDirs.some((d) => f.startsWith(d)) && !['package.json', 'README.md', 'LICENSE', ...native].includes(f));
             if (extra.length) { console.error('not expected:', extra); process.exit(1); }
             console.log(files.join('\n'));

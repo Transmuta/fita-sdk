@@ -13,6 +13,11 @@ on:
   workflow_call:
   # by hand, in Actions > Run workflow
   workflow_dispatch:
+    inputs:
+      simulator_only:
+        description: Only the test app on the simulator
+        type: boolean
+        default: false
   pull_request:
     paths: ['swift/**', 'contract/**', 'e2e/ios.sh', 'e2e/ios-simulator.sh', 'e2e/fake_fita.py', '.github/workflows/swift.yml']
   push:
@@ -34,6 +39,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ !inputs.simulator_only }}
     name: linux swift ${{ matrix.swift }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -80,6 +86,7 @@ jobs:
         run: swift build -c release --product FitaE2E
 
   quality:
+    if: ${{ !inputs.simulator_only }}
     name: analyzer and coverage
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -100,7 +107,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: swift
@@ -111,25 +118,30 @@ jobs:
       - run: xcodebuild -version && swift --version
 
       - name: compiles for the iOS simulator
-        run: xcodebuild build -scheme Fita -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet
+        if: ${{ !inputs.simulator_only }}
+        run: xcodebuild build -scheme Fita-Package -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet
 
       - name: the tests on the iOS simulator
+        if: ${{ !inputs.simulator_only }}
         run: |
           device=$(xcrun simctl list devices available | sed -nE 's/^ +(iPhone[^(]*[^ (]) \([0-9A-F-]{36}\).*/\1/p' | head -1)
           echo "simulator: $device"
           # without -quiet, which hides why a test failed; from the long log, only what says so
           set -o pipefail
-          xcodebuild test -scheme Fita -destination "platform=iOS Simulator,name=$device" -derivedDataPath .build/xcode 2>&1 |
+          xcodebuild test -scheme Fita-Package -destination "platform=iOS Simulator,name=$device" -derivedDataPath .build/xcode 2>&1 |
             grep -E "error:|warning: .*Sources/Fita|Test Case .* failed|Executed [0-9]+ tests|\*\* TEST"
 
       - name: the tests on macOS
+        if: ${{ !cancelled() && !inputs.simulator_only }}
         run: swift test
 
       # on macOS's own bash 3.2 and zip, the ones Xcode's build phase uses
       - name: sending the dSYMs (symbols.sh)
+        if: ${{ !cancelled() && !inputs.simulator_only }}
         run: scripts/test-symbols.py
 
       - name: FitaLogging
+        if: ${{ !cancelled() && !inputs.simulator_only }}
         working-directory: swift/fita-swift-log
         run: |
           swift package resolve
@@ -137,16 +149,57 @@ jobs:
           swift test
 
       # the app on the simulator, with the real UIKit and NSException, against a stand-in for Fita (e2e/fake_fita.py)
+      # each step apart: one that fails does not hide the next ones
       - name: the end-to-end test on the simulator
         if: ${{ !cancelled() }}
+        timeout-minutes: 12
         working-directory: .
         run: |
+          { echo FITA_PUBLIC_KEY=fita_br_pub_test1234567890; echo FITA_HOST=http://127.0.0.1:8480; echo "FITA_RELEASE=run$GITHUB_RUN_ID"; } >> "$GITHUB_ENV"
           export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:8480 FITA_RELEASE="run$GITHUB_RUN_ID"
-          e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" &
+          nohup e2e/fake_fita.py serve 8480 "$RUNNER_TEMP/fita" >"$RUNNER_TEMP/fake-fita.log" 2>&1 &
           for step in scenario crash reopen; do echo "== $step"; e2e/ios-simulator.sh "$step"; done
           e2e/fake_fita.py check "$RUNNER_TEMP/fita" "$FITA_RELEASE" NSInternalInconsistencyException
 
+      # the device traces with the real UIKit and URLSession: which ones come out, their times and their ids
+      - name: the device traces on the simulator
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        working-directory: .
+        run: |
+          code=0
+          e2e/ios-simulator.sh traces || code=1
+          swift/scripts/check-traces.py "$RUNNER_TEMP/fita" || code=1
+          exit $code
+
+      # the session recording: what arrived against the real screens, and nothing of what is written on them
+      - name: the session recording on the simulator
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        working-directory: .
+        run: |
+          touch "$RUNNER_TEMP/fita/replay"
+          code=0
+          e2e/ios-simulator.sh replay || code=1
+          swift/scripts/check-replay.py "$RUNNER_TEMP/fita" swift/e2e/simulator/replay || code=1
+          exit $code
+
+      # every secret in them is made up: the real screens beside what left
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: replay-ios
+          path: swift/e2e/simulator/replay
+          if-no-files-found: ignore
+
+      - name: the app's starts on the simulator
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        working-directory: .
+        run: e2e/ios-simulator.sh starts
+
   package:
+    if: ${{ !inputs.simulator_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -155,7 +208,7 @@ jobs:
           persist-credentials: false
       - name: sending the dSYMs (symbols.sh)
         run: swift/scripts/test-symbols.py
-      # the Fita product asks for no package at all; FitaLogging asks only for swift-log, with a minimum and a cap
+      # Fita and FitaReplay ask for no package at all; FitaLogging asks only for swift-log, with a minimum and a cap
       - name: dependencies
         run: |
           if grep -qE '\.package\(' swift/Package.swift; then echo "Fita's Package.swift has a dependency"; exit 1; fi
@@ -168,9 +221,9 @@ jobs:
       - name: what goes in each mirror
         run: |
           extra=$(git ls-files swift | grep -vE '^swift/(e2e|scripts)/' \
-            | grep -vE '^swift/(Package\.swift|README\.md|LICENSE|\.gitignore|\.tool-versions|symbols\.sh)$' \
-            | grep -vE '^swift/Sources/Fita/(Apple/)?[A-Za-z]+\.swift$|^swift/Sources/FitaCrash/(crash\.c|include/FitaCrash\.h)$' \
-            | grep -vE '^swift/Tests/FitaTests/[A-Za-z]+\.swift$' \
+            | grep -vE '^swift/(Package\.swift|README\.md|CHANGELOG\.md|LICENSE|\.gitignore|\.tool-versions|symbols\.sh)$' \
+            | grep -vE '^swift/Sources/Fita(Replay)?/(Apple/)?[A-Za-z]+\.swift$|^swift/Sources/FitaCrash/(crash\.c|include/FitaCrash\.h)$' \
+            | grep -vE '^swift/Tests/Fita(Replay)?Tests/[A-Za-z]+\.swift$' \
             | grep -vE '^swift/fita-swift-log/(Package\.swift|README\.md|LICENSE|\.gitignore|Sources/FitaLogging/[A-Za-z]+\.swift|Tests/FitaLoggingTests/[A-Za-z]+\.swift)$' || true)
           if [ -n "$extra" ]; then echo "not expected: $extra"; exit 1; fi
           git ls-files swift

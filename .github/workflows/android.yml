@@ -114,10 +114,13 @@ jobs:
           timber=$(scripts/newest.sh timber)
           fragment=$(scripts/newest.sh fragment)
           navigation=$(scripts/newest.sh navigation)
-          echo "OkHttp $okhttp, Timber $timber, Fragment $fragment, Navigation $navigation"
+          compose=$(scripts/newest.sh compose)
+          echo "OkHttp $okhttp, Timber $timber, Fragment $fragment, Navigation $navigation, Compose $compose"
           ./gradlew --console=plain --dependency-verification lenient \
             :fita-android-okhttp:testDebugUnitTest :fita-android-timber:testDebugUnitTest :fita-android-androidx:testDebugUnitTest \
-            -PokhttpVersion="$okhttp" -PtimberVersion="$timber" -PfragmentVersion="$fragment" -PnavigationVersion="$navigation"
+            :fita-android-replay:testDebugUnitTest \
+            -PokhttpVersion="$okhttp" -PtimberVersion="$timber" -PfragmentVersion="$fragment" -PnavigationVersion="$navigation" \
+            -PcomposeVersion="$compose"
 
   # The Android Gradle Plugin belongs to the app: Fita's plugin also runs on the oldest one the README promises,
   # 8.13, on the Gradle it asks for. That version is not in verification-metadata.xml: the verification is

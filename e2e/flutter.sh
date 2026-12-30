@@ -6,6 +6,13 @@
 #                             # the SDK, and the error is kept); then the Java part of the app crashes and the
 #                             # process goes down
 #   e2e/flutter.sh reopen     # the app opens again, with internet, and sends the two errors it kept
+#   e2e/flutter.sh traces     # screens and requests of the device traces, in one go (checked by
+#                             # e2e/fake_fita.py traces <folder> timeout)
+#   e2e/flutter.sh replay     # the session recording, in debug and in release, against a stand-in for Fita inside the app:
+#                             # each screen with two secrets and two answers, and the pictures have to be the same. It
+#                             # also says what each part of it weighs. The pictures go to FITA_KEEP, if it is given
+#   e2e/flutter.sh starts     # which launches become an app.start, and which don't (the device traces have to be
+#                             # on in the test Fita, at 100%)
 #   e2e/flutter.sh symbols    # sends the .symbols of the built app (dart run fita_sh:symbols), with the secret
 #                             # key in FITA_KEY: the errors' stacks then have the file and the line
 #
@@ -14,7 +21,8 @@
 # step from the Intent; the result comes back through Logcat (the fita-e2e tag). The emulator is the one from the
 # Android test (the fita-sdk-e2e AVD, on console port 5580; change it with FITA_ANDROID_SERIAL), and it starts
 # without a window if it is not up. It can be in use by other tests at the same time: from here, only the app
-# sh.fita.scenario.flutter and the adb reverse of this test's Fita port are touched. Exits with 0 only when every
+# sh.fita.scenario.flutter, the adb reverse of this test's Fita port and the one of the fake shop, eight ports above it,
+# are touched (and, in `starts`, the font size, which goes back to how it was). Exits with 0 only when every
 # answer from the SDK was the expected one.
 #
 # It needs the Flutter in flutter/.tool-versions (through asdf, or FLUTTER=<path to flutter>), the JDK in
@@ -94,6 +102,26 @@ port() {
 	echo "$p"
 }
 
+# the fake shop, eight ports above the test Fita: /wait/<ms> answers late and /fail/<status> with that status
+shop() {
+	local p="$(($(port) + 8))"
+	python3 -c '
+import http.server, sys, time
+class Shop(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        _, what, n = (self.path.split("?")[0] + "//").split("/")[:3]
+        if what == "wait": time.sleep(int(n) / 1000)
+        self.send_response(int(n) if what == "fail" else 200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    do_POST = do_GET
+    def log_message(self, *args): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Shop).serve_forever()' "$p" >/dev/null 2>&1 &
+	shop_pid=$!
+	trap 'kill "$shop_pid" 2>/dev/null || true' EXIT
+	a reverse "tcp:$p" "tcp:$p" >/dev/null
+}
+
 # opens the app on a step and waits for the result it writes to Logcat (the fita-e2e tag, only from this process:
 # Logcat is the whole emulator's); returns 0 only with ok
 step() {
@@ -110,13 +138,13 @@ step() {
 		echo "  ✕ the app did not open on step $1"
 		return 1
 	fi
-	for _ in $(seq 1 120); do
+	for _ in $(seq 1 "${2:-120}"); do
 		out="$(a logcat -d -v raw --pid="$pid" -s fita-e2e:I 2>/dev/null | tr -d '\r' | grep -v '^-----' || true)"
 		printf '%s\n' "$out" | grep -q '^FITA_E2E_END ' && break
 		sleep 1
 	done
 	if ! printf '%s\n' "$out" | grep -q '^FITA_E2E_END '; then
-		echo "  ✕ the app did not answer step $1 in 2 min"
+		echo "  ✕ the app did not answer step $1 in ${2:-120} s"
 		return 1
 	fi
 	printf '%s\n' "$out" | sed -e '/^FITA_E2E_END /d' -e '/^$/d' -e 's/^/  /'
@@ -142,6 +170,27 @@ scenario)
 	a shell pm clear "$pkg" >/dev/null
 	a reverse "tcp:$p" "tcp:$p" >/dev/null
 	step scenario || fail=1
+	a shell am force-stop "$pkg"
+	exit "$fail"
+	;;
+replay)
+	boot
+	export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:9 FITA_RELEASE=1
+	install
+	debug="$app/build/app/outputs/apk/debug/app-debug.apk"
+	(cd "$app/android" && ./gradlew --console=plain -q assembleDebug)
+	a shell settings put secure show_ime_with_hard_keyboard 1
+	kept="/sdcard/Android/data/$pkg/files/replay"
+	for built in "$debug" "$apk"; do
+		echo "$(basename "$built")"
+		a uninstall "$pkg" >/dev/null 2>&1 || true
+		a install -r -t "$built" >/dev/null
+		step replay 420 || fail=1
+		if [ -n "${FITA_KEEP:-}" ]; then
+			mkdir -p "$FITA_KEEP"
+			a pull "$kept/." "$FITA_KEEP" >/dev/null || fail=1
+		fi
+	done
 	a shell am force-stop "$pkg"
 	exit "$fail"
 	;;
@@ -177,6 +226,80 @@ reopen)
 	a shell am force-stop "$pkg"
 	exit "$fail"
 	;;
+traces)
+	p="$(port)"
+	boot
+	install
+	a shell pm clear "$pkg" >/dev/null
+	a reverse "tcp:$p" "tcp:$p" >/dev/null
+	shop
+	step traces || fail=1
+	a shell am force-stop "$pkg"
+	exit "$fail"
+	;;
+starts)
+	p="$(port)"
+	boot
+	install
+	a shell pm clear "$pkg" >/dev/null
+	a reverse "tcp:$p" "tcp:$p" >/dev/null
+	# the app keeps the key, the host and the run of this step for when it is opened by the icon
+	step open || fail=1
+	# as the person's tap: MAIN and LAUNCHER, without a step
+	tap() { waited="$(a shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/.MainActivity" | tr -d '\r' | sed -nE 's/^TotalTime: //p')"; }
+	# what the span in Fita is to be compared with: it counts from the tap, and the cold start from the process's birth
+	system() { echo "    the system counted ${waited:-?} ms"; }
+	# the starts since the last clearing, in one line; the first waits for Fita's answer, so it gets time
+	starts() { sleep "${1:-6}"; a logcat -d -v raw -s fita-e2e:I | tr -d '\r' | sed -nE 's/^FITA_SPAN (app\.start [a-z]+)$/\1/p' | paste -sd, -; }
+	# what this test changes on the device goes back to how it was, also when it fails
+	scale="$(a shell settings get system font_scale | tr -d '\r')"
+	[ "$scale" = null ] && scale=1.0
+	trap 'a shell settings put system font_scale "$scale" >/dev/null 2>&1 || true' EXIT
+	alive() { a shell dumpsys activity activities | grep -c "ActivityRecord.*$pkg/.MainActivity" || true; }
+	pid() { a shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true; }
+
+	a shell am force-stop "$pkg"; a logcat -c; tap
+	got="$(starts 10)"
+	check "the app opened from zero is one cold start (got: ${got:-none})" '[ "$got" = "app.start cold" ]'
+	system
+
+	a logcat -c; a shell input keyevent HOME; sleep 2; tap
+	got="$(starts)"
+	check "back to an activity that was still there is no start (got: ${got:-none})" '[ -z "$got" ]'
+
+	# Flutter takes this one without a new activity (configChanges, in the manifest)
+	a logcat -c; a shell settings put system font_scale 1.15 >/dev/null
+	got="$(starts)"
+	check "a change of configuration is no start (got: ${got:-none})" '[ -z "$got" ]'
+
+	# the activity is destroyed, and the process stays
+	a logcat -c; a shell am start -n "$pkg/.MainActivity" --ez finish true >/dev/null; sleep 3
+	left="$(alive)"; before="$(pid)"; tap
+	got="$(starts)"
+	check "the activity created again in the same process is one warm start (got: ${got:-none}; activities left before: $left)" \
+		'[ "$got" = "app.start warm" ] && [ "$left" = 0 ] && [ -n "$before" ] && [ "$before" = "$(pid)" ]'
+	system
+
+	a shell am force-stop "$pkg"; a logcat -c
+	a shell am broadcast --include-stopped-packages -n "$pkg/.QuietReceiver" >/dev/null; sleep 5
+	before="$(pid)"; tap
+	got="$(starts 10)"
+	check "the process born for a broadcast, and opened 5 s later, has no start (got: ${got:-none})" \
+		'[ -z "$got" ] && [ -n "$before" ] && [ "$before" = "$(pid)" ]'
+
+	a shell am force-stop "$pkg"; a logcat -c
+	a shell am start -W -n "$pkg/.NativeActivity" >/dev/null
+	got="$(starts 14)"
+	check "a native screen, with Flutter 3 s later in the same activity, has no start (got: ${got:-none})" '[ -z "$got" ]'
+	# which also shows that Flutter did get to the screen there: without it, there is no warm start
+	a logcat -c; a shell am start -n "$pkg/.NativeActivity" --ez finish true >/dev/null; sleep 3
+	before="$(pid)"; tap
+	got="$(starts)"
+	check "and, once it is gone, the app opened on Flutter is one warm start (got: ${got:-none})" \
+		'[ "$got" = "app.start warm" ] && [ -n "$before" ] && [ "$before" = "$(pid)" ]'
+	a shell am force-stop "$pkg"
+	exit "$fail"
+	;;
 symbols)
 	[ -d "$app/build/symbols" ] || install
 	cd "$app"
@@ -184,7 +307,7 @@ symbols)
 	"$dart" run fita_sh:symbols build/symbols
 	;;
 *)
-	echo "usage: e2e/flutter.sh scenario|crash|reopen|symbols" >&2
+	echo "usage: e2e/flutter.sh scenario|replay|crash|reopen|traces|starts|symbols" >&2
 	exit 64
 	;;
 esac

@@ -24,6 +24,35 @@ e2e/ios-simulator.sh scenario && e2e/ios-simulator.sh crash && e2e/ios-simulator
 
 With Fita's automatic check (the one that sets up the account and checks through the dashboard), swap the executable for the simulator with `SDK_IOS_SIMULATOR=1` in its environment: `e2e/ios.sh` hands over to this script.
 
+## The device traces
+
+Against the stand-in for Fita, which asks for all of them (a real one has them off until they are turned on in the project's settings):
+
+```sh
+export FITA_PUBLIC_KEY=fita_br_pub_test1234567890 FITA_HOST=http://127.0.0.1:8480
+e2e/fake_fita.py serve 8480 /tmp/fita &
+e2e/ios-simulator.sh traces && swift/scripts/check-traces.py /tmp/fita
+e2e/ios-simulator.sh starts
+```
+
+- `traces`: one cold `app.start`, `screen /checkout` (a `UIViewController` that takes 300 ms to load, and the span at least that), `screen /profile` (SwiftUI, by `.fitaScreen`) three `dataTask` requests (200, `dns` and `network`) and one by `await data(for:)`, with the header from `Fita.traceparent(for:)` (200). Nothing else may come out, nor any `must-not-leak`, and the `traceparent` of the two that got an answer has the ids of their spans.
+- `starts`: opened from zero, a cold start; back from another app, a warm one; prewarmed by iOS (`ActivePrewarm`), none, and then a warm one.
+
+The simulator does not say what only a phone does: a real prewarm, a silent push that starts the process, the control center over the app, and flight mode (`offline`).
+
+## The session recording
+
+Against the same stand-in, which wants it when its folder has a file `replay`:
+
+```sh
+touch /tmp/fita/replay
+e2e/ios-simulator.sh replay && swift/scripts/check-replay.py /tmp/fita swift/e2e/simulator/replay
+```
+
+The app opens each screen (a shop, a dialog in a window of its own, the keyboard, every kind of view, SwiftUI, a keypad of the app's, a piece that shows and a screen that is never recorded) with one secret of eight digits and then with another, and then scrolls, animates and changes screens. The pictures that arrived have to be the same with the two secrets, and to have none of the strokes of letters that the real screens have; the button's touch arrives, and the ones on the keypad and on an option don't. In `swift/e2e/simulator/replay` are how each screen really was (`shop-a.jpg`) and what arrived of it (`shop-a-sent.jpg`), to look at side by side.
+
+The simulator does not say what the recording costs on a phone, nor whether a real finger gets to the app as before (the touches of the test are made by the app).
+
 ## What has to show up in Fita
 
 Filtering by the run (`FITA_RELEASE`):

@@ -116,10 +116,6 @@ jobs:
           chmod +x /usr/local/bin/composer
           # PHPUnit asks for mbstring, which the 8.6 image does not include (the SDK does not use it)
           php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
-      # The same as for Laravel, below, until December 24, 2026: guzzle is only used in the tests, its versions out of
-      # quarantine have a security advisory, and the one with the fix leaves it on that day. Then, remove this step.
-      - name: without blocking on advisories, until the version with the fix leaves quarantine
-        run: composer config policy.advisories.block false
       - run: composer update --no-progress
       # the lowest version in the range (the bottom of the ^1.x in composer.json)
       - if: matrix.otel == 'lowest'
@@ -173,12 +169,13 @@ jobs:
           php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
       # a minimal, real Laravel app (php/laravel), with fita-sh/fita and fita-sh/fita-tracing by path and the
       # quarantine from composer.json; Laravel is not in the packages' require
-      # Until December 23, 2026: every 12.x up to 12.76 has a security advisory (12.77.0 leaves quarantine on
-      # December 17), and so do the Symfony components that Laravel uses (the versions with the fix leave
-      # quarantine on December 23). In this test app (nothing from it goes in a package) the advisory does not
-      # block the resolution; the quarantine still applies (--no-security-blocking would turn both off, which is
-      # why it cannot be used). On December 23, remove this step.
-      - name: without blocking on advisories, until the versions with the fix leave quarantine
+      # Until January 4, 2027, 14:37 UTC: Laravel 12 and 13 ask for three packages whose versions out of quarantine
+      # all have a security advisory: egulias/email-validator (the fix, 4.0.6, is the last to leave quarantine,
+      # on that day), league/commonmark (2.12.0, earlier that day) and nesbot/carbon (3.17.0, on January 2). In
+      # this test app (nothing from it goes in a package) the advisory does not block the resolution; the
+      # quarantine still applies (--no-security-blocking would turn both off, which is why it cannot be used).
+      # Then, remove this step.
+      - name: without blocking on advisories, until the version with the fix leaves quarantine
         run: composer config policy.advisories.block false
       - run: composer update --no-progress --with "laravel/framework:^${{ matrix.laravel }}.0"
       - run: composer show laravel/framework | grep -E '^versions'
@@ -226,11 +223,6 @@ jobs:
           php -m | grep -qx mbstring || { apt-get install -y -qq --no-install-recommends libonig-dev > /dev/null && docker-php-ext-install mbstring > /dev/null; }
       # a minimal, real Symfony app (php/symfony): Monolog, Security and Console, with the FitaBundle
       # registered; Symfony is not in the package's require
-      # Until December 23, 2026: the Symfony versions out of quarantine have a security advisory, and the ones
-      # with the fix leave it on that day. In this test app the advisory does not block the resolution; the
-      # quarantine still applies. On December 23, remove this step.
-      - name: without blocking on advisories, until the versions with the fix leave quarantine
-        run: composer config policy.advisories.block false
       - run: composer update --no-progress --with "symfony/framework-bundle:^${{ matrix.symfony }}" --with "symfony/security-bundle:^${{ matrix.symfony }}" --with "symfony/console:^${{ matrix.symfony }}"
       - run: composer show symfony/framework-bundle | grep -E '^versions'
       - if: matrix.php != '8.6'
