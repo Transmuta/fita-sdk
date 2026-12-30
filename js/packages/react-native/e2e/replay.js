@@ -27,7 +27,8 @@ import { navigationRef } from './navigation';
 import { PHOTOS } from './photos';
 import config from './generated/config.json';
 
-// the same digits in another order, in each half: in the iPhone's font they are not all of the same width
+// the same digits in another order, in each half, and `tabular-nums` in the text of the screens: in the iPhone's font they
+// are not all of the same width
 const SECRETS = { a: '47119034', b: '17414309' };
 const STILL = [
 	'shop',
@@ -452,7 +453,7 @@ export async function replay(check) {
 const s = StyleSheet.create({
 	screen: { flex: 1, backgroundColor: '#f4f5f7', paddingTop: 40, paddingBottom: 24 },
 	header: { height: 56, backgroundColor: '#1f4fd8', justifyContent: 'center', paddingLeft: 16 },
-	headerText: { color: '#fff', fontSize: 20, fontWeight: 'bold' },
+	headerText: { color: '#fff', fontSize: 20, fontWeight: 'bold', fontVariant: ['tabular-nums'] },
 	grow: { flex: 1 },
 	pad: { padding: 16, gap: 12 },
 	tabs: { flexDirection: 'row', backgroundColor: '#fff' },
@@ -461,8 +462,8 @@ const s = StyleSheet.create({
 	white: { color: '#fff' },
 	grey: { color: '#606770' },
 	bold: { fontWeight: 'bold' },
-	title: { fontSize: 17, color: '#1c1e21' },
-	price: { fontSize: 16, color: '#1b7f3b' },
+	title: { fontSize: 17, color: '#1c1e21', fontVariant: ['tabular-nums'] },
+	price: { fontSize: 16, color: '#1b7f3b', fontVariant: ['tabular-nums'] },
 	row: {
 		flexDirection: 'row',
 		gap: 12,
@@ -482,7 +483,7 @@ const s = StyleSheet.create({
 		alignItems: 'center',
 		justifyContent: 'center'
 	},
-	payText: { color: '#fff', fontSize: 16 },
+	payText: { color: '#fff', fontSize: 16, fontVariant: ['tabular-nums'] },
 	option: { flexDirection: 'row', gap: 8, height: 44, alignItems: 'center' },
 	ring: {
 		width: 22,

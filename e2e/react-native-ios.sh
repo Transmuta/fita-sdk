@@ -114,6 +114,10 @@ if [ "$1" = starts ]; then
 	}
 	open_app --terminate-running-process
 	expect "the app opened from zero is one cold start" "app.start cold" "$(starts 15)"
+	for n in 2 3 4; do
+		open_app --terminate-running-process
+		expect "and so is time $n" "app.start cold" "$(starts 12)"
+	done
 	# another app in front, and back
 	quick launch "$udid" com.apple.Preferences; sleep 4; open_app
 	expect "back from the background is one warm start" "app.start warm" "$(starts)"
