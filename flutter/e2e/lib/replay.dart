@@ -33,8 +33,9 @@ import 'package:flutter/services.dart';
 
 // the same digits in another order, in each half: in the iPhone's font they are not all of the same width
 const _secrets = ['47119034', '17414309'];
-// the simulator only runs Debug, which is slow: there, past the longest the SDK waits between two pictures
-final _look = Duration(milliseconds: Platform.isIOS ? 6500 : 3500);
+// in debug, which is all the simulator runs, everything is slow: there, past the longest the SDK waits between two pictures
+const _look = Duration(milliseconds: kDebugMode ? 6500 : 3500);
+const _move = Duration(milliseconds: kDebugMode ? 8000 : 5000);
 const _channel = MethodChannel('scenario');
 final _isIOS = defaultTargetPlatform == TargetPlatform.iOS;
 
@@ -469,14 +470,14 @@ class ReplaySteps {
   Future<void> _moving(String secret) async {
     await _open(_shop(secret));
     _screen('scrolling');
-    unawaited(_scroll.animateTo(1500, duration: const Duration(seconds: 5), curve: Curves.linear));
-    await Future<void>.delayed(const Duration(milliseconds: 4900));
+    unawaited(_scroll.animateTo(1500, duration: _move, curve: Curves.linear));
+    await Future<void>.delayed(_move - const Duration(milliseconds: 100));
     _over('scrolling');
     for (final (name, screen) in [('animating', _kinds(secret)), ('shown-moving', _shown(secret))]) {
       await _open(screen);
       _screen(name);
       final watch = Stopwatch()..start();
-      while (watch.elapsedMilliseconds < 5000) {
+      while (watch.elapsed < _move) {
         _moved.value = watch.elapsedMilliseconds.toDouble();
         await WidgetsBinding.instance.endOfFrame;
       }
@@ -486,7 +487,7 @@ class ReplaySteps {
     // from one screen to the next, with Flutter's own transition between them; the one under them has nothing to show
     await _open(_shop(secret));
     _screen('changing');
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < _move.inSeconds + 1; i++) {
       final next = i.isEven ? _shop(secret) : _kinds(secret);
       unawaited(_navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => next)));
       await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -497,8 +498,7 @@ class ReplaySteps {
     _screen('turning');
     for (final way in [DeviceOrientation.landscapeLeft, DeviceOrientation.portraitUp]) {
       await SystemChrome.setPreferredOrientations([way]);
-      // on iOS, past the longest the SDK waits between two pictures
-      await Future<void>.delayed(_isIOS ? _look : const Duration(seconds: 3));
+      await Future<void>.delayed(_look);
     }
     _over('turning');
   }
