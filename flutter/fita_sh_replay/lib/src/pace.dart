@@ -67,10 +67,11 @@ class Pace {
   bool get isOver => _over >= _enough;
 
   /// Whether one more look at the tree, for a touch, is still cheap. By the middle one of the last pictures: a hiccup does
-  /// not lose the touches after it.
+  /// not lose the touches after it. Fewer than three have no middle one: with the code still cold, it would be the first
+  /// screen that loses its touches.
   bool get isLight {
     final lately = [..._lately]..sort();
-    return lately.isEmpty || lately[lately.length ~/ 2] * _mainShare <= _usual * 2;
+    return lately.length < 3 || lately[lately.length ~/ 2] * _mainShare <= _usual * 2;
   }
 }
 

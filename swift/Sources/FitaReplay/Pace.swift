@@ -14,6 +14,8 @@ final class Pace: Sendable {
     private static let mainShare = 250.0
     /// The first ones, with the code still cold, say little.
     private static let enough = 5
+    /// The fewest that have a middle one. Before that, the code is cold, and it would be the first screen that loses its touches.
+    private static let few = 3
 
     /// What is still to be paid, in ms, and since when.
     private struct Debt {
@@ -108,7 +110,7 @@ final class Pace: Sendable {
     var isLight: Bool {
         state.withLock { state in
             let lately = state.lately.sorted()
-            return lately.isEmpty || lately[lately.count / 2] * Pace.mainShare <= Pace.usual * 2
+            return lately.count < Pace.few || lately[lately.count / 2] * Pace.mainShare <= Pace.usual * 2
         }
     }
 }
