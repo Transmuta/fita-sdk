@@ -31,8 +31,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
-const _secrets = ['47119034', '82605517'];
-const _look = Duration(milliseconds: 3500);
+// the same digits in another order, in each half: in the iPhone's font they are not all of the same width
+const _secrets = ['47119034', '17414309'];
+// the simulator only runs Debug, which is slow: there, past the longest the SDK waits between two pictures
+final _look = Duration(milliseconds: Platform.isIOS ? 6500 : 3500);
 const _channel = MethodChannel('scenario');
 final _isIOS = defaultTargetPlatform == TargetPlatform.iOS;
 

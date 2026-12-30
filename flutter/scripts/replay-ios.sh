@@ -33,7 +33,7 @@ SIMCTL_CHILD_FITA_E2E_STEP=replay SIMCTL_CHILD_FITA_E2E_KEY=fita_br_pub_test1234
 	SIMCTL_CHILD_FITA_E2E_HOST=http://127.0.0.1:9 SIMCTL_CHILD_FITA_E2E_RELEASE=1 \
 	xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$out" 2>&1 &
 launched=$!
-for _ in $(seq 1 420); do
+for _ in $(seq 1 540); do
 	grep -q '^FITA_E2E_END ' "$out" && break
 	kill -0 "$launched" 2>/dev/null || break
 	sleep 1
