@@ -33,9 +33,10 @@ import 'package:flutter/services.dart';
 
 // the same digits in another order, in each half: in the iPhone's font they are not all of the same width
 const _secrets = ['47119034', '17414309'];
-// in debug, which is all the simulator runs, everything is slow: there, past the longest the SDK waits between two pictures
-const _look = Duration(milliseconds: kDebugMode ? 6500 : 3500);
-const _move = Duration(milliseconds: kDebugMode ? 8000 : 5000);
+// past the longest the SDK waits between two pictures, which it does while they cost much: in debug, and on an emulator while
+// something moves
+const _look = Duration(milliseconds: 6500);
+const _move = Duration(seconds: 8);
 const _channel = MethodChannel('scenario');
 final _isIOS = defaultTargetPlatform == TargetPlatform.iOS;
 
@@ -434,8 +435,8 @@ class ReplaySteps {
     _navigator.currentState!.pop();
     await Future<void>.delayed(const Duration(milliseconds: 400));
     _focus.requestFocus();
-    // the simulator takes seconds to load its first keyboard
-    await _lookAt('keyboard-$side', _isIOS ? _look * 2 : _look);
+    await _untilTheKeyboardIsUp();
+    await _lookAt('keyboard-$side');
     _focus.unfocus();
     await Future<void>.delayed(const Duration(milliseconds: 600));
 
@@ -515,10 +516,22 @@ class ReplaySteps {
 
   void _over(String name) => _when[name] = (_when[name]!.$1, DateTime.now().millisecondsSinceEpoch);
 
+  /// Of the same height for a second: the simulator takes several to load its first one, which rises in more than one step.
+  Future<void> _untilTheKeyboardIsUp() async {
+    double height() => WidgetsBinding.instance.platformDispatcher.views.first.viewInsets.bottom;
+    var last = 0.0, still = 0;
+    for (var i = 0; i < 300 && still < 10; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      still = height() > 0 && height() == last ? still + 1 : 0;
+      last = height();
+    }
+    _expect('the keyboard is up', still >= 10);
+  }
+
   /// Stays on the screen, and keeps how it really is.
-  Future<void> _lookAt(String name, [Duration? look]) async {
+  Future<void> _lookAt(String name) async {
     _screen(name);
-    await Future<void>.delayed(look ?? _look);
+    await Future<void>.delayed(_look);
     _over(name);
     final box = _whole.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await box.toImage(pixelRatio: 480 / box.size.width);
