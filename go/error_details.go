@@ -156,9 +156,9 @@ func errorDetails(err error) map[string]any {
 }
 
 // plainError is an error as a log's field: what it is, its details, what caused it and the errors inside.
-func plainError(err error) map[string]any {
+func (p *policy) plainError(err error) map[string]any {
 	out := ownDetails(err)
-	out["name"], out["message"] = typeName(err), exceptionText(err)
+	out["name"], out["message"] = typeName(err), p.exceptionText(err)
 	inside, cause := unwrapped(err)
 	if cause != nil {
 		out["cause"] = cause

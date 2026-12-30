@@ -51,7 +51,7 @@ func (c *Client) log(ctx context.Context, level, message string, fields Fields, 
 	}
 	rc := contextFrom(ctx)
 	if rc != nil && !cfg.breadcrumbs.Disabled {
-		rc.step(logStep(level, message))
+		rc.step(cfg.policy.logStep(level, message, loggerName(origin, fields)))
 	}
 	keep, summary := c.burst.admit(time.Now(), levels[level] >= levels["warn"])
 	c.sayDropped(summary)
@@ -64,10 +64,22 @@ func (c *Client) log(ctx context.Context, level, message string, fields Fields, 
 	}
 	maps.Copy(data, fields)
 	addContext(ctx, data)
-	if origin != "" {
+	// one the app named after its ORM stays: it says that the message is a query
+	if name, _ := data["logger"].(string); origin != "" && !isQueryLogger(name) {
 		data["logger"] = origin
 	}
 	c.sendLog(cfg, level, message, data, when)
+}
+
+// loggerName is the name that says whether the text is an ORM's query: that of the app's own logger, when it has one.
+// In the field logger, which many apps use for something else, only an ORM's counts.
+func loggerName(origin string, fields map[string]any) string {
+	for _, field := range []string{"zap.logger", "logger"} {
+		if name, ok := fields[field].(string); ok && (field != "logger" || origin == "" || isQueryLogger(name)) {
+			return name
+		}
+	}
+	return origin
 }
 
 // sendLog puts a log in the queue, with what every one has.

@@ -31,7 +31,7 @@ func (a *aggregator) cleanLabels(labels Labels) []metricLabel {
 			continue
 		}
 		text := Redacted
-		if !a.policy.isSecretName(name, kindOf(reflect.ValueOf(value))) {
+		if !a.policy.IsSecretName(name, kindOf(reflect.ValueOf(value))) {
 			// the number becomes text before the redaction: a CPF as a number disappears like a written one
 			text = a.policy.text(labelText(redact(value, a.policy)))
 		}

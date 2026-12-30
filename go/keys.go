@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"fita.sh/go/internal/secrets"
 )
 
 var (
@@ -71,7 +73,7 @@ func safeHost(raw string) string {
 		return ""
 	}
 	for _, r := range text {
-		if r < 0x20 || r == 0x7f || isSpace(r) {
+		if r < 0x20 || r == 0x7f || secrets.IsSpace(r) {
 			return ""
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"fita.sh/go/internal/secrets"
 )
 
 func clean(v any) any { return redact(v, makePolicy(RedactOptions{})) }
@@ -182,11 +184,11 @@ func TestACauseCycleDoesNotHang(t *testing.T) {
 	a := &loopErr{}
 	b := &loopErr{next: a}
 	a.next = b
-	if got := exceptionValues(a, nil); len(got) != 2 {
+	if got := makePolicy(RedactOptions{}).exceptionValues(a, nil); len(got) != 2 {
 		t.Fatalf("the chain: %v", got)
 	}
 	// a type that cannot be a map key does not bring it down
-	if got := exceptionValues(sliceErr{[]int{1}}, nil); len(got) != 1 {
+	if got := makePolicy(RedactOptions{}).exceptionValues(sliceErr{[]int{1}}, nil); len(got) != 1 {
 		t.Fatalf("the chain: %v", got)
 	}
 }
@@ -290,15 +292,15 @@ type brokenList struct{ error }
 func (brokenList) Unwrap() []error { panic("it broke") }
 
 func TestAnErrorThatBreaksIsStillSent(t *testing.T) {
-	got := exceptionValues(&brokenErr{}, nil)
+	got := makePolicy(RedactOptions{}).exceptionValues(&brokenErr{}, nil)
 	if len(got) != 1 || got[0]["value"] != "<brokenErr>" || got[0]["type"] != "brokenErr" {
 		t.Fatalf("the error: %v", got)
 	}
-	if got := exceptionValues(brokenList{errors.New("the list")}, nil); len(got) != 1 || got[0]["value"] != "the list" {
+	if got := makePolicy(RedactOptions{}).exceptionValues(brokenList{errors.New("the list")}, nil); len(got) != 1 || got[0]["value"] != "the list" {
 		t.Fatalf("the error with a list that breaks: %v", got)
 	}
 	// an unnamed type goes with its shape
-	if got := exceptionValues(struct{ error }{errors.New("x")}, nil); got[0]["type"] != "struct { error }" || got[0]["module"] != nil {
+	if got := makePolicy(RedactOptions{}).exceptionValues(struct{ error }{errors.New("x")}, nil); got[0]["type"] != "struct { error }" || got[0]["module"] != nil {
 		t.Fatalf("the unnamed type: %v", got)
 	}
 }
@@ -349,16 +351,16 @@ func TestTheNamesAlreadyDecidedHaveACap(t *testing.T) {
 	p := makePolicy(RedactOptions{})
 	for range 2 {
 		for i := range maxKnownNames + 50 {
-			if !p.isSecretName(fmt.Sprintf("token_%d", i), otherValue) || p.isSecretName(fmt.Sprintf("order_%d", i), otherValue) {
+			if !p.IsSecretName(fmt.Sprintf("token_%d", i), secrets.Other) || p.IsSecretName(fmt.Sprintf("order_%d", i), secrets.Other) {
 				t.Fatal("the decision")
 			}
 		}
 	}
-	if !p.isSecretName("tokens", otherValue) || p.isSecretName("tokens", numberValue) {
+	if !p.IsSecretName("tokens", secrets.Other) || p.IsSecretName("tokens", secrets.Number) {
 		t.Fatal("the kind of the value is part of it")
 	}
 	before := len(p.known.hide)
-	p.isSecretName(strings.Repeat("a", maxKnownName+1), otherValue)
+	p.IsSecretName(strings.Repeat("a", maxKnownName+1), secrets.Other)
 	if before > maxKnownNames || len(p.known.hide) != before {
 		t.Fatalf("%d names kept", before)
 	}
@@ -390,15 +392,13 @@ func TestAnUnusualSpaceDoesNotLetASecretThrough(t *testing.T) {
 		if text := "Authorization:" + s + "Bearer" + s + "abc1abc1" + s + "abc1"; strings.Contains(p.text(text), "abc1") {
 			t.Errorf("%q became %q", text, p.text(text))
 		}
+		// nobody knows which side of it the secret is on
 		text, want := "token=abc1"+s+"def", "token="+Redacted
-		if strings.ContainsRune(spaces, r) {
-			want += s + "def"
-		}
 		if got := p.text(text); got != want {
 			t.Errorf("%q became %q", text, got)
 		}
 		// a step is written in one line before the redaction
-		if got := asJSON(t, clean(logStep("info", text))); !strings.ContainsRune(spaces, r) && strings.Contains(got, "def") {
+		if got := asJSON(t, clean(makePolicy(RedactOptions{}).logStep("info", text, ""))); strings.Contains(got, "def") {
 			t.Errorf("the step: %s", got)
 		}
 	}

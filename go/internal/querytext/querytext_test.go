@@ -8,18 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
+
+	"fita.sh/go/internal/growth"
 )
-
-type pieces [][2]any
-
-func (p pieces) String() string {
-	var b strings.Builder
-	for _, piece := range p {
-		b.WriteString(strings.Repeat(piece[0].(string), int(piece[1].(float64))))
-	}
-	return b.String()
-}
 
 type span struct {
 	Name       string
@@ -43,18 +34,18 @@ func TestContractQueries(t *testing.T) {
 		} `json:"query_spans"`
 		Cost []struct {
 			Name, System    string
-			Input, Expected pieces
+			Input, Expected growth.Pieces
 		} `json:"query_cost"`
-		Redis        []string `json:"redis_commands"`
-		Modules      []string `json:"redis_modules"`
-		Mongo        []string `json:"mongodb_commands"`
-		OnCollection []string `json:"mongodb_on_collection"`
-		Max          int      `json:"cost_max_ms"`
+		Redis        []string      `json:"redis_commands"`
+		Modules      []string      `json:"redis_modules"`
+		Mongo        []string      `json:"mongodb_commands"`
+		OnCollection []string      `json:"mongodb_on_collection"`
+		Growth       growth.Limits `json:"cost_growth"`
 	}
 	if err := json.Unmarshal(raw, &contract); err != nil {
 		t.Fatal(err)
 	}
-	if len(contract.Queries) < 48 || len(contract.Names) < 4 || len(contract.Spans) < 8 || len(contract.Cost) < 6 {
+	if len(contract.Queries) < 56 || len(contract.Names) < 4 || len(contract.Spans) < 8 || len(contract.Cost) < 6 {
 		t.Fatal("the file does not have every case")
 	}
 	for _, tc := range contract.Queries {
@@ -100,18 +91,25 @@ func TestContractQueries(t *testing.T) {
 		}
 	}
 	for _, tc := range contract.Cost {
-		input, want, best := tc.Input.String(), tc.Expected.String(), time.Hour
-		for range 3 {
-			started := time.Now()
-			got := Hide(input, tc.System, "")
-			best = min(best, time.Since(started))
-			if got != want {
-				t.Fatalf("%s: got %.80q…, want %.80q…", tc.Name, got, want)
-			}
+		if got, want := Hide(tc.Input.Text(1), tc.System, ""), tc.Expected.Text(1); got != want {
+			t.Fatalf("%s: got %.80q…, want %.80q…", tc.Name, got, want)
 		}
-		if t.Log(tc.Name, best); best > time.Duration(contract.Max)*time.Millisecond {
-			t.Errorf("%s took %s", tc.Name, best)
-		}
+		t.Log(tc.Name)
+		growth.Check(t, contract.Growth, tc.Input, func(text string) { Hide(text, tc.System, "") })
+	}
+}
+
+func TestATokenInAQueryGoesWhole(t *testing.T) {
+	attributes := map[string]any{"db.system.name": "postgresql", "db.statement": "select a from t where b = Bearer abcd-4932-efgh and c = 1"}
+	HideSpan("select", attributes)
+	if got := attributes["db.statement"]; got != "select a from t where b = Bearer [redacted] and c = ?" {
+		t.Error(got)
+	}
+}
+
+func TestANumberRightAfterAnUnusualSpace(t *testing.T) {
+	if got := Hide("select a from t where b =\u00a0.5 and c = u.2fa", "postgresql", ""); got != "select a from t where b =\u00a0? and c = u.2fa" {
+		t.Error(got)
 	}
 }
 

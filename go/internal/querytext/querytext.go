@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"fita.sh/go/internal/secrets"
 )
 
 // The systems by how their name starts, as in the contract.
@@ -46,7 +48,30 @@ func InWord(c byte) bool { return isAlnum(c) || c >= utf8.RuneSelf }
 
 // Closes says whether the quote at that place closes the value: right before a letter it is part of it ('O'Brien'),
 // and nobody escaped it.
-func Closes(text string, at int) bool { return at+1 >= len(text) || !InWord(text[at+1]) }
+func Closes(text string, at int) bool {
+	return at+1 >= len(text) || !InWord(text[at+1]) || startsWithSpace(text[at+1:])
+}
+
+// IsEscapeMark says whether the value between quotes that starts there is only a backslash, right after the word escape:
+// like '%a%' escape '\'. It escapes no quote.
+func IsEscapeMark(s string, from int, quote byte) bool {
+	if byteAt(s, from) != '\\' || byteAt(s, from+1) != quote || byteAt(s, from+2) == quote {
+		return false
+	}
+	before := s[max(0, from-70) : from-1]
+	for range 20 {
+		size := 0
+		if r, wide := utf8.DecodeLastRuneInString(before); wide > 0 && IsSpace(r) {
+			size = wide
+		} else if n := len(before); n > 1 && before[n-2] == '\\' && strings.IndexByte("nrt", before[n-1]) >= 0 {
+			size = 2
+		}
+		before = before[:len(before)-size]
+	}
+	const word = "escape"
+	at := len(before) - len(word)
+	return at >= 0 && strings.EqualFold(before[at:], word) && (at == 0 || (!isAlnum(before[at-1]) && before[at-1] != '$'))
+}
 
 // IsName says whether the text is a name, and not the value of who mixed up the quotes.
 func IsName(text string) bool {
@@ -67,10 +92,23 @@ func run(s string, i int, in func(byte) bool) int {
 	return i
 }
 
-func IsSpace(r rune) bool { return (unicode.IsSpace(r) && r != 0x85) || r == 0xFEFF }
+// IsSpace says whether the character ends a word: a plain space, or one of contract/redact.json, in spaces.
+func IsSpace(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
+
+// charEnd is where the character that starts there ends.
+func charEnd(s string, at int) int {
+	_, size := utf8.DecodeRuneInString(s[at:])
+	return at + size
+}
 
 func startsWithSpace(s string) bool {
 	r, size := utf8.DecodeRuneInString(s)
+	return size > 0 && IsSpace(r)
+}
+
+// endsWithSpace is the same for the end of a text: the last byte of an unusual space is not one of a word.
+func endsWithSpace(s string) bool {
+	r, size := utf8.DecodeLastRuneInString(s)
 	return size > 0 && IsSpace(r)
 }
 
@@ -134,6 +172,9 @@ const (
 
 // textEnd is after the quote that closes the text that starts there.
 func textEnd(s string, from int, quote byte, slash backslash) int {
+	if IsEscapeMark(s, from, quote) {
+		return from + 2
+	}
 	for i := from; i < len(s); i++ {
 		next := byteAt(s, i+1)
 		switch {
@@ -186,21 +227,34 @@ func DollarTag(s string, at int) int {
 	return end + 1
 }
 
-// IsWordByte says whether the byte is of a word of a query.
-func IsWordByte(c byte) bool { return InWord(c) || c == '$' || c == '@' || c == '#' }
+// isWordByte says whether the byte is of a word of a query.
+func isWordByte(c byte) bool { return InWord(c) || c == '$' || c == '@' || c == '#' }
+
+// WordEnd is the end of the word of a query that starts there. A space that is not ASCII ends it: the number after one is
+// a value.
+func WordEnd(s string, at int) int {
+	for at < len(s) && isWordByte(s[at]) && (s[at] < utf8.RuneSelf || !startsWithSpace(s[at:])) {
+		at++
+	}
+	return at
+}
 
 // sqlReader reads SQL, in the database's dialect.
-func sqlReader(system string) reader {
+func sqlReader(system, query string) reader {
 	mysql, slash := startsWithAny(system, likeMySQL), unknown
 	if mysql {
 		slash = escapes
 	} else if startsWithAny(system, plainBackslash) {
 		slash = plain
 	}
+	// SQLite takes a text between double quotes, and GORM writes its values so
+	var table Table
+	table.Before(query, 0)
+	isText := mysql || table.Quote == '`'
 	return func(s string, at int) (int, string) {
 		c, next, before := s[at], byteAt(s, at+1), byteAt(s, at-1)
 		switch {
-		case c == '\'' || (c == '"' && mysql):
+		case c == '\'' || (c == '"' && isText):
 			return textEnd(s, at+1, c, slash), "?"
 		case c == '"' || c == '`':
 			size := strings.IndexByte(s[at+1:], c)
@@ -236,8 +290,8 @@ func sqlReader(system string) reader {
 			return NumberEnd(s, at), "?"
 		case c == '.' && isDigit(next):
 			// users.2fa: the name goes on
-			if InWord(before) || before == '"' || before == '`' || before == ']' {
-				return run(s, at+1, IsWordByte), ""
+			if (InWord(before) && !endsWithSpace(s[:at])) || before == '"' || before == '`' || before == ']' {
+				return WordEnd(s, at+1), ""
 			}
 			return NumberEnd(s, at), "?"
 		}
@@ -255,9 +309,9 @@ func endOfLine(s string, at int) int {
 // wordEnd is the end of a word, or of the text that the word is the prefix of: E'…', N'…', X'…', B'…', U&'…' and
 // Oracle's q'[…]'.
 func wordEnd(s string, at int, slash backslash) (int, string) {
-	end := run(s, at, IsWordByte)
+	end := WordEnd(s, at)
 	if end == at {
-		return at + 1, ""
+		return charEnd(s, at), ""
 	}
 	if end-at > 2 {
 		return end, ""
@@ -327,7 +381,7 @@ func documentReader(isCommand bool, operation string) reader {
 		if c != '{' && c != '[' && !startsWithSpace(s[at:]) {
 			isFirst = false
 		}
-		return max(run(s, at, IsWordByte), at+1), ""
+		return max(WordEnd(s, at), charEnd(s, at)), ""
 	}
 }
 
@@ -419,6 +473,18 @@ func hideMongo(s string) string {
 // Hide is the query without the values in it. system is the span's db.system.name, or db.system, and operation is its
 // db.operation.name, or db.operation, when it has one.
 func Hide(query, system, operation string) string {
+	read := func(query string) string { return hide(query, system, operation) }
+	return secrets.Around(query, secrets.Known{}, read, func(s string) string { return s }, "?")
+}
+
+// HideDocument is a command of MongoDB in JSON, or its reply, without the values in it; ok is false for one longer than
+// what goes out, which was not read to its end. command is its name, when somebody says it.
+func HideDocument(document, command string) (hidden string, ok bool) {
+	hidden = hide(document, "mongodb", command)
+	return hidden, len(hidden) <= maxOut
+}
+
+func hide(query, system, operation string) string {
 	system = strings.ToLower(system)
 	if startsWithAny(system, commands) {
 		return hideArguments(query)
@@ -433,7 +499,7 @@ func Hide(query, system, operation string) string {
 	case startsWithAny(system, documents):
 		return rewrite(query, documentReader(false, ""))
 	}
-	return rewrite(query, sqlReader(system))
+	return rewrite(query, sqlReader(system, query))
 }
 
 // hideWord is the text with the word as ?, where it is a whole one.
@@ -535,4 +601,104 @@ func HideSpan(name string, attributes map[string]any) string {
 		}
 	}
 	return name
+}
+
+// Table is where a statement names its first table, and what comes before the name: a quote, or something else.
+type Table struct {
+	At    int // the word before the name, or the end of the text
+	Quote byte
+	read  bool
+}
+
+// Before looks for the next one from there on. It only goes forward, and what was found is not looked for again.
+func (t *Table) Before(s string, from int) {
+	if t.read && t.At >= from {
+		return
+	}
+	t.read, t.Quote = true, 0
+	for t.At = from; t.At < len(s); t.At++ {
+		if !strings.ContainsRune("fiujt", rune(s[t.At]|0x20)) || (t.At > 0 && isASCIIWord(s[t.At-1])) {
+			continue
+		}
+		for _, word := range []string{"from", "into", "update", "join", "table"} {
+			end := t.At + len(word)
+			if end > len(s) || !strings.EqualFold(s[t.At:end], word) {
+				continue
+			}
+			name := gapEnd(s, end)
+			if name == end || name == len(s) {
+				continue
+			}
+			if t.Quote = quoteAt(s, name); word == "update" && quoteAt(s, updateEnd(s, name)) == '`' {
+				t.Quote = '`'
+			}
+			return
+		}
+	}
+}
+
+// The words that MySQL, SQLite and Postgres take between the update and its table, and those after an or.
+var (
+	UpdateWords = []string{"low_priority", "ignore", "only"}
+	OrWords     = []string{"abort", "fail", "ignore", "replace", "rollback"}
+)
+
+// updateEnd is after those words, up to two of them, or the same place.
+func updateEnd(s string, at int) int {
+	for range 2 {
+		end := wordOf(s, at, UpdateWords)
+		if end == at {
+			if or := wordOf(s, at, []string{"or"}); or > at {
+				if end = wordOf(s, or, OrWords); end == or {
+					return at
+				}
+			}
+		}
+		at = end
+	}
+	return at
+}
+
+// wordOf is what comes after the word that is there and the space after it, or the same place.
+func wordOf(s string, at int, words []string) int {
+	for _, word := range words {
+		if end := at + len(word); end <= len(s) && strings.EqualFold(s[at:end], word) {
+			if gap := gapEnd(s, end); gap > end {
+				return gap
+			}
+		}
+	}
+	return at
+}
+
+// quoteAt is the byte there, or the one after a backslash.
+func quoteAt(s string, at int) byte {
+	if c := byteAt(s, at); c != '\\' {
+		return c
+	}
+	return byteAt(s, at+1)
+}
+
+// gapEnd is after the spaces there, up to 20.
+func gapEnd(s string, at int) int {
+	for range 20 {
+		at += gapAt(s, at)
+	}
+	return at
+}
+
+func isASCIIWord(c byte) bool {
+	return c < utf8.RuneSelf && isWordByte(c) && c != '$' && c != '@' && c != '#'
+}
+
+// gapAt is the size of the space there, a real one or one written out, or 0.
+func gapAt(s string, i int) int {
+	if byteAt(s, i) == '\\' && strings.IndexByte("nrt", byteAt(s, i+1)|0x20) >= 0 {
+		return 2
+	}
+	if i >= len(s) || !startsWithSpace(s[i:]) {
+		return 0
+	}
+	_, size := utf8.DecodeRuneInString(s[i:])
+	return size
 }

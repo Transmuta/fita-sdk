@@ -10,10 +10,12 @@ package fita
 // Each search goes only forward, and remembers what it found: the text comes from outside.
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"fita.sh/go/internal/querytext"
+	"fita.sh/go/internal/secrets"
 )
 
 // The characters that say what a text may have. Most have none, and cost one pass over their bytes.
@@ -46,30 +48,180 @@ func signsOf(text string) uint16 {
 }
 
 // hideDriverText is the text without the passwords and the values a driver wrote in it.
-func hideDriverText(text string) string {
-	has := signsOf(text)
-	if has == 0 {
+func hideDriverText(text string, k known) string {
+	return keepBoth(secrets.HidePasswords(text), elixirEdits, func(text string, isElixir bool) string {
+		return keepBoth(text, commandEdits, func(text string, isCommand bool) string {
+			return hideStatementsAndSentences(text, k, isElixir || isCommand)
+		})
+	})
+}
+
+func hideStatementsAndSentences(text string, k known, hasLog bool) string {
+	if !k.query {
+		return hideKnown(text, k, hasLog)
+	}
+	// a text that is only a row goes first: a value in it could be taken for the start of a query
+	if row, ok := hideRow(text); ok {
+		return row
+	}
+	return hideOpening(hideKnown(text, k, hasLog))
+}
+
+// hideKnown hides the values of the queries and of the sentences, with what is known of the text.
+//
+// What comes first is what the text is, and the rules read it in that order. But where a statement ends is not always
+// certain: a value may have a quote nobody escaped, or a database's error in it, and a text may be many logs, one after
+// the other. So each rule also reads, alone, the text as it came, and what any of the readings hides is hidden.
+func hideKnown(text string, k known, hasLog bool) string {
+	inOrder := hideInOrder(text, k)
+	// most texts have neither a value nor a statement, and are read once
+	if inOrder == text && firstWord(text, 0) == len(text) {
 		return text
 	}
-	if has&hasColon != 0 && strings.Contains(text, "://") {
-		if strings.Contains(text, invalidUserinfo) {
-			text = hideRefused(text)
+	hasLog = hasLog || inOrder != text
+	return hideAny(text, func(s string) []reading {
+		mysql := &dialect{text: s, read: k.mysql, mysql: k.mysql}
+		left := inOrder
+		if s != text {
+			left = hideInOrder(s, k)
 		}
-		text = hidePasswords(text)
-	}
-	if has&(hasColon|hasBracket|hasDash) != 0 {
-		text = hideStatements(text)
-		has = signsOf(text)
-	}
-	for i := range sentences {
-		if s := &sentences[i]; has&s.sign != 0 && strings.Contains(text, s.start) {
-			text = hideSentence(text, s)
+		told := hideSentences(s, 0)
+		readings := []reading{
+			{s, left},
+			{s, hideStatements(s, mysql, nil)},
+			{s, hideBeforeError(s, mysql, nil, true)},
+			{s, told},
+			{s, hidePgx(s)},
+			{s, hideQueryLeads(s, k, mysql)},
+			{s, hideEachStatement(s, k, mysql, hasLog)},
 		}
+		// as though the statements with more words before the table were not any: what follows them may be read otherwise
+		if blank := blankWords(s); blank != s {
+			readings = append(readings, reading{blank, hideInOrder(blank, k)})
+		}
+		// a value in a sentence may have "params: [" in it, which takes what is after it, a query with values too
+		if blank := blankHidden(s, told); blank != s {
+			readings = append(readings, reading{blank, hideInOrder(blank, k)})
+		}
+		// in standard SQL a backslash escapes nothing: the quote after it closes the value
+		if standard := strings.ReplaceAll(s, `\'`, "x'"); standard != s {
+			readings = append(readings,
+				reading{standard, hideInOrder(standard, k)},
+				reading{standard, hideStatements(standard, mysql, nil)},
+				reading{standard, hideBeforeError(standard, mysql, nil, true)},
+				reading{standard, hideEachStatement(standard, k, mysql, hasLog)},
+			)
+			if both := blankWords(standard); both != standard {
+				readings = append(readings, reading{both, hideInOrder(both, k)})
+			}
+		}
+		return readings
+	})
+}
+
+// hideInOrder is all the rules, one after the other. Knowing the logger never hides less: its rules read what is left of
+// the text after all the others.
+func hideInOrder(text string, k known) string {
+	if k.query {
+		others := k
+		others.query = false
+		text = hideOnce(text, others)
 	}
-	if has&(hasLine|hasBackslash) != 0 {
+	return hideOnce(text, k)
+}
+
+func hideOnce(text string, k known) string {
+	has := signsOf(text)
+	mysql := &dialect{text: text, read: k.mysql, mysql: k.mysql}
+	// What comes first is what the text is: a query in the value of a sentence is not one, nor a sentence in the value of a
+	// query. So a query after a sentence waits for the sentences before it.
+	first := &sequence{}
+	text = hideQueries(text, has, k, mysql, first)
+	if first.rest > 0 {
+		text = hideQueries(hideSentences(text, first.rest), has, k, mysql, nil)
+	}
+	text = hideSentences(text, 0)
+	if signsOf(text)&(hasLine|hasBackslash) != 0 {
 		text = hideLines(text)
 	}
 	return text
+}
+
+// hideQueries hides the values of the queries in the text, up to the first one that comes after a sentence.
+func hideQueries(text string, has uint16, k known, mysql *dialect, first *sequence) string {
+	// before anything reads the statement in it as one of a sentence
+	if has&(hasBrace|hasBracket) != 0 {
+		text = hideQueryObjects(text, mysql, first)
+	}
+	if has&(hasColon|hasBracket|hasDash) != 0 {
+		text = hideStatements(text, mysql, first)
+	}
+	if has&hasBracket != 0 {
+		text = hidePgx(text)
+	}
+	return hideQueryLog(text, k, mysql, first)
+}
+
+// hideSentences hides the values in the sentences of the databases, in the ones that start before the last bytes, that many.
+func hideSentences(text string, after int) string {
+	if strings.Contains(text, "failingDocumentId") || strings.Contains(text, "consideredValue") {
+		text = hideConsidered(text, after)
+	}
+	if strings.Contains(text, notAddress) {
+		text = hideNotAddress(text, after)
+	}
+	has := signsOf(text)
+	for i := range sentences {
+		if s := &sentences[i]; has&s.sign != 0 && strings.Contains(text, s.start) {
+			text = hideSentence(text, s, after)
+		}
+	}
+	return text
+}
+
+// sequence says of a query whether a sentence of a driver starts before it. The query may be in the value the sentence
+// repeats, which whoever fills in a form chooses. A nil one says that none does.
+type sequence struct {
+	// rest is the size of what comes after the first of those queries, in the text where it is the largest
+	rest int
+}
+
+// of is for the queries of one text, in order: whether a sentence starts from a place on, and before the query.
+func (o *sequence) of(s string) func(from, query int) bool {
+	if o == nil {
+		return func(int, int) bool { return false }
+	}
+	next := -1
+	var starts []string
+	seek := &seeker{text: s}
+	line := len(s)
+	return func(from, query int) bool {
+		if next < 0 {
+			for i := range sentences {
+				if strings.Contains(s, sentences[i].start) {
+					starts = append(starts, sentences[i].start)
+				}
+			}
+			starts = append(starts, "failingDocumentId", "consideredValue")
+			// Python's, whose value comes before it: from the start of its line
+			if at := strings.Index(s, notAddress); at >= 0 {
+				line = strings.LastIndexByte(s[:at], '\n') + 1
+			}
+		}
+		if next < from {
+			if next = line; line < from {
+				next = len(s)
+			}
+			for _, start := range starts {
+				next = min(next, seek.next(start, from))
+			}
+		}
+		if next >= query {
+			return false
+		}
+		o.rest = max(o.rest, len(s)-query)
+		return true
+	}
 }
 
 // seeker looks for marks in one text, always forward: a mark already found further on, or that is in no other place,
@@ -78,6 +230,7 @@ func hideDriverText(text string) string {
 type seeker struct {
 	text  string
 	found map[string]int
+	quote ahead // the quote that closes a piece of the query
 }
 
 // next is where the mark is from there on, or the end of the text.
@@ -114,102 +267,9 @@ func indexFrom(s, mark string, from int) int {
 	return len(s)
 }
 
-// ----- the address -----
-
-// addressEnd is where the address stops: at a space, a quote, <, > or one of also.
-func addressEnd(s string, i int, also string) int {
-	for i < len(s) && strings.IndexByte("\"'`<>", s[i]) < 0 && strings.IndexByte(also, s[i]) < 0 && spaceAt(s, i) == 0 {
-		i++
-	}
-	return i
-}
-
-// isPort says whether what comes after the colon is a port, or nothing.
-func isPort(s string, i int) bool {
-	end := runOf(s, i, isDigit)
-	return end == len(s) || strings.IndexByte("/?#,;)]}\"'`<>", s[end]) >= 0 || spaceAt(s, end) > 0
-}
-
-// hidePasswords hides the password of scheme://user:password@host, which may have /, : and @ in it when the app did
-// not encode it.
-func hidePasswords(s string) string {
-	seek := seeker{text: s}
-	var b strings.Builder
-	last, end := 0, 0
-	for at := indexFrom(s, "://", 0); at < len(s); at = indexFrom(s, "://", at) {
-		at += len("://")
-		colon := addressEnd(s, at, "/?#@:")
-		// [::1] is a host, and what comes after a host is its port
-		if colon == len(s) || s[colon] != ':' || s[at] == '[' || isPort(s, colon+1) {
-			continue
-		}
-		start := colon + 1
-		if end < start {
-			end = addressEnd(s, start, "")
-		}
-		sign := seek.next("@", start)
-		if sign >= end {
-			if sign = spacedPassword(s, start); sign > start {
-				b.WriteString(s[last:start])
-				b.WriteString(Redacted)
-				at, last = sign, sign
-				continue
-			}
-			// no @ until the end of the address: no other one starts in it with a password
-			at = end
-			continue
-		}
-		for more := addressEnd(s, sign+1, "/?#@"); more < len(s) && s[more] == '@'; more = addressEnd(s, sign+1, "/?#@") {
-			sign = more
-		}
-		at = sign
-		if sign > start {
-			b.WriteString(s[last:start])
-			b.WriteString(Redacted)
-			last = sign
-		}
-	}
-	return rest(&b, s, last)
-}
-
-// maxSpaced is how far the @ may be from the start of a password with a space in it, in characters.
-const maxSpaced = 100
-
-// spacedPassword is where a password with a space in it ends, which only a wrong address has: at the @, near and on the
-// same line. -1 when there is none.
-func spacedPassword(s string, start int) int {
-	near := s[start:min(len(s), start+maxSpaced*utf8.UTFMax+1)]
-	end := strings.IndexAny(near, "\n\"'`<>@")
-	if end < 0 || near[end] != '@' || !atMost(near[:end], maxSpaced) {
-		return -1
-	}
-	return start + end
-}
-
 // atMost says whether the text has at most that many characters.
 func atMost(s string, most int) bool {
 	return len(s) <= most || (len(s) <= most*utf8.UTFMax && utf8.RuneCountInString(s) <= most)
-}
-
-// invalidUserinfo is what net/url says of an address whose password has a sign it does not accept, after the address:
-// parse "postgres://shop:password@db/shop": net/url: invalid userinfo.
-const invalidUserinfo = `": net/url: invalid userinfo`
-
-// hideRefused hides that password, which may have in it what ends an address everywhere else.
-func hideRefused(s string) string {
-	var b strings.Builder
-	last := 0
-	for end := indexFrom(s, invalidUserinfo, 0); end < len(s); end = indexFrom(s, invalidUserinfo, end+1) {
-		_, address, _ := strings.Cut(s[max(last, strings.LastIndex(s[:end], `parse "`)):end], "://")
-		_, password, _ := strings.Cut(address, ":")
-		if at := strings.LastIndexByte(password, '@'); at > 0 {
-			start := end - len(password)
-			b.WriteString(s[last:start])
-			b.WriteString(Redacted)
-			last = start + at
-		}
-	}
-	return rest(&b, s, last)
 }
 
 // ----- the row -----
@@ -266,7 +326,7 @@ var sentences = []sentence{
 	// what a library adds: Drizzle's and SQLAlchemy's parameters
 	{sign: hasLine, start: "\nparams: ", end: theRest},
 	{sign: hasBackslash, start: `\nparams: `, end: theRest},
-	{sign: hasBracket, start: "[parameters: ", end: toLast("]")},
+	{sign: hasBracket, start: "[parameters: ", end: toLastWritten("]")},
 	// Go, about an address it could not read
 	{sign: hasDoubleQuote, start: "invalid port ", quote: '"', end: upTo(`" after host`, `\" after host`)},
 	{sign: hasDoubleQuote, start: "invalid URL escape ", quote: '"', end: toLast(`"`)},
@@ -277,8 +337,8 @@ var sentences = []sentence{
 	{sign: hasColon, start: "Bad value for type timestamp/date/time: ", end: toLineEnd},
 	{sign: hasQ, start: " started at position ", then: " in SQL ", end: orRest(". Expected ")},
 	// Laravel writes the values in the statement with no quotes: the whole of it goes
-	{sign: hasParenthesis, start: " (Connection: ", then: ", SQL: ", end: toLastOfText},
-	{sign: hasParenthesis, start: " (SQL: ", end: toLastOfText},
+	{sign: hasParenthesis, start: " (Connection: ", then: ", SQL: ", end: toLastOf(')')},
+	{sign: hasParenthesis, start: " (SQL: ", end: toLastOf(')')},
 	// more of Postgres
 	{sign: hasDoubleQuote, start: "role ", quote: '"', end: unlessName(upTo(`" does not exist`, `\" does not exist`))},
 	{sign: hasDoubleQuote, start: "database ", quote: '"', end: unlessName(upTo(`" does not exist`, `\" does not exist`))},
@@ -315,6 +375,42 @@ var sentences = []sentence{
 	{sign: hasQuote, start: "Error in ACL SETUSER modifier ", quote: '\'', end: upTo("': ")},
 	{sign: hasQuote, start: "user_script:", then: " near ", quote: '\'', end: toLast("'")},
 	{sign: hasParenthesis, start: "Command # ", then: " (", end: upTo(") of pipeline caused error")},
+	// a number that does not fit, with the expression around it, in MySQL
+	{sign: hasQuote, start: " value is out of range in ", quote: '\'', end: toLast("'")},
+	// what Postgres says of a JSON, without the label of its line
+	{sign: hasDoubleQuote, start: "Token ", quote: '"', end: upTo(`" is invalid`, `\" is invalid`)},
+	{sign: hasDoubleQuote, start: "Expected end of input, but found ", quote: '"', end: toLast(`"`)},
+	{sign: hasDoubleQuote, start: `Expected array element or "]", but found `, quote: '"', end: toLast(`"`)},
+	{sign: hasDoubleQuote, start: `Expected "," or "]", but found `, quote: '"', end: toLast(`"`)},
+	{sign: hasDoubleQuote, start: `Expected ":", but found `, quote: '"', end: toLast(`"`)},
+	{sign: hasDoubleQuote, start: "Expected JSON value, but found ", quote: '"', end: toLast(`"`)},
+	{sign: hasDoubleQuote, start: "Expected string, but found ", quote: '"', end: toLast(`"`)},
+	{sign: hasDoubleQuote, start: `Expected string or "}", but found `, quote: '"', end: toLast(`"`)},
+	{sign: hasDoubleQuote, start: `Expected "," or "}", but found `, quote: '"', end: toLast(`"`)},
+	{sign: hasColon, start: "JSON data, line ", then: ": ", end: toLineEnd},
+	// asyncpg, which cuts the value: $1: 'ana' ('str' object cannot be interpreted as an integer)
+	{sign: hasParenthesis, start: "invalid input for query argument $", then: ": ", end: toReason},
+	// pgx, a value of a type the parameter does not take
+	{sign: hasParenthesis, start: "unable to encode ", end: toFormat},
+	{sign: hasQuote, start: "invalid UUID ", quote: '\'', end: toLast("'")},
+	{sign: hasDoubleQuote, start: "invalid UUID ", quote: '"', end: toLast(`"`)},
+	// a piece of the statement, in a database that says nothing after it
+	{sign: hasDoubleQuote, start: "near ", quote: '"', end: nearQuoteEnd},
+	// MongoDB, the query it could not run
+	{sign: hasColon, start: "error processing query: ", then: "Tree: ", within: maxCode, end: orRest("\nSort: ", `\nSort: `, " planner returned error")},
+	// Hibernate's parameters, and what it read
+	{sign: hasBracket, start: "binding parameter ", then: "- [", end: toLastOf(']')},
+	{sign: hasBracket, start: "extracted value ", then: "-> [", end: toLastOf(']')},
+	{sign: hasBracket, start: "extracted value ", then: "- [", end: toLastOf(']')},
+	// EF Core's
+	{sign: hasBracket, start: "[Parameters=[", end: toCommandType},
+	// TypeORM's and Drizzle's, when the query is in a text of its own
+	{sign: hasBracket, start: "-- PARAMETERS: [", end: toLast("]")},
+	{sign: hasBracket, start: "-- params: [", end: toLast("]")},
+	// knex's
+	{sign: hasBracket, start: "bindings: [", end: knexUID},
+	{sign: hasBracket, start: `bindings":[`, end: knexUID},
+	{sign: hasBracket, start: `bindings\":[`, end: knexUID},
 	// Prisma: the object of the call, with the values in it, up to the blank line
 	{sign: hasBrace, start: "` invocation", then: "{\n", within: maxCode, end: orRest("\n\n")},
 	{sign: hasBrace, start: "` invocation", then: `{\n`, within: maxCode, end: orRest(`\n\n`)},
@@ -322,38 +418,147 @@ var sentences = []sentence{
 
 func theRest(s *seeker, _ int) int { return len(s.text) }
 
-// orRest goes up to the mark, or to the end of the text.
-func orRest(mark string) func(*seeker, int) int {
-	return func(s *seeker, from int) int { return s.next(mark, from) }
-}
-
-func toLineEnd(s *seeker, from int) int { return s.lineEnd(from) }
-
-// toLastOfText goes up to the last parenthesis of the text.
-func toLastOfText(s *seeker, from int) int {
-	if at := strings.LastIndexByte(s.text[from:], ')'); at >= 0 {
-		return from + at
-	}
-	return len(s.text)
-}
-
-// upTo goes up to the first of the marks. Without one, it is not a value.
-func upTo(marks ...string) func(*seeker, int) int {
+// orRest goes up to the first of the marks, or to the end of the text.
+func orRest(marks ...string) func(*seeker, int) int {
 	return func(s *seeker, from int) int {
 		end := len(s.text)
 		for _, mark := range marks {
 			end = min(end, s.next(mark, from))
 		}
-		if end == len(s.text) {
-			return -1
-		}
 		return end
+	}
+}
+
+func toLineEnd(s *seeker, from int) int { return s.lineEnd(from) }
+
+// toLastOf goes up to the last of a sign in the text.
+func toLastOf(sign byte) func(*seeker, int) int {
+	return func(s *seeker, from int) int {
+		if at := strings.LastIndexByte(s.text[from:], sign); at >= 0 {
+			return from + at
+		}
+		return len(s.text)
+	}
+}
+
+// toCommandType goes up to the last end mark of the line, because a value may have one, or to the first one further on.
+// With none, the text was cut, and it goes to the end, unless EF Core hid the values itself: @p='?'.
+func toCommandType(s *seeker, from int) int {
+	const mark = "], CommandType='"
+	next := s.next(mark, from)
+	if next < len(s.text) {
+		if at := strings.LastIndex(s.text[from:s.next("\n", from)], mark); at >= 0 {
+			return from + at
+		}
+		return next
+	}
+	if hiddenByEF.MatchString(s.text[from:]) {
+		return -1
+	}
+	return len(s.text)
+}
+
+var hiddenByEF = regexp.MustCompile(`^(?:@?\w{1,100}='\?'(?: \([^()]{0,100}\))*(?:, )?)+\]`)
+
+// knexUID is the bracket right before what only knex writes next.
+func knexUID(s *seeker, from int) int {
+	uid := s.next("__knexQueryUid", from)
+	// with no bracket between the two, looking back for each one would read the text again
+	if uid == len(s.text) || s.next("]", from) >= uid {
+		return -1
+	}
+	if at := strings.LastIndexByte(s.text[from:uid], ']'); at >= 0 {
+		return from + at
+	}
+	return -1
+}
+
+// upTo goes up to the first of the marks. Without one, it is not a value.
+func upTo(marks ...string) func(*seeker, int) int {
+	return func(s *seeker, from int) int {
+		if end := orRest(marks...)(s, from); end < len(s.text) {
+			return end
+		}
+		return -1
 	}
 }
 
 // toLast goes up to the last mark of the line.
 func toLast(mark string) func(*seeker, int) int {
 	return func(s *seeker, from int) int { return s.lastOfLine(mark, from) }
+}
+
+// toLastWritten is the same where the value is written with its line breaks as \n, and only a real one ends the line.
+func toLastWritten(mark string) func(*seeker, int) int {
+	return func(s *seeker, from int) int {
+		if at := strings.LastIndex(s.text[from:s.next("\n", from)], mark); at >= 0 {
+			return from + at
+		}
+		return len(s.text)
+	}
+}
+
+// toFormat goes up to where pgx says the format of the value, for the last time in the line: the value may say it too.
+func toFormat(s *seeker, from int) int {
+	line := s.text[from:s.next("\n", from)]
+	at := max(strings.LastIndex(line, " into binary format for "), strings.LastIndex(line, " into text format for "))
+	if at < 0 {
+		return -1
+	}
+	return from + at
+}
+
+const notAddress = " does not appear to be an IPv4 or IPv6 "
+
+// hideNotAddress hides the value in Python's 'ana' does not appear to be an IPv4 or IPv6 interface, where it comes before
+// the sentence.
+func hideNotAddress(s string, after int) string {
+	var b strings.Builder
+	last := 0
+	for from, at := 0, indexFrom(s, notAddress, 0); at < len(s); at = indexFrom(s, notAddress, from) {
+		line := from + strings.LastIndexByte(s[from:at], '\n') + 1
+		from = at + len(notAddress)
+		// asyncpg's, whose sentence has the value twice
+		if strings.Contains(s[line:at], "invalid input for query argument $") {
+			continue
+		}
+		start, end := at, at
+		for start > line && isDigit(s[start-1]) {
+			start--
+		}
+		if start == at && at > line && (s[at-1] == '"' || s[at-1] == '\'') {
+			// the first quote of the line that opens a value: this one may have others inside
+			end = at - 1
+			for start = line; start < end && !opensValue(s, line, start, s[end]); start++ {
+			}
+			start++
+		}
+		if start < end && start <= len(s)-after {
+			b.WriteString(s[last:start])
+			b.WriteString(Redacted)
+			last = end
+		}
+	}
+	return rest(&b, s, last)
+}
+
+// opensValue says whether the quote opens a value there: not in the middle of a word, but after the b of Python's bytes.
+func opensValue(s string, line, at int, quote byte) bool {
+	if s[at] != quote {
+		return false
+	}
+	if at > line && s[at-1] == 'b' {
+		at--
+	}
+	return at == line || !isWordChar(s[at-1])
+}
+
+// toReason goes up to what asyncpg says is wrong with the value, which may repeat it.
+func toReason(s *seeker, from int) int {
+	if at := strings.LastIndex(s.text[from:s.next("\n", from)], notAddress); at >= 0 {
+		return from + at
+	}
+	return toLastWritten(" (")(s, from)
 }
 
 // unless is the same end, when what is there is a value, and not a word of SQL or the name of a column.
@@ -428,15 +633,21 @@ func entryEnd(s *seeker, from int) int {
 
 // nearEnd is the quote that closes a piece of the query, which can have quotes of its own.
 func nearEnd(s *seeker, from int) int {
-	for i := from + 1; i < len(s.text); i++ {
-		if s.text[i] != '"' {
-			continue
-		}
-		if i+1 == len(s.text) || strings.IndexByte(`\),.:;']}`, s.text[i+1]) >= 0 || spaceAt(s.text, i+1) > 0 {
-			return i
-		}
+	s.quote.starts = closesPiece
+	return s.quote.next(s.text, from+1)
+}
+
+func closesPiece(s string, at int) bool {
+	return s[at] == '"' && (at+1 == len(s) || strings.IndexByte(`\),.:;']}`, s[at+1]) >= 0 || spaceAt(s, at+1) > 0)
+}
+
+// nearQuoteEnd is the same for a piece with a value in it, which a single quote says.
+func nearQuoteEnd(s *seeker, from int) int {
+	end := nearEnd(s, from-1)
+	if s.next("'", from) < end {
+		return end
 	}
-	return len(s.text)
+	return -1
 }
 
 // rowEnd is the parenthesis that closes a whole row: the one with nothing of the sentence after it.
@@ -473,11 +684,11 @@ func (s *sentence) valueStart(seek *seeker, at int) int {
 	return i + 1
 }
 
-func hideSentence(text string, s *sentence) string {
+func hideSentence(text string, s *sentence, after int) string {
 	seek := &seeker{text: text}
 	var b strings.Builder
 	last := 0
-	for at := indexFrom(text, s.start, 0); at < len(text); at = indexFrom(text, s.start, at) {
+	for at := indexFrom(text, s.start, 0); at < len(text)-after; at = indexFrom(text, s.start, at) {
 		at += len(s.start)
 		start := s.valueStart(seek, at)
 		if start < 0 {
@@ -490,6 +701,41 @@ func hideSentence(text string, s *sentence) string {
 		}
 	}
 	return rest(&b, text, last)
+}
+
+// hideConsidered hides what MongoDB says in errInfo of a document that does not pass the collection's validation: its id
+// and the value it had.
+func hideConsidered(s string, after int) string {
+	var b strings.Builder
+	last := 0
+	for at := 0; at < len(s); {
+		name := min(indexFrom(s, "failingDocumentId", at), indexFrom(s, "consideredValue", at))
+		at = name + 1
+		if start := consideredStart(s, name); start > 0 && start < len(s) && start <= len(s)-after {
+			end, _ := secrets.HideValue(s, start, ",}])\r\n")
+			if end > start {
+				b.WriteString(s[last:start])
+				b.WriteString(Redacted)
+				last, at = end, end
+			}
+		}
+	}
+	return rest(&b, s, last)
+}
+
+// consideredStart is where the value of the field whose name starts there starts, or 0.
+func consideredStart(s string, name int) int {
+	at := min(len(s), name+runOf(s[name:], 0, isAlnum))
+	at = spacesEnd(s, at+len(secrets.QuoteAt(s, at)), 20)
+	switch {
+	case strings.HasPrefix(s[at:], "=>"):
+		at += 2
+	case strings.HasPrefix(s[at:], ":") || strings.HasPrefix(s[at:], "="):
+		at++
+	default:
+		return 0
+	}
+	return spacesEnd(s, at, 20)
 }
 
 // postgresLabels start the lines of Postgres's, with the two spaces only it writes, in the languages of the server
@@ -514,7 +760,11 @@ func afterLabel(s string, i int) int {
 	}
 	for _, label := range lineLabels {
 		if strings.HasPrefix(s[i:], label) {
-			if end := numberEnd(s, i+len(label)); end > 0 && strings.HasPrefix(s[end:], ": ") {
+			end := numberEnd(s, i+len(label))
+			if strings.HasPrefix(s[i+len(label):], Redacted) {
+				end = i + len(label) + len(Redacted) // the number went with a statement's
+			}
+			if end > 0 && strings.HasPrefix(s[end:], ": ") {
 				return end + len(": ")
 			}
 		}

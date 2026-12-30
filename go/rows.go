@@ -15,11 +15,11 @@ var postgresRest = regexp.MustCompile(`(?s)\r?\n(?:DETAIL:  |CONTEXT: |LINE \d+:
 
 // withoutRows is the text of an error without what Postgres adds to it. The values in the middle of it go here, before
 // withoutDetails looks for the driver's whole Detail: a sentence already hidden keeps the constraint's columns.
-func withoutRows(text string) string {
+func (p *policy) withoutRows(text string) string {
 	if strings.Contains(text, "\n") {
 		text = postgresRest.ReplaceAllLiteralString(text, "")
 	}
-	return hideDriverText(text)
+	return p.around(text, func(s string) string { return hideDriverText(s, known{}) })
 }
 
 // withoutDetails takes out of the text what a driver's error in the chain keeps apart as the row's values.

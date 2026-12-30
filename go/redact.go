@@ -19,33 +19,19 @@ package fita
 // SDK itself puts) and 100 items per list. The rules are the ones in contract/redact.json.
 //
 // This file has the options and the field name rule. The whole value is walked in redact_value.go, and the
-// text is redacted in redact_text.go (the credential), redact_objects.go (the object written into the text) and
-// redact_documents.go (CPF, CNPJ and card).
+// text is redacted in redact_text.go and redact_documents.go (CPF, CNPJ and card). The names, and the credential in the
+// middle of a text, are in internal/secrets, because the query of a span needs them too.
 
 import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"fita.sh/go/internal/secrets"
 )
 
 // Redacted is what stays in place of what cannot go out.
 const Redacted = "[redacted]"
-
-// The names of a credential, anywhere in the field name. The Portuguese ones are field names of Brazilian apps.
-var credentialNames = []string{
-	"senha", "password", "passwd", "secret", "token", "apikey", "privatekey",
-	"credential", "authorization", "cookie", "csrf", "xsrf",
-}
-
-// The names of personal data, each a whole word of the field name.
-var personalNames = map[string]bool{
-	"cartao": true, "cartoes": true, "card": true, "cards": true, "cvv": true, "cvvs": true,
-	"cpf": true, "cpfs": true, "cnpj": true, "cnpjs": true, "creditcard": true, "creditcards": true,
-	"debitcard": true, "debitcards": true, "cardnumber": true, "cardnumbers": true,
-}
-
-// what every name above has, to leave the other names without splitting them into words
-var personalHints = []string{"cart", "card", "cvv", "cpf", "cnpj"}
 
 // RedactOptions adjusts the redaction. A Bearer token and a JWT always go out as [redacted], and nothing here
 // changes that.
@@ -82,7 +68,7 @@ type knownNames struct {
 
 type nameAndKind struct {
 	name string
-	kind valueKind
+	kind secrets.Kind
 }
 
 // maxKnownNames is the cap on the names kept, and maxKnownName, on the size of each: an app can also use an id as a name.
@@ -91,34 +77,11 @@ const (
 	maxKnownName  = 64
 )
 
-// normalizeName removes the case and whatever is not a letter or a digit: X-Api-Key becomes xapikey.
-func normalizeName(name string) string {
-	lower := strings.ToLower(name)
-	var b strings.Builder
-	b.Grow(len(lower))
-	for i := 0; i < len(lower); i++ {
-		c := lower[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
-func containsAny(normalized string, list []string) bool {
-	for _, item := range list {
-		if strings.Contains(normalized, item) {
-			return true
-		}
-	}
-	return false
-}
-
 // makePolicy reads the app's options.
 func makePolicy(o RedactOptions) *policy {
 	p := &policy{allowed: map[string]bool{}, patterns: !o.DisablePatterns, released: []string{}}
 	for _, f := range o.Fields {
-		if n := normalizeName(f); n != "" {
+		if n := secrets.Normalize(f); n != "" {
 			p.added = append(p.added, n)
 		}
 	}
@@ -128,28 +91,17 @@ func makePolicy(o RedactOptions) *policy {
 		}
 	}
 	for _, name := range o.Allow {
-		n := normalizeName(name)
+		n := secrets.Normalize(name)
 		if n == "" {
 			continue
 		}
 		p.allowed[n] = true
-		if isCredential(n) {
+		if secrets.IsCredential(n) {
 			p.released = append(p.released, name)
 		}
 	}
 	return p
 }
-
-// valueKind is what tells a value that cannot be a secret from the others.
-type valueKind int
-
-const (
-	otherValue valueKind = iota
-	boolValue
-	numberValue
-)
-
-func isCredential(normalized string) bool { return containsAny(normalized, credentialNames) }
 
 // chosen is what the app decided about the name: let it through, or hide it whatever the value. ok is false when it
 // decided nothing.
@@ -157,7 +109,7 @@ func (p *policy) chosen(name, normalized string) (hide, ok bool) {
 	if p.allowed[normalized] {
 		return false, true
 	}
-	if containsAny(normalized, p.added) {
+	if secrets.ContainsAny(normalized, p.added) {
 		return true, true
 	}
 	for _, r := range p.regexps {
@@ -168,8 +120,8 @@ func (p *policy) chosen(name, normalized string) (hide, ok bool) {
 	return false, false
 }
 
-// isSecretName says whether the value of the field with this name is hidden.
-func (p *policy) isSecretName(name string, kind valueKind) bool {
+// IsSecretName says whether the value of the field with this name is hidden.
+func (p *policy) IsSecretName(name string, kind secrets.Kind) bool {
 	if len(name) > maxKnownName {
 		return p.decide(name, kind)
 	}
@@ -191,80 +143,23 @@ func (p *policy) isSecretName(name string, kind valueKind) bool {
 	return hide
 }
 
-func (p *policy) decide(name string, kind valueKind) bool {
-	n := normalizeName(name)
+func (p *policy) decide(name string, kind secrets.Kind) bool {
+	n := secrets.Normalize(name)
 	if hide, ok := p.chosen(name, n); ok {
 		return hide
 	}
-	return (isCredential(n) || isPersonal(name, n)) && !harmless(name, kind, isCredential)
+	return secrets.Known{}.IsSecretName(name, kind)
 }
 
-// isSecretParam is the same for a parameter in a text (?code=…), whose list of names is longer. value is what the text
+// IsSecretParam is the same for a parameter in a text (?code=…), whose list of names is longer. value is what the text
 // has after the =.
-func (p *policy) isSecretParam(name, value string) bool {
-	if hide, ok := p.chosen(name, normalizeName(name)); ok {
+func (p *policy) IsSecretParam(name, value string) bool {
+	n := secrets.Normalize(name)
+	if hide, ok := p.chosen(name, n); ok {
 		return hide
 	}
-	return !harmless(name, bareKind(value), isSecretParam)
+	return secrets.Known{}.IsSecretParam(name, value)
 }
-
-// isPersonal says whether one of the words of the name is personal data's.
-func isPersonal(name, normalized string) bool {
-	if !containsAny(normalized, personalHints) {
-		return false
-	}
-	for _, w := range nameWords(name) {
-		if personalNames[w] {
-			return true
-		}
-	}
-	return false
-}
-
-// harmless says whether the value cannot be a secret: true, false, and a count, which is a number under tokens, in the
-// plural, with nothing else of a credential in the name. Any other number may be one (reset_token: 482913).
-func harmless(name string, kind valueKind, isSecret func(string) bool) bool {
-	if kind != numberValue {
-		return kind == boolValue
-	}
-	counts := false
-	var others strings.Builder
-	for _, w := range nameWords(name) {
-		if w == "tokens" {
-			counts = true
-		} else {
-			others.WriteString(w)
-		}
-	}
-	return counts && !isSecret(others.String())
-}
-
-// nameWords are the words of a name, in lower case: cardNumber, CPFCliente and user.card_2 have card, cpf and card.
-func nameWords(name string) []string {
-	var words []string
-	start := 0
-	cut := func(end int) {
-		if end > start {
-			words = append(words, strings.ToLower(name[start:end]))
-		}
-		start = end
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case !isLower(c) && !isUpper(c):
-			cut(i)
-			start = i + 1
-		case i > start && isUpper(c) && (isLower(name[i-1]) || (i+1 < len(name) && isLower(name[i+1]))):
-			cut(i)
-		}
-	}
-	cut(len(name))
-	return words
-}
-
-func isLower(c byte) bool { return c >= 'a' && c <= 'z' }
-func isUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
 
 // The ids the SDK itself puts (the trace's and the error event's) go through intact, if they have the exact
 // shape of an id: 32 or 16 lowercase hexadecimal digits. In any other shape (whatever the app or BeforeSend
@@ -317,8 +212,11 @@ func digMap(value any, path []string) any {
 // intact.
 func redactItem(kind string, data any, p *policy) any {
 	w := newWalker(p)
+	fields, _ := data.(map[string]any)
+	w.known.mysql = isMySQLItem(fields)
 	if kind == "log" {
 		w.uncounted = isLogField
+		w.known.query = isQueryLogger(loggerName("", fields))
 	}
 	clean := w.clean(data)
 	for _, id := range sdkIDs[kind] {

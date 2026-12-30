@@ -14,12 +14,12 @@ import (
 
 func TestContractDriverText(t *testing.T) {
 	c := contract(t, "driver_text.json")
-	if len(list(c["passwords"])) < 17 || len(list(c["rows"])) < 87 || len(list(c["cost"])) < 17 {
+	if len(list(c["passwords"])) < 17 || len(list(c["rows"])) < 117 || len(list(c["cost"])) < 40 {
 		t.Fatal("the file does not have every case")
 	}
 	// no option lets it through
 	p := makePolicy(RedactOptions{DisablePatterns: true, Allow: []string{"password"}})
-	if len(list(c["statements"])) < 50 {
+	if len(list(c["statements"])) < 96 {
 		t.Fatal("the file does not have every statement")
 	}
 	for _, tc := range slices.Concat(list(c["passwords"]), list(c["rows"]), list(c["statements"])) {
@@ -35,35 +35,58 @@ func TestContractDriverText(t *testing.T) {
 	}
 	for _, tc := range list(c["steps"]) {
 		t.Run("step "+tc["name"].(string), func(t *testing.T) {
-			if got := logStep("info", tc["input"].(string))["message"]; got != tc["expected"] {
+			if got := makePolicy(RedactOptions{}).logStep("info", tc["input"].(string), "")["message"]; got != tc["expected"] {
 				t.Fatalf("got %q, want %q", got, tc["expected"])
 			}
 		})
 	}
-	build := func(pieces any) string {
-		var b strings.Builder
-		for _, piece := range pieces.([]any) {
-			b.WriteString(strings.Repeat(piece.([]any)[0].(string), int(num(t, piece.([]any)[1]))))
-		}
-		return b.String()
+	contractCost(t, c, "cost", func(text string) string { return p.text(text) })
+}
+
+func TestContractQueryLogs(t *testing.T) {
+	c := contract(t, "driver_text.json")
+	if len(list(c["query_logs"])) < 167 || len(list(c["items"])) < 22 {
+		t.Fatal("the file does not have every case")
 	}
-	limit := time.Duration(num(t, c["cost_max_ms"])) * time.Millisecond
-	for _, tc := range list(c["cost"]) {
-		t.Run("cost "+tc["name"].(string), func(t *testing.T) {
-			input, want := build(tc["input"]), build(tc["expected"])
-			best := time.Hour
-			for range 3 {
-				started := time.Now()
-				got := p.text(input)
-				best = min(best, time.Since(started))
-				if got != want {
-					t.Fatalf("got %.80q…, want %.80q…", got, want)
+	p := makePolicy(RedactOptions{DisablePatterns: true, Allow: []string{"password"}})
+	for _, tc := range list(c["query_logs"]) {
+		t.Run(tc["name"].(string), func(t *testing.T) {
+			hide := func(message any) any {
+				data := map[string]any{"message": message}
+				if tc["logger"] != nil {
+					data["logger"] = tc["logger"]
 				}
+				return redactItem("log", data, p).(map[string]any)["message"]
 			}
-			if t.Log(best); best > limit {
-				t.Fatalf("took %s, and the cap is %s", best, limit)
+			if got := hide(tc["input"]); got != tc["expected"] {
+				t.Fatalf("got %q, want %q", got, tc["expected"])
+			}
+			if again := hide(tc["expected"]); again != tc["expected"] {
+				t.Fatalf("run again on the redacted text, got %q", again)
+			}
+			if got := p.text(tc["input"].(string)); tc["logger"] == nil && got != tc["expected"] {
+				t.Fatalf("a text on its own became %q, want %q", got, tc["expected"])
 			}
 		})
+	}
+	for _, tc := range list(c["items"]) {
+		t.Run("item "+tc["name"].(string), func(t *testing.T) {
+			for _, input := range []any{tc["input"], tc["expected"]} {
+				if got := redactItem(tc["type"].(string), input, p); !sameJSON(t, got, tc["expected"]) {
+					t.Fatalf("got %s, want %s", asJSON(t, got), asJSON(t, tc["expected"]))
+				}
+			}
+		})
+	}
+	var names []string
+	for _, name := range c["query_loggers"].([]any) {
+		names = append(names, strings.ToLower(name.(string)))
+		if !isQueryLogger(name.(string)+".x") || isQueryLogger(name.(string)+"x") {
+			t.Errorf("%s: the name goes up to a period", name)
+		}
+	}
+	if !slices.Equal(names, queryLoggers) {
+		t.Errorf("the loggers are %q, want %q", queryLoggers, names)
 	}
 }
 
@@ -97,7 +120,7 @@ func TestWhatTheContractDoesNotSayOfADriversText(t *testing.T) {
 		"x:\n update t\tset a = 'ana'":                "x:\n update t\tset a = '[redacted]'",
 		"x:\nupdate t\nset a = 'ana'":                 "x:\nupdate t\nset a = '[redacted]'",
 		"x:\nupdate " + long[:602] + " set a = 'ana'": "x:\nupdate " + long[:602] + " set a = 'ana'",
-		"x:\nupdate t\nx set a = 'ana'":               "x:\nupdate t\nx set a = 'ana'",
+		"x:\nupdate t\nx y set a = 'ana'":             "x:\nupdate t\nx y set a = 'ana'",
 		"x:\nINSERT  INTO t values ('ana')":           "x:\nINSERT  INTO t values ('[redacted]')",
 		"x:\ninsert t values ('ana')":                 "x:\ninsert t values ('ana')",
 		"delete from t where a = 'ana' - bad":         "delete from t where a = '[redacted]' - bad",
@@ -116,7 +139,7 @@ func TestWhatTheContractDoesNotSayOfADriversText(t *testing.T) {
 		"http://shop:a\nb@db":                 "http://shop:a\nb@db",
 		"DETAIL\\nLINE 1234567890: ana":       "DETAIL\\nLINE 1234567890: ana",
 	} {
-		if got := hideDriverText(in); got != want {
+		if got := hideDriverText(in, known{}); got != want {
 			t.Errorf("%q became %q, want %q", in, got, want)
 		}
 	}
@@ -127,16 +150,16 @@ func TestTheStatementOfGormsLogger(t *testing.T) {
 	for _, tc := range [][2]string{
 		{"/app/main.go:7 record not found\n[1.190ms] [rows:0] SELECT * FROM `users` WHERE name = 'o''hara' AND age > 30 LIMIT 1", "/app/main.go:7 record not found\n[1.190ms] [rows:0] SELECT * FROM `users` WHERE name = '[redacted]' AND age > [redacted] LIMIT [redacted]"},
 		{"/app/main.go:7 SLOW SQL >= 200ms\n[210.000ms] [rows:-] INSERT INTO \"users\" (\"name\") VALUES ('ana\n - bia')", "/app/main.go:7 SLOW SQL >= 200ms\n[210.000ms] [rows:-] INSERT INTO \"users\" (\"name\") VALUES ('[redacted]')"},
-		{"\033[33m[1.190ms] \033[34;1m[rows:12]\033[0m update t set a = 7", "\033[33m[1.190ms] \033[34;1m[rows:12]\033[0m update t set a = [redacted]"},
-		{"\033[31;1m[1.190ms] \033[33m[rows:1]\033[35m update t set a = 7\033[0m", "\033[31;1m[1.190ms] \033[33m[rows:1]\033[35m update t set a = [redacted]\033[0m"},
+		{"\033[33m[1.190ms] \033[34;1m[rows:12]\033[0m update t set a = 7", "[1.190ms] [rows:12] update t set a = [redacted]"},
+		{"\033[31;1m[1.190ms] \033[33m[rows:1]\033[35m update t set a = 7\033[0m", "[1.190ms] [rows:1] update t set a = [redacted]"},
 		{"[rows: 3] then [rows:3] update t set a = 7", "[rows: 3] then [rows:3] update t set a = [redacted]"},
 		{"[rows:3]\033[7", "[rows:3]\033[7"},
 		{"[rows:", "[rows:"},
 	} {
-		if got := hideDriverText(tc[0]); got != tc[1] {
+		if got := hideDriverText(tc[0], known{}); got != tc[1] {
 			t.Errorf("%q\n got %q\nwant %q", tc[0], got, tc[1])
 		}
-		if got := hideDriverText(tc[1]); got != tc[1] {
+		if got := hideDriverText(tc[1], known{}); got != tc[1] {
 			t.Errorf("a second time: %q", got)
 		}
 	}
@@ -212,7 +235,8 @@ func TestTheLimitsOfAStatement(t *testing.T) {
 		{"\\nselect 7, 8 - bad", "\\nselect [redacted], [redacted] - bad"},
 		{"Failed query: x = 'a''', b", "Failed query: x = '[redacted]', b"},
 		{"Failed query: x = 'a''''c', b", "Failed query: x = '[redacted]', b"},
-		{"Failed query: x = 'a\\'', b", "Failed query: x = '[redacted]', b"},
+		// in standard SQL the first quote closes the value, and the second opens another one
+		{"Failed query: x = 'a\\'', b", "Failed query: x = '[redacted]"},
 		{"selec 7 - near \\\"selec\\\": syntax error", "selec [redacted] - near \\\"selec\\\": syntax error"},
 		{"x selec 7 - {240} near \\\"selec\\\"", "x selec [redacted] - {240} near \\\"selec\\\""},
 		{"x:\nupdate ãset a = 7", ""},
@@ -255,6 +279,7 @@ func TestTheLimitsOfAStatement(t *testing.T) {
 		{"select a 7 from t - bad\n    at f (a.js:7) - x", "select a [redacted] from t - bad\n    at f (a.js:7) - x"},
 		{"select 7, 8 - bad\n  at x select 9, 9 - worse", "select [redacted], [redacted] - bad\n  at x select [redacted], [redacted] - worse"},
 		{"selec 7 - near \"selec\": syntax error", "selec [redacted] - near \"selec\": syntax error"},
+		{"selec\u3000 'ana', 7 - near \"selec\": syntax error", "selec\u3000 '[redacted]', [redacted] - near \"selec\": syntax error"},
 		{"xselec 7 selec 8 - ERROR near 'selec'", "xselec 7 selec [redacted] - ERROR near 'selec'"},
 		{"select a plan 7 - near \"7\"", "select a plan [redacted] - near \"7\""},
 		{"x 7 - near \"x", "x [redacted] - near \"x"},
@@ -304,7 +329,7 @@ func TestTheLimitsOfAStatement(t *testing.T) {
 		if tc[1] == "" {
 			tc[1] = tc[0]
 		}
-		if got := hideDriverText(grow(tc[0])); got != grow(tc[1]) {
+		if got := hideDriverText(grow(tc[0]), known{}); got != grow(tc[1]) {
 			t.Errorf("%q became %q, want %q", tc[0], got, tc[1])
 		}
 	}
@@ -319,12 +344,12 @@ func TestAnAddressThatGoDoesNotParseKeepsItsPassword(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), password) {
 			t.Fatalf("the text of net/url changed: %v", err)
 		}
-		if got := exceptionText(err); got != want || hideDriverText(got) != want {
+		if got := makePolicy(RedactOptions{}).exceptionText(err); got != want || hideDriverText(got, known{}) != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 	for _, text := range []string{`parse "shop": net/url: invalid userinfo`, `parse "a": missing protocol scheme`} {
-		if got := hideDriverText(text); got != text {
+		if got := hideDriverText(text, known{}); got != text {
 			t.Errorf("%q became %q", text, got)
 		}
 	}

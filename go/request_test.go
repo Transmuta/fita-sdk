@@ -94,7 +94,7 @@ func TestTheErrorTakesTheStepsAndTheRouteOfItsRequest(t *testing.T) {
 func TestTheTrailKeepsTheLastFiftyInOrder(t *testing.T) {
 	var tr trail
 	for i := range maxCrumbs + 7 {
-		tr.add(logStep("info", fmt.Sprint(i)))
+		tr.add(makePolicy(RedactOptions{}).logStep("info", fmt.Sprint(i), ""))
 	}
 	got := tr.values()
 	if len(got) != maxCrumbs || got[0].(map[string]any)["message"] != "7" || got[maxCrumbs-1].(map[string]any)["message"] != "56" {

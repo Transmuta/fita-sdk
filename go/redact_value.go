@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"time"
+
+	"fita.sh/go/internal/secrets"
 )
 
 const (
@@ -38,6 +40,7 @@ type walker struct {
 	seen map[uintptr]bool // the pointers open above where the pass is
 	// uncounted says, in the outer object, which fields do not count toward the cap; nil: all of them count
 	uncounted func(name string) bool
+	known     known // what the item, or the object it is in, says of its texts
 }
 
 func newWalker(p *policy) *walker { return &walker{p: p, seen: map[uintptr]bool{}} }
@@ -45,6 +48,8 @@ func newWalker(p *policy) *walker { return &walker{p: p, seen: map[uintptr]bool{
 // redact returns a copy of the value that can become JSON, already without what cannot go out. It never
 // panics: what cannot be read (a String that panics, a cycle, a strange type) becomes text or disappears.
 func redact(value any, p *policy) any { return newWalker(p).clean(value) }
+
+func (w *walker) text(value string) string { return w.p.textOf(value, w.known) }
 
 func (w *walker) clean(value any) any {
 	out := w.walk(value, 0)
@@ -96,11 +101,11 @@ func (w *walker) walk(v any, depth int) (out any) {
 	}
 	switch {
 	case t.Implements(errorType):
-		return w.walk(plainError(v.(error)), depth)
+		return w.walk(w.p.plainError(v.(error)), depth)
 	case t.Implements(marshalerType) || t.Implements(textType):
 		return w.viaJSON(v, depth)
 	case t.Implements(stringerType):
-		return w.p.text(v.(fmt.Stringer).String())
+		return w.text(v.(fmt.Stringer).String())
 	}
 	switch k {
 	case reflect.Pointer:
@@ -128,7 +133,7 @@ func (w *walker) plain(v any) (any, bool) {
 	case float32:
 		return number(float64(x)), true
 	case string:
-		return w.p.text(x), true
+		return w.text(x), true
 	case []byte:
 		return fmt.Sprintf("[%d bytes]", len(x)), true
 	case time.Time:
@@ -157,7 +162,7 @@ func (w *walker) scalar(rv reflect.Value, t reflect.Type) (any, bool) {
 	named := t.Implements(stringerType)
 	switch {
 	case k == reflect.String && !named:
-		return w.p.text(rv.String()), true
+		return w.text(rv.String()), true
 	case rv.CanInt() && !named:
 		return rv.Int(), true
 	case rv.CanUint() && !named:
@@ -193,19 +198,27 @@ func (w *walker) list(rv reflect.Value, depth int) any {
 	return out
 }
 
+// entry is a field of an object.
+type entry struct {
+	key string
+	val reflect.Value
+}
+
 // object redacts a map. The keys go in order (Go's map has none), and the cap of 200 fields keeps the
 // first ones.
 func (w *walker) object(rv reflect.Value, depth int) any {
-	type entry struct {
-		key string
-		val reflect.Value
-	}
 	entries := make([]entry, 0, rv.Len())
 	iter := rv.MapRange()
 	for iter.Next() {
 		entries = append(entries, entry{keyText(iter.Key()), iter.Value()})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
+	outside := w.known
+	defer func() { w.known = outside }()
+	mysql := outside.mysql || isMySQLError(entries)
+	isQuery := outside.query || hasQuery(entries)
+	isGORM, command := isGORM(entries), commandOf(entries)
+	areListed := depth == 0 && waitsForParameters(entries)
 	out := make(map[string]any, min(len(entries), maxKeys))
 	counted := 0
 	for _, e := range entries {
@@ -216,20 +229,50 @@ func (w *walker) object(rv reflect.Value, depth int) any {
 		}
 		// the field name is the app's text as much as the value; the one from before decides whether it hides
 		name := w.p.text(e.key)
-		if w.p.isSecretName(e.key, otherValue) && w.p.isSecretName(e.key, kindOf(e.val)) {
+		if (w.p.IsSecretName(e.key, secrets.Other) && w.p.IsSecretName(e.key, kindOf(e.val))) || isConsidered(e.key) ||
+			((((isQuery || areListed) && isBind(e.key)) || (areListed && isListed(e))) && !saysNothing(e.val)) {
 			out[name] = Redacted
 			continue
 		}
 		value := e.val.Interface()
-		if statement, ok := value.(string); ok && e.key == "sql" { // GORM's slog logger, with the values in it
-			value = hideStatement(statement)
+		if command != "" && isDocumentField(e.key) && !saysNothing(e.val) {
+			out[name] = w.p.documentField(value, command)
+			continue
 		}
+		if piece, ok := value.(string); ok && isQuery && e.key == "where" {
+			// a database's sentence in it is read before the statement takes the number that tells which database it is
+			value = w.p.around(piece, func(s string) string { return hideStatement(hideDriverText(s, known{mysql: mysql})) })
+		}
+		// only the query's own fields are read as one, and in an ORM's logger the message too
+		w.known = known{mysql: mysql, query: outside.query || (isQuery && isQueryField(e.key)), gorm: isQuery && isGORM && e.key == "sql"}
 		clean := w.walk(value, depth+1)
 		if _, gone := clean.(skip); !gone {
 			out[name] = clean
 		}
 	}
 	return out
+}
+
+// isConsidered says whether the field is one with a value, in what MongoDB says of a document that does not pass the
+// collection's validation.
+func isConsidered(name string) bool {
+	return name == "failingDocumentId" || name == "consideredValue" || name == "consideredValues"
+}
+
+// saysNothing says whether a query's parameters have no value in them: nil, true or false, and an empty list.
+func saysNothing(v reflect.Value) bool {
+	for (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer) && !v.IsNil() {
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		return v.Len() == 0
+	case reflect.Interface, reflect.Pointer, reflect.Map:
+		return v.IsNil()
+	case reflect.Invalid, reflect.Bool:
+		return true
+	}
+	return false
 }
 
 // keyText is the field name: the key of a map can be of any type.
@@ -250,23 +293,23 @@ func keyText(k reflect.Value) (s string) {
 
 // kindOf is what the value is for the redaction: a count and a bool may stay under a secret's name. One that writes
 // itself (time.Duration, a Status with String) goes as text, and is not a number.
-func kindOf(v reflect.Value) valueKind {
+func kindOf(v reflect.Value) secrets.Kind {
 	for (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer) && !v.IsNil() {
 		v = v.Elem()
 	}
 	if !v.IsValid() {
-		return otherValue
+		return secrets.Other
 	}
 	t := v.Type()
 	switch {
 	case t == numberType:
-		return numberValue
+		return secrets.Number
 	case v.Kind() == reflect.Bool:
-		return boolValue
+		return secrets.Bool
 	case t.Implements(stringerType) || t.Implements(errorType) || t.Implements(textType) || t.Implements(marshalerType):
-		return otherValue
+		return secrets.Other
 	case v.CanInt() || v.CanUint() || v.CanFloat():
-		return numberValue
+		return secrets.Number
 	}
-	return otherValue
+	return secrets.Other
 }

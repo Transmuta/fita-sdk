@@ -1,41 +1,48 @@
-package fita
+package secrets
 
 // The object the app turned into text before sending it: a fmt.Sprintf("%+v", order), a json.Marshal in the
 // message, the dump another language wrote. The field name is there, in the middle of the text, and the value goes by
-// the same rule as the fields (isSecretName). The rule is the one in contract/redact.json, in objects_about.
-//
-// It is a single pass, forward only, with no regular expression: the cost is linear on a text that comes from outside.
+// the same rule as the fields. The rule is the one in contract/redact.json, in objects_about.
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
-// redactObjects hides the value of each field with a secret name written in the text.
-func (p *policy) redactObjects(s string) string {
+// Cover gives what goes in the place of a value. nil is the mark, between the quotes the value had.
+type Cover func(value string) string
+
+// HideFields hides the value of each field with a secret name written in the text.
+func HideFields(s string, p Names, cover Cover) string {
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(s); {
-		if !isNameByte(s[i]) {
+		if !IsNameByte(s[i]) {
 			i++
 			continue
 		}
 		start := i
-		i = runOf(s, i, isNameByte)
+		i = Run(s, i, IsNameByte)
 		value, stop, ok := fieldValue(s, start, i)
 		// the name comes last: it costs the most, and almost no word of a text is a field
-		if !ok || !p.isSecretName(s[start:i], otherValue) {
+		if !ok || !p.IsSecretName(s[start:i], Other) {
 			continue
 		}
-		end, hidden := hideValue(s, value, stop)
+		end, hidden := HideValue(s, value, stop)
 		if end == value {
 			continue
 		}
-		if hidden == Redacted && !p.isSecretName(s[start:i], bareKind(s[value:end])) {
+		if hidden == Redacted && !p.IsSecretName(s[start:i], bareKind(s[value:end])) {
 			continue
 		}
 		b.WriteString(s[last:value])
+		if cover != nil {
+			hidden = cover(s[value:end])
+		}
 		b.WriteString(hidden)
 		last, i = end, end
 	}
-	return rest(&b, s, last)
+	return Rest(&b, s, last)
 }
 
 // fieldValue says where the value of the field named s[start:end] starts, and what ends an unquoted value. ok is
@@ -46,7 +53,7 @@ func fieldValue(s string, start, end int) (value int, stop string, ok bool) {
 		before = s[start-1]
 	}
 	at := end
-	mark := quoteAt(s, end)
+	mark := QuoteAt(s, end)
 	quoted := mark != "" && before == mark[len(mark)-1]
 	bracket := before == '[' && end < len(s) && s[end] == ']' // PHP's [name] =>
 	if quoted {
@@ -73,32 +80,46 @@ func fieldValue(s string, start, end int) (value int, stop string, ok bool) {
 	if value == len(s) {
 		return 0, "", false
 	}
-	// name:value with nothing between them is how Go writes a map and a struct; name://, an address
-	glued := colon && value == at && !strings.HasPrefix(s[value:], "//")
-	opened := opensField(before) || (before == ' ' && start >= 2 && opensField(s[start-2]))
+	// name:value with no space between them is how Go writes a map and a struct; name://, an address
+	glued := colon && (value == at || s[at] != ' ') && !strings.HasPrefix(s[value:], "//")
+	opened := opensField(before)
+	if size := blankBefore(s, start); size > 0 && start > size {
+		opened = opensField(s[start-size-1])
+	}
 	switch {
 	case bracket:
 		return value, "\r\n", true
-	case quoted || glued:
+	case quoted || (glued && (value == at || s[at] == '\t' || !opened)):
 		return value, ",}] \r\n", true
+	case glued:
+		return value, ",}]\r\n", true // after an unusual space, the value may have one in it
 	}
-	return value, ",}])\r\n", opened || quoteAt(s, value) != ""
+	return value, ",}])\r\n", opened || QuoteAt(s, value) != ""
+}
+
+// blankBefore is the size of the space inside a line that ends right before i, or 0.
+func blankBefore(s string, i int) int {
+	r, size := utf8.DecodeLastRuneInString(s[:i])
+	if size == 0 || !IsBlank(r) {
+		return 0
+	}
+	return size
 }
 
 // opensField are the characters that come before a field name.
 func opensField(c byte) bool { return c == '{' || c == '[' || c == '(' || c == ',' }
 
-// hideValue returns the end of the value that starts at start and what goes in its place.
-func hideValue(s string, start int, stop string) (end int, hidden string) {
-	if mark := quoteAt(s, start); mark != "" {
-		end = closingQuote(s, start+len(mark), mark)
+// HideValue returns the end of the value that starts at start and what goes in its place.
+func HideValue(s string, start int, stop string) (end int, hidden string) {
+	if mark := QuoteAt(s, start); mark != "" {
+		end = ClosingQuote(s, start+len(mark), mark)
 		if end < 0 {
 			return len(s), mark + Redacted // the text was cut in the middle of the value
 		}
 		return end, mark + Redacted + mark
 	}
 	if s[start] == '{' || s[start] == '[' {
-		return closingBracket(s, start), Redacted
+		return ClosingBracket(s, start), Redacted
 	}
 	end = start
 	for end < len(s) && strings.IndexByte(stop, s[end]) < 0 {
@@ -110,8 +131,8 @@ func hideValue(s string, start int, stop string) (end int, hidden string) {
 	return end, Redacted
 }
 
-// quoteAt is the quote that starts at i, with the backslashes of a JSON inside another, or "".
-func quoteAt(s string, i int) string {
+// QuoteAt is the quote that starts at i, with the backslashes of a JSON inside another, or "".
+func QuoteAt(s string, i int) string {
 	end := i
 	for end < len(s) && s[end] == '\\' {
 		end++
@@ -122,9 +143,9 @@ func quoteAt(s string, i int) string {
 	return ""
 }
 
-// closingQuote is the end of the text that starts at start: the same quote, with the same number of backslashes
+// ClosingQuote is the end of the text that starts at start: the same quote, with the same number of backslashes
 // before it. -1 without it.
-func closingQuote(s string, start int, mark string) int {
+func ClosingQuote(s string, start int, mark string) int {
 	quote, bars := mark[len(mark)-1], len(mark)-1
 	for from := start; ; {
 		i := strings.IndexByte(s[from:], quote)
@@ -143,9 +164,9 @@ func closingQuote(s string, start int, mark string) int {
 	}
 }
 
-// closingBracket is the end of the list or object that starts at start, not counting what is between quotes, or the
+// ClosingBracket is the end of the list or object that starts at start, not counting what is between quotes, or the
 // end of the text.
-func closingBracket(s string, start int) int {
+func ClosingBracket(s string, start int) int {
 	depth := 0
 	for i := start; i < len(s); {
 		switch s[i] {
@@ -156,13 +177,13 @@ func closingBracket(s string, start int) int {
 				return i + 1
 			}
 		case '"', '\'', '\\':
-			mark := quoteAt(s, i)
+			mark := QuoteAt(s, i)
 			if mark == "" {
 				// backslashes without a quote: skip them all at once, or each one would read the remaining ones again
-				i = runOf(s, i, func(c byte) bool { return c == '\\' })
+				i = Run(s, i, func(c byte) bool { return c == '\\' })
 				continue
 			}
-			if i = closingQuote(s, i+len(mark), mark); i < 0 {
+			if i = ClosingQuote(s, i+len(mark), mark); i < 0 {
 				return len(s)
 			}
 			continue
@@ -173,8 +194,8 @@ func closingBracket(s string, start int) int {
 }
 
 func skipBlanks(s string, i int) int {
-	for i < len(s) && s[i] == ' ' {
-		i++
+	for size := BlankAt(s, i); size > 0; size = BlankAt(s, i) {
+		i += size
 	}
 	return i
 }

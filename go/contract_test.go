@@ -7,6 +7,7 @@ package fita
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,9 +15,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"fita.sh/go/internal/contracterr"
+	"fita.sh/go/internal/growth"
+	"fita.sh/go/internal/secrets"
 )
 
 // contract reads a file from contract/, at the root of the repository. Outside it (the module downloaded from the
@@ -129,40 +131,43 @@ func asList(v any) []any {
 	return l
 }
 
+// contractCost runs the texts built to hang a search, and measures how the time grows with them.
+func contractCost(t *testing.T, c map[string]any, block string, hide func(string) string) {
+	var cases []struct {
+		Name            string
+		Input, Expected growth.Pieces
+	}
+	var limits growth.Limits
+	for name, into := range map[string]any{block: &cases, "cost_growth": &limits} {
+		raw, err := json.Marshal(c[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range cases {
+		t.Run("cost "+tc.Name, func(t *testing.T) {
+			if got, want := hide(tc.Input.Text(1)), tc.Expected.Text(1); got != want {
+				t.Fatalf("got %.80q…, want %.80q…", got, want)
+			}
+			growth.Check(t, limits, tc.Input, func(text string) { hide(text) })
+		})
+	}
+}
+
 func TestContractRedact(t *testing.T) {
 	c := contract(t, "redact.json")
 	if c["redacted"] != Redacted {
 		t.Fatalf("the mark is %q, and the contract says %q", Redacted, c["redacted"])
 	}
 	// a text that comes from outside (a request's address) cannot stop the app's goroutine
-	build := func(parts any) string {
-		var b strings.Builder
-		for _, part := range parts.([]any) {
-			b.WriteString(strings.Repeat(part.([]any)[0].(string), int(num(t, part.([]any)[1]))))
-		}
-		return b.String()
-	}
-	limit := time.Duration(num(t, c["cost_max_ms"])) * time.Millisecond
 	if len(list(c["cost"])) < 10 || len(list(c["objects_cost"])) < 5 {
 		t.Fatal("the file does not have the timing cases")
 	}
-	for _, tc := range append(list(c["cost"]), list(c["objects_cost"])...) {
-		t.Run("cost "+tc["name"].(string), func(t *testing.T) {
-			input, want := build(tc["input"]), build(tc["expected"])
-			best := time.Hour
-			for range 3 {
-				started := time.Now()
-				got := makePolicy(RedactOptions{}).text(input)
-				best = min(best, time.Since(started))
-				if got != want {
-					t.Fatalf("got %.80q…, want %.80q…", got, want)
-				}
-			}
-			t.Log(best)
-			if best > limit {
-				t.Fatalf("took %s, and the cap is %s", best, limit)
-			}
-		})
+	for _, block := range []string{"cost", "objects_cost"} {
+		contractCost(t, c, block, func(text string) string { return makePolicy(RedactOptions{}).text(text) })
 	}
 	// version 2 replaces some cases of the first one
 	v2 := c["v2"].(map[string]any)
@@ -173,6 +178,19 @@ func TestContractRedact(t *testing.T) {
 	current := func(block string) []map[string]any {
 		kept := slices.DeleteFunc(list(c[block]), func(tc map[string]any) bool { return replaced[tc["name"]] })
 		return append(kept, list(v2[block])...)
+	}
+	var spaces []string
+	for r := range rune(0x10000) {
+		if secrets.IsBlank(r) {
+			spaces = append(spaces, fmt.Sprintf("%04x", r))
+		}
+	}
+	var want []string
+	for _, code := range v2["spaces"].([]any) {
+		want = append(want, fmt.Sprintf("%04s", strings.ToLower(code.(string))))
+	}
+	if slices.Sort(want); !slices.Equal(spaces, want) {
+		t.Errorf("the spaces are %q, want %q", spaces, want)
 	}
 	for _, tc := range current("text") {
 		t.Run("text "+tc["name"].(string), func(t *testing.T) {
@@ -276,7 +294,7 @@ func TestContractErrors(t *testing.T) {
 				}
 			}
 			var got []map[string]any
-			for _, v := range exceptionValues(err, nil) {
+			for _, v := range makePolicy(RedactOptions{}).exceptionValues(err, nil) {
 				got = append(got, map[string]any{"type": v["type"], "value": v["value"]})
 			}
 			if !sameJSON(t, got, tc["expected"]) {

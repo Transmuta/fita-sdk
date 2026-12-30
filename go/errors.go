@@ -48,13 +48,13 @@ func typeName(v any) string {
 }
 
 // errorText is the message of the error, without a row's values (rows.go). Error() is the app's code, and it may panic.
-func errorText(err error) (s string) {
+func (p *policy) errorText(err error) (s string) {
 	defer func() {
 		if recover() != nil {
 			s = "<" + typeName(err) + ">"
 		}
 	}()
-	return withoutRows(err.Error())
+	return p.withoutRows(err.Error())
 }
 
 // causes returns the chain as the app sees it: the error first, then its cause, and so on, without
@@ -93,8 +93,8 @@ func unwrapped(e error) (inside []error, cause error) {
 }
 
 // exceptionText is the message Fita shows: a group without one takes those of the errors inside.
-func exceptionText(err error) string {
-	text := errorText(err)
+func (p *policy) exceptionText(err error) string {
+	text := p.errorText(err)
 	if text != "" {
 		return withoutDetails(text, err)
 	}
@@ -104,7 +104,7 @@ func exceptionText(err error) string {
 		if e == nil {
 			continue
 		}
-		if m := withoutDetails(errorText(e), e); m != "" && !slices.Contains(messages, m) && len(messages) < 3 {
+		if m := withoutDetails(p.errorText(e), e); m != "" && !slices.Contains(messages, m) && len(messages) < 3 {
 			messages = append(messages, m)
 		}
 	}
@@ -144,11 +144,11 @@ func safeUnwrapMany(u interface{ Unwrap() []error }) (e []error) {
 
 // exceptionValues is the chain in Sentry's exception.values format: from the deepest cause to the error
 // the app saw, keeping the ones closest to it. The stack goes on the last one.
-func exceptionValues(err error, frames []map[string]any) []map[string]any {
+func (p *policy) exceptionValues(err error, frames []map[string]any) []map[string]any {
 	chain := walkCauses(err, maxCauses, maxValues)
 	out := make([]map[string]any, 0, len(chain))
 	for i := len(chain) - 1; i >= 0; i-- {
-		value := map[string]any{"type": typeName(chain[i]), "value": exceptionText(chain[i])}
+		value := map[string]any{"type": typeName(chain[i]), "value": p.exceptionText(chain[i])}
 		if mod := baseType(chain[i]).PkgPath(); mod != "" {
 			value["module"] = mod
 		}

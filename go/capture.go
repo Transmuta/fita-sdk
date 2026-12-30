@@ -70,12 +70,12 @@ func (p panicError) Error() string { return p.text }
 // panicText is the text of a panic value. An object goes as JSON, already redacted by its field names: the %v of a
 // struct only has the values ("{ana s3cret}"), and in plain text there is no way to tell which one is the password.
 func (c *Client) panicText(v any) string {
-	if err, ok := v.(error); ok {
-		return errorText(err)
-	}
 	p := makePolicy(RedactOptions{})
 	if cfg := c.cfg.Load(); cfg != nil {
 		p = cfg.policy
+	}
+	if err, ok := v.(error); ok {
+		return p.errorText(err)
 	}
 	clean := redact(v, p)
 	switch clean.(type) {
@@ -97,7 +97,7 @@ func (c *Client) capture(ctx context.Context, e exception, fields Fields) string
 	if e.err == nil {
 		e.err, e.typeName = noError{}, "Error"
 	}
-	if name, text := e.identity(); cfg.ignoreErrors.matches(name, text) {
+	if name, text := e.identity(cfg.policy); cfg.ignoreErrors.matches(name, text) {
 		return ""
 	}
 	s := scopeFrom(ctx)
@@ -119,13 +119,13 @@ func (c *Client) capture(ctx context.Context, e exception, fields Fields) string
 }
 
 // identity is the type and the message Fita shows for the error.
-func (e exception) identity() (name, text string) {
-	return first(e.typeName, typeName(e.err)), exceptionText(e.err)
+func (e exception) identity(p *policy) (name, text string) {
+	return first(e.typeName, typeName(e.err)), p.exceptionText(e.err)
 }
 
 // errorEvent is the event in Sentry's format, still without the event_id.
 func errorEvent(ctx context.Context, cfg *config, e exception, fields Fields) map[string]any {
-	values := exceptionValues(e.err, e.frames)
+	values := cfg.policy.exceptionValues(e.err, e.frames)
 	if len(values) > 0 {
 		last := values[len(values)-1]
 		if e.typeName != "" {

@@ -37,7 +37,7 @@ func init() {
 	hook.Logged = func(ctx context.Context, level, message string) {
 		if cfg := std.cfg.Load(); cfg != nil && levels[level] >= cfg.minLevel && !cfg.breadcrumbs.Disabled {
 			defer std.guard("hook.Logged")
-			contextFrom(ctx).step(logStep(level, message))
+			contextFrom(ctx).step(cfg.policy.logStep(level, message, ""))
 		}
 	}
 	hook.Called = func(ctx context.Context, method, address string, status int) {

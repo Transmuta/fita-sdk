@@ -9,12 +9,13 @@ package fita
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"fita.sh/go/internal/querytext"
 )
 
 // firstWords are what a statement starts with.
-var firstWords = []string{"insert", "replace", "merge", "update", "delete", "with", "call", "create", "alter", "select"}
+var firstWords = []string{"insert", "replace", "merge", "update", "delete", "with", "do", "call", "create", "alter", "select"}
 
 // firstWord is where the next first word of a statement is, or the end of the text.
 func firstWord(s string, at int) int {
@@ -45,9 +46,10 @@ func wordAt(s string, at int, word string) (int, bool) {
 	return end, true
 }
 
-// gapAt is the size of the space there, a real one or one written out (\n, \r or \t), or 0.
+// gapAt is the size of the space there, a real one or one written out (\n, \r or \t, in any case, as in a text turned
+// into capitals), or 0.
 func gapAt(s string, i int) int {
-	if i+1 < len(s) && s[i] == '\\' && strings.IndexByte("nrt", s[i+1]) >= 0 {
+	if i+1 < len(s) && s[i] == '\\' && strings.IndexByte("nrt", s[i+1]|0x20) >= 0 {
 		return 2
 	}
 	return spaceAt(s, i)
@@ -140,34 +142,46 @@ func dottedUnit(s string, i int) int {
 
 // tableUnit is a piece of a table's name: "public"."full name", users, `shop`.`users`, [users].
 func tableUnit(s string, i int) int {
-	closing := byte(0)
 	switch s[i] {
-	case '"', '`':
-		closing = s[i]
-	case '[':
-		closing = ']'
+	case '"', '`', '[':
+		return quotedName(s, i, 100)
 	case '(':
 		return 0
-	default:
-		if spaceAt(s, i) > 0 {
-			return 0
-		}
-		return charAt(s, i)
 	}
-	near := s[i+1 : min(len(s), i+2+4*100)]
-	size := strings.IndexByte(near, closing)
-	if size < 1 || !atMost(near[:size], 100) || strings.IndexByte(near[:size], '\n') >= 0 {
+	if spaceAt(s, i) > 0 {
 		return 0
 	}
-	return size + 2
+	return charAt(s, i)
 }
 
 func (p places) tables(s string) places { return p.reach(s, maxName, tableUnit) }
 
-// alias is an alias that may come after a table: users u, users as u.
+// alias is an alias that may come after a table: users u, users as u, "users" "u".
 func (p places) alias(s string) places {
 	gap := p.gap(s)
-	return p.or(gap.or(gap.one(s, "as").gap(s)).reach(s, maxAlias, wordUnit))
+	start := gap.or(gap.one(s, "as").gap(s))
+	return p.or(start.reach(s, maxAlias, wordUnit), start.reach(s, 1, quotedAlias))
+}
+
+func quotedAlias(s string, i int) int {
+	if s[i] != '"' && s[i] != '`' && s[i] != '[' {
+		return 0
+	}
+	return quotedName(s, i, maxAlias)
+}
+
+// quotedName is the size of a name between double quotes, ` or [ ], of at most that many characters, or 0.
+func quotedName(s string, i, most int) int {
+	closing := s[i]
+	if closing == '[' {
+		closing = ']'
+	}
+	near := s[i+1 : min(len(s), i+2+utf8.UTFMax*most)]
+	size := strings.IndexByte(near, closing)
+	if size < 1 || !atMost(near[:size], most) || strings.IndexByte(near[:size], '\n') >= 0 {
+		return 0
+	}
+	return size + 2
 }
 
 // assigned is the column of an update: what is neither a space nor =.
@@ -188,29 +202,19 @@ func inParentheses(s string, i int) int {
 // statements says where the statements of one text start.
 type statements struct {
 	text  string
-	table int // the next from with a table
-	set   later
-	word  later
-}
-
-// later is what comes in an update and in a create user after anything on the same line. The next place where it starts
-// is the only one that matters, and is not looked for again.
-type later struct {
-	at     int
-	starts func(s string, at int) bool
+	table int   // the next from with a table
+	set   ahead // in an update
+	word  ahead // in a create user
 }
 
 // follows says whether it starts after up to 300 characters of the same line, and at least one.
-func (l *later) follows(s string, from int) bool {
+func (a *ahead) follows(s string, from int) bool {
 	if from == len(s) {
 		return false
 	}
 	least := from + charAt(s, from)
-	if l.at < least {
-		for l.at = least; l.at < len(s) && !l.starts(s, l.at); l.at++ {
-		}
-	}
-	return l.at < len(s) && strings.IndexByte(s[from:l.at], '\n') < 0 && atMost(s[from:l.at], 300)
+	at := a.next(s, least)
+	return at < len(s) && strings.IndexByte(s[from:at], '\n') < 0 && atMost(s[from:at], 300)
 }
 
 // setsColumn says whether  set a = starts there, from its space on.
@@ -227,7 +231,7 @@ func setsPassword(s string, at int) bool {
 }
 
 func newStatements(text string) *statements {
-	return &statements{text: text, table: -1, set: later{-1, setsColumn}, word: later{-1, setsPassword}}
+	return &statements{text: text, table: -1, set: ahead{-1, setsColumn}, word: ahead{-1, setsPassword}}
 }
 
 // startsAt says whether a statement starts there. The table of a select comes before what follows the statement.
@@ -240,17 +244,9 @@ func (st *statements) startsAt(at, before int) bool {
 		p := places{start}
 		var found places
 		switch s[start] | 0x20 {
-		case 'i':
-			// insert or ignore into
-			gap := p.one(s, "insert").gap(s)
-			into := gap
-			for range 3 {
-				gap = gap.reach(s, maxWord, wordUnit).gap(s)
-				into = into.or(gap)
-			}
-			found = intoTable(s, into)
-		case 'r':
-			found = intoTable(s, p.one(s, "replace").gap(s))
+		case 'i', 'r':
+			into := p.into(s).maybe(s)
+			found = into.one(s, "(").or(into.one(s, "as", "values", "select", "with", "default", "set", "overriding").whole(s))
 		case 'm':
 			found = p.one(s, "merge").gap(s).one(s, "into").gap(s).tables(s).alias(s).gap(s).one(s, "using").whole(s)
 		case 'u':
@@ -260,15 +256,11 @@ func (st *statements) startsAt(at, before int) bool {
 				}
 			}
 		case 'd':
-			found = p.one(s, "delete").gap(s).one(s, "from").gap(s).tables(s).alias(s).gap(s).
+			found = p.deleteFrom(s).tables(s).alias(s).gap(s).
 				one(s, "where", "using", "order", "limit", "returning").whole(s)
+			found = found.or(p.doCall(s))
 		case 'w':
-			gap := p.one(s, "with").gap(s)
-			table := gap.or(gap.one(s, "recursive").gap(s)).tables(s).maybe(s)
-			columns := table.one(s, "(").reach(s, maxColumns, inParentheses).one(s, ")").maybe(s)
-			as := table.or(columns).one(s, "as").maybe(s)
-			materialized := as.or(as.one(s, "not").gap(s)).one(s, "materialized").maybe(s)
-			found = as.or(materialized).one(s, "(")
+			found = p.withTable(s)
 		case 'c', 'a':
 			found = p.one(s, "call").gap(s).reach(s, 300, dottedUnit).one(s, "(")
 			for _, from := range p.one(s, "create", "alter").gap(s).one(s, "user", "role").gap(s) {
@@ -288,10 +280,111 @@ func (st *statements) startsAt(at, before int) bool {
 	return false
 }
 
-// intoTable is the rest of an insert, from its into on.
-func intoTable(s string, p places) places {
-	p = p.one(s, "into").gap(s).tables(s).maybe(s)
-	return p.one(s, "(").or(p.one(s, "as", "values", "select", "with", "default", "set", "overriding").whole(s))
+// updateWords is what comes after an update, with the words that MySQL, SQLite and Postgres take before the table:
+// update or ignore t, update low_priority ignore t, update only t.
+func (p places) updateWords(s string) places {
+	gap := p.one(s, "update").gap(s)
+	for range 2 {
+		or := gap.one(s, "or").gap(s).one(s, querytext.OrWords...)
+		gap = gap.or(gap.one(s, querytext.UpdateWords...).or(or).gap(s))
+	}
+	return gap
+}
+
+// deleteFrom is what comes after a delete from, a delete quick from or a delete from only.
+func (p places) deleteFrom(s string) places {
+	word := p.one(s, "delete")
+	for range 3 {
+		word = word.or(word.gap(s).one(s, "low_priority", "quick", "ignore"))
+	}
+	gap := word.gap(s).one(s, "from").gap(s)
+	return gap.or(gap.one(s, "only").gap(s))
+}
+
+// into is what comes after the table of an insert into t, an insert or ignore into t or a replace into t.
+func (p places) into(s string) places { return p.beforeTable(s).tables(s) }
+
+// beforeTable is where that table starts.
+func (p places) beforeTable(s string) places {
+	gap := p.one(s, "insert").gap(s)
+	replace := p.one(s, "replace")
+	into := gap.or(replace.or(replace.gap(s).one(s, "low_priority", "delayed")).gap(s))
+	for range 3 {
+		gap = gap.reach(s, maxWord, wordUnit).gap(s)
+		into = into.or(gap)
+	}
+	return into.one(s, "into").gap(s)
+}
+
+// blankWords is the text with x in the place of the first word of a merge, and of the statements with more words than
+// the plain ones.
+func blankWords(s string) string {
+	var b strings.Builder
+	last := 0
+	for at := firstWord(s, 0); at < len(s); at = firstWord(s, at+1) {
+		if at > 0 && isWordChar(s[at-1]) {
+			continue
+		}
+		if size := longerWord(s, at); size > 0 {
+			b.WriteString(s[last:at])
+			b.WriteString(strings.Repeat("x", size))
+			last = at + size
+		}
+	}
+	return rest(&b, s, last)
+}
+
+// longerWord is the size of the first word of one of those statements, or 0.
+func longerWord(s string, at int) int {
+	p := places{at}
+	var found bool
+	switch s[at] | 0x20 {
+	case 'm':
+		found = len(p.one(s, "merge").gap(s).one(s, "into").whole(s)) > 0
+	case 'r':
+		found = len(p.one(s, "replace").gap(s).one(s, "low_priority", "delayed").whole(s)) > 0
+	case 'd':
+		gap := p.one(s, "delete").gap(s)
+		only := gap.one(s, "from").gap(s).one(s, "only")
+		found = len(gap.one(s, "low_priority", "quick", "ignore").or(only).whole(s)) > 0
+	case 'u':
+		gap := p.one(s, "update").gap(s)
+		found = len(gap.one(s, "or", "low_priority", "ignore", "only").whole(s)) > 0 || gap.isBefore(s, startsJoin)
+	case 'i':
+		found = len(p.beforeTable(s).reach(s, maxName, notSpace).gap(s).one(s, "as").whole(s)) > 0
+	}
+	if !found {
+		return 0
+	}
+	return runOf(s, at, isWordChar) - at
+}
+
+func startsJoin(s string, at int) bool {
+	return !isWordChar(s[at-1]) && len(places{at}.one(s, "join").whole(s)) > 0
+}
+
+func notSpace(s string, i int) int {
+	if spaceAt(s, i) > 0 {
+		return 0
+	}
+	return charAt(s, i)
+}
+
+// withTable is what comes after with t as (.
+func (p places) withTable(s string) places {
+	gap := p.one(s, "with").gap(s)
+	table := gap.or(gap.one(s, "recursive").gap(s)).tables(s).maybe(s)
+	columns := table.one(s, "(").reach(s, maxColumns, inParentheses).one(s, ")").maybe(s)
+	as := table.or(columns).one(s, "as").maybe(s)
+	materialized := as.or(as.one(s, "not").gap(s)).one(s, "materialized").maybe(s)
+	return as.or(materialized).one(s, "(")
+}
+
+// doCall is MySQL's do sleep(, do cast( and the like.
+func (p places) doCall(s string) places {
+	name := p.one(s, "do").gap(s)
+	return name.one(s, "cast", "convert", "sleep", "get_lock", "release_lock").
+		or(name.one(s, "json_").reach(s, 30, wordUnit)).one(s, "(")
 }
 
 // selects says whether what comes after the word is of a select: a literal, a function or an operation, when it reads

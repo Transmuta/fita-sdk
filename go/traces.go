@@ -62,10 +62,10 @@ func (s *clientSink) CleanAddress(address string) string {
 }
 
 // ErrorText is the message of an error as the event in Errors has it.
-func (s *clientSink) ErrorText(err error) string { return exceptionText(err) }
+func (s *clientSink) ErrorText(err error) string { return s.cfg.policy.exceptionText(err) }
 
 // WithoutRows is the text of an error that somebody else already wrote, without a row's values.
-func (s *clientSink) WithoutRows(text string) string { return withoutRows(text) }
+func (s *clientSink) WithoutRows(text string) string { return s.cfg.policy.withoutRows(text) }
 
 // Resource gives the service, the environment and the version.
 func (s *clientSink) Resource() (service, env, release string) {

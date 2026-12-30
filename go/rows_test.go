@@ -31,7 +31,7 @@ func TestTheValuesOfARowNeverGoInTheMessageOfAnError(t *testing.T) {
 		"a Detail of its own":    {&appError{Detail: "too many carts"}, "too many carts"},
 		"a nil pointer to a row": {fmt.Errorf("saving: %w", errors.Join((*nilRow)(nil))), "saving: nil"},
 	} {
-		if got := exceptionText(tc.err); got != tc.want {
+		if got := makePolicy(RedactOptions{}).exceptionText(tc.err); got != tc.want {
 			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
 	}

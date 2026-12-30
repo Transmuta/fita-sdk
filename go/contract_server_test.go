@@ -297,7 +297,7 @@ func TestContractErrorDetails(t *testing.T) {
 				group.errors = append(group.errors, errors.New(str(m)))
 			}
 			got := []any{}
-			for _, v := range exceptionValues(group, nil) {
+			for _, v := range makePolicy(RedactOptions{}).exceptionValues(group, nil) {
 				got = append(got, v["value"])
 			}
 			if !sameJSON(t, got, tc["expected"]) {
@@ -414,12 +414,14 @@ func TestNoFileOfTheContractWasLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tests strings.Builder
-	for _, name := range []string{"contract_test.go", "contract_server_test.go", "metrics_contract_test.go", "text_contract_test.go", "driver_text_test.go", "tracing/sampling_test.go"} {
+	for _, name := range []string{"contract_test.go", "contract_server_test.go", "metrics_contract_test.go", "text_contract_test.go", "driver_text_test.go", "query_mongo_test.go", "tracing/sampling_test.go"} {
 		raw, _ := os.ReadFile(name)
 		tests.Write(raw)
 	}
+	// the browser's, and the phones'
+	others := map[string]bool{"browser.json": true, "device_spans.json": true, "device_replay.json": true}
 	for _, f := range files {
-		if name := f.Name(); strings.HasSuffix(name, ".json") && name != "browser.json" && !strings.Contains(tests.String(), `"`+name+`"`) {
+		if name := f.Name(); strings.HasSuffix(name, ".json") && !others[name] && !strings.Contains(tests.String(), `"`+name+`"`) {
 			t.Errorf("no test reads %s", name)
 		}
 	}
