@@ -26,6 +26,8 @@ struct Config: Sendable {
     /// The user's properties Fita keeps; the others only decide flags.
     let keepProperties: [String]
     let directory: URL
+    /// The device traces may be turned on in Fita.
+    let traces: Bool
     /// The `FitaBridge` mode: Analytics and the flags belong to the outer SDK.
     let hybrid: Bool
 
@@ -80,7 +82,9 @@ struct Config: Sendable {
             ignored: IgnoredErrors(o.ignoreErrors, o.ignoreErrorExpressions),
             burst: o.burst.isValid ? o.burst : FitaBurst(), batch: o.batch.checked { warn("start:\($0)", $1) },
             keepProperties: o.keepProperties,
-            directory: o.directory ?? Device.defaultDirectory(), hybrid: o.hybrid
+            directory: o.directory ?? Device.defaultDirectory(),
+            // the outer SDK has its own, and in development nothing is sent
+            traces: o.traces && !o.hybrid && env != "development", hybrid: o.hybrid
         )
         config.explain(warn)
         return .success(config)
@@ -112,6 +116,23 @@ struct Config: Sendable {
     /// A JSON request, with the key in the header.
     func post(_ path: String, _ body: String) -> Outgoing {
         outgoing(path, body, ["Authorization": "Bearer \(key.value)", "Content-Type": "application/json"])
+    }
+
+    /// A chunk of the session recording: JSON, compressed where the system can.
+    func recording(_ body: String) -> Outgoing {
+        var request = post("/v1/replay", body)
+        if let packed = Gzip.pack(request.body) {
+            request.body = packed
+            request.headers["Content-Encoding"] = "gzip"
+        }
+        return request
+    }
+
+    /// A question, with the key in the address.
+    func get(_ path: String) -> Outgoing {
+        var request = outgoing(path, "", [:])
+        request.method = "GET"
+        return request
     }
 
     /// An error, in Sentry's envelope, which carries the key in its own header.

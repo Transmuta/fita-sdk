@@ -74,6 +74,9 @@ struct Device: Sendable {
         return osName
     }
 
+    /// The system, as the device traces say it: an iPad has a name of its own there.
+    var tracesName: String { osName == "iOS" && model.hasPrefix("iPad") ? "iPadOS" : osName }
+
     var contexts: JSON {
         var app: [(String, JSON)] = []
         if let appVersion { app.append(("app_version", .string(appVersion))) }

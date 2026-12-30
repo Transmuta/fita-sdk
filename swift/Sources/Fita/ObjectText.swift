@@ -21,12 +21,31 @@ struct ObjectText {
     private let policy: Redact
 
     /// The text with the value of each field with a secret name hidden.
-    static func hide(_ text: String, _ policy: Redact) -> String {
-        ObjectText(bytes: Array(text.utf8), policy: policy).hidden() ?? text
+    /// `cover` says what goes in the place of the whole value, quotes included.
+    static func hide(_ text: String, _ policy: Redact, _ cover: ((ArraySlice<UInt8>) -> [UInt8])? = nil) -> String {
+        ObjectText(bytes: Array(text.utf8), policy: policy).hidden(cover) ?? text
+    }
+
+    /// Where the value of a field that starts there ends, whatever it is: quoted, a list, an object or bare.
+    static func endOfValue(_ bytes: [UInt8], _ start: Int) -> Int {
+        guard start < bytes.count else { return start }
+        let text = ObjectText(bytes: bytes, policy: Redact())
+        return text.end(of: Value(start: start, stop: stopAtParen), quote: text.quote(at: start)) ?? bytes.count
+    }
+
+    /// After the quote that closes the one at `quote`, which has backslashes before it from `start` on, or `nil`.
+    static func closingQuote(_ bytes: [UInt8], _ start: Int, _ quote: Int) -> Int? {
+        ObjectText(bytes: bytes, policy: Redact()).closingQuote(from: start, quote)
+    }
+
+    /// After the pair that closes the list or the object that opens there, or the end of the text.
+    static func endOfGroup(_ bytes: [UInt8], _ start: Int) -> Int {
+        ObjectText(bytes: bytes, policy: Redact()).closing(
+            from: start, open: [Ascii.openBrace, Ascii.openBracket], close: [Ascii.closeBrace, Ascii.closeBracket])
     }
 
     /// `nil` when there is nothing to hide.
-    private func hidden() -> String? {
+    private func hidden(_ cover: ((ArraySlice<UInt8>) -> [UInt8])?) -> String? {
         var out: [UInt8] = []
         var from = 0
         var i = 0
@@ -53,12 +72,17 @@ struct ObjectText {
             {
                 continue
             }
-            let mark = quote.map { bytes[value.start...$0] } ?? []
-            out += bytes[from..<value.start] + mark + Array(Redact.redacted.utf8)
-            // without the closing quote, the text was cut in the middle of the value
-            if end != nil { out += mark }
+            out += bytes[from..<value.start]
             i = end ?? bytes.count
             from = i
+            if let cover {
+                out += cover(bytes[value.start..<i])
+                continue
+            }
+            let mark = quote.map { bytes[value.start...$0] } ?? []
+            out += mark + Array(Redact.redacted.utf8)
+            // without the closing quote, the text was cut in the middle of the value
+            if end != nil { out += mark }
         }
         return from == 0 ? nil : String(decoding: out + bytes[from...], as: UTF8.self)
     }
@@ -114,7 +138,7 @@ struct ObjectText {
         } else if bracket {
             at += 1
         }
-        at = skip(Ascii.space, from: at)
+        at = skipSpaces(from: at)
         let colon = has(Ascii.colon, at: at)
         if has(Ascii.equals, at: at), has(Ascii.greater, at: at + 1) {
             at += 2
@@ -125,17 +149,17 @@ struct ObjectText {
         }
         // `Token::new` is a name in code, and `token == x`, a comparison
         if has(Ascii.colon, at: at) || has(Ascii.equals, at: at) { return nil }
-        var start = skip(Ascii.space, from: at)
+        var start = skipSpaces(from: at)
         // after a name only this SDK looks for, any other space too: with it in the value, the value would go up to the
         // name of the next field
         while isHashable, start < bytes.count, bytes[start] <= Ascii.space || bytes[start] >= 0x80 { start += 1 }
         guard start < bytes.count else { return nil }
         if bracket { return Value(start: start, stop: ObjectText.stopAtLine) }
         // `name:value` with no space is how Go writes a map; `name://`, an address
-        let glued = colon && start == at && !(has(Ascii.slash, at: start) && has(Ascii.slash, at: start + 1))
+        let glued = colon && !has(Ascii.space, at: at) && !(has(Ascii.slash, at: start) && has(Ascii.slash, at: start + 1))
         let isField =
             closing != nil || glued || Ascii.opensField(before)
-            || (before == Ascii.space && name.lowerBound >= 2 && Ascii.opensField(bytes[name.lowerBound - 2]))
+            || Ascii.opensField(beforeSpace(name.lowerBound))
             || quote(at: start) != nil
         guard isField || has(ObjectText.optional, at: start) else { return nil }
         return Value(start: start, stop: closing != nil || glued ? ObjectText.stopAtSpace : ObjectText.stopAtParen, isOptional: !isField)
@@ -183,6 +207,18 @@ struct ObjectText {
         var at = start
         while at < bytes.count, bytes[at] == byte { at += 1 }
         return at
+    }
+
+    private func skipSpaces(from start: Int) -> Int {
+        var at = start
+        while case let size = Ascii.spaceSize(bytes, at), size > 0 { at += size }
+        return at
+    }
+
+    /// What comes before the one space that is before that place.
+    private func beforeSpace(_ at: Int) -> UInt8 {
+        guard let size = (1...3).first(where: { at > $0 && Ascii.spaceSize(bytes, at - $0) == $0 }) else { return 0 }
+        return bytes[at - size - 1]
     }
 
     /// The quote that starts at `i`, after the backslashes of a JSON inside another.
@@ -258,6 +294,17 @@ enum Ascii {
     static func isSmall(_ byte: UInt8) -> Bool { (0x61...0x7A).contains(byte) }
     static func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
     static func isCapital(_ byte: UInt8) -> Bool { (0x41...0x5A).contains(byte) }
+
+    /// The size of the space inside a line that is there (`spaces`, in `contract/redact.json`), or 0: each language has
+    /// an idea of its own.
+    static func spaceSize(_ bytes: [UInt8], _ at: Int) -> Int {
+        guard at < bytes.count else { return 0 }
+        switch bytes[at] {
+        case space, 0x09, 0x0B, 0x0C: return 1
+        case 0x80...: return Bytes.plainSpace(bytes, at)
+        default: return 0
+        }
+    }
 
     /// What opens a list or an object.
     static func opensGroup(_ byte: UInt8) -> Bool { byte == openBrace || byte == openBracket }

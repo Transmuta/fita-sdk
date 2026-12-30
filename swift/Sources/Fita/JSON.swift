@@ -5,7 +5,7 @@ import Foundation
 /// `JSONSerialization` will not do here: it does not keep the order of the fields (the cap of 200 fields needs to
 /// know which ones come first), confuses `Bool` with a number in Apple's `NSNumber` and writes `\/` in place of
 /// `/`. This one writes like JS's `JSON.stringify`: compact, in UTF-8, without escaping what does not need it.
-enum JSON: Sendable {
+package enum JSON: Sendable {
     case null
     case bool(Bool)
     case int(Int64)
@@ -15,17 +15,17 @@ enum JSON: Sendable {
     case object([(String, JSON)])
 
     /// The `key` field of an object.
-    subscript(key: String) -> JSON? {
+    package subscript(key: String) -> JSON? {
         guard case .object(let members) = self else { return nil }
         return members.last(where: { $0.0 == key })?.1
     }
 
-    var string: String? {
+    package var string: String? {
         if case .string(let value) = self { return value }
         return nil
     }
 
-    var array: [JSON]? {
+    package var array: [JSON]? {
         if case .array(let value) = self { return value }
         return nil
     }
@@ -35,12 +35,12 @@ enum JSON: Sendable {
         return nil
     }
 
-    var bool: Bool? {
+    package var bool: Bool? {
         if case .bool(let value) = self { return value }
         return nil
     }
 
-    var number: Double? {
+    package var number: Double? {
         switch self {
         case .int(let value): return Double(value)
         case .double(let value): return value
@@ -62,7 +62,7 @@ enum JSON: Sendable {
 
 extension JSON: Equatable {
     /// Objects are equal with the same fields in any order; numbers, by value.
-    static func == (lhs: JSON, rhs: JSON) -> Bool {
+    package static func == (lhs: JSON, rhs: JSON) -> Bool {
         switch (lhs, rhs) {
         case (.null, .null): return true
         case (.bool(let a), .bool(let b)): return a == b
@@ -84,7 +84,7 @@ extension JSON: Equatable {
 
 extension JSON {
     /// The compact JSON, like `JSON.stringify`.
-    var text: String {
+    package var text: String {
         var out = ""
         write(into: &out)
         return out
@@ -124,6 +124,12 @@ extension JSON {
 
     static func quote(_ text: String, into out: inout String) {
         out += "\""
+        // almost every text has nothing to escape, and a picture of the recording is a long one
+        guard text.utf8.contains(where: { $0 < 0x20 || $0 == 0x22 || $0 == 0x5C }) else {
+            out += text
+            out += "\""
+            return
+        }
         for scalar in text.unicodeScalars {
             switch scalar {
             case "\"": out += "\\\""

@@ -9,7 +9,7 @@ import Foundation
 /// `debug` first, then `info`; errors are the last to go. Everything runs in a background queue, which does not
 /// hold up the app.
 final class Lane: @unchecked Sendable {
-    struct Options {
+    struct Options: Sendable {
         var maxItems = 100
         var maxBytes = 60 * 1024
         var maxBuffer = 2 * 1024 * 1024
@@ -17,6 +17,12 @@ final class Lane: @unchecked Sendable {
         var maxAge: TimeInterval = 24 * 60 * 60
         /// How many requests go at the same time.
         var atOnce = 1
+        /// The least time between two requests, while there is more to send.
+        var gap: TimeInterval = 0
+        /// What the other queues leave for this one on the device, when they come first.
+        var room: (@Sendable () -> Int)?
+        /// Counts the work of this queue, for whoever has a budget.
+        var meter: Meter?
     }
 
     /// Fita answers an error only once it is stored, about a second later, and each one is a request of its own: one at
@@ -51,6 +57,8 @@ final class Lane: @unchecked Sendable {
     /// Goes up with each failure: the requests that left together and fail together count as one.
     private var round = 0
     private var closed = false
+    private var lastSent: DispatchTime?
+    private let stored = Locked(0)
     private var backoff: TimeInterval = 0
     /// Waiting for the time to try again, counted on the system clock that only moves forward.
     private var waiting = false
@@ -89,9 +97,20 @@ final class Lane: @unchecked Sendable {
         queue.async { self.drain() }
     }
 
+    /// How many bytes it has on the device. From any thread.
+    var bytes: Int { stored.withLock { $0 } }
+
+    /// Work of this queue's own, which counts for whoever has a budget.
+    private func work(_ body: @escaping @Sendable () -> Void) {
+        queue.async {
+            guard let meter = self.options.meter else { return body() }
+            meter.measure(body)
+        }
+    }
+
     /// One more item, already as text. `priority`: 0 debug, 1 info, 2 warning, 3 error.
     func push(_ text: String, priority: Int) {
-        queue.async {
+        work {
             guard !self.closed else { return }
             self.memory.append((text, priority))
             self.memoryBytes += text.utf8.count
@@ -150,6 +169,18 @@ final class Lane: @unchecked Sendable {
     /// Writes to disk what is still in memory, without sending (the app going to the background).
     func persist() {
         queue.async { self.spill() }
+    }
+
+    /// Throws everything away, from memory and from the disk. What is already on its way may still arrive.
+    func clear() {
+        queue.async {
+            self.memory = []
+            self.memoryBytes = 0
+            self.batches = []
+            self.stored.withLock { $0 = 0 }
+            if let folder = self.directory { try? FileManager.default.removeItem(at: folder) }
+            self.finished()
+        }
     }
 
     /// Neither accepts nor sends anything more, nor tries again: what is already in the queue stays for the next launch.
@@ -263,8 +294,9 @@ final class Lane: @unchecked Sendable {
             dropped += 1
         }
         var total = batches.reduce(0) { $0 + $1.bytes }
-        if total > options.maxBuffer {
-            let target = options.maxBuffer * 9 / 10
+        let maxBuffer = min(options.maxBuffer, options.room?() ?? .max)
+        if total > maxBuffer {
+            let target = maxBuffer * 9 / 10
             for priority in 0...3 where total > target {
                 while total > target,
                     let index = batches.firstIndex(where: { $0.priority == priority && inFlight[$0.file] == nil })
@@ -275,6 +307,7 @@ final class Lane: @unchecked Sendable {
                 }
             }
         }
+        stored.withLock { $0 = total }
         if dropped > 0 { onDropped(dropped) }
     }
 
@@ -294,6 +327,10 @@ final class Lane: @unchecked Sendable {
     private func drain() {
         guard !closed, !waiting else { return }
         enforce()
+        if options.gap > 0, let lastSent, !batches.isEmpty, inFlight.isEmpty {
+            let left = options.gap - Double(DispatchTime.now().uptimeNanoseconds - lastSent.uptimeNanoseconds) / 1e9
+            if left > 0 { return retry(after: left) }
+        }
         // after a failure, a single request finds out whether Fita is back
         while inFlight.count < (backoff > 0 ? 1 : options.atOnce), let index = batches.firstIndex(where: { inFlight[$0.file] == nil }) {
             guard let body = body(of: batches[index]) else {
@@ -303,8 +340,9 @@ final class Lane: @unchecked Sendable {
             }
             let file = batches[index].file
             inFlight[file] = round
+            lastSent = .now()
             send(body) { result in
-                self.queue.async { self.sent(file: file, result: result) }
+                self.work { self.sent(file: file, result: result) }
             }
         }
         finished()
@@ -319,6 +357,7 @@ final class Lane: @unchecked Sendable {
     private func sent(file: String, result: SendResult) {
         let left = inFlight.removeValue(forKey: file)
         let index = batches.firstIndex { $0.file == file }
+        defer { count() }
         switch result {
         case .ok:
             if let index { remove(at: index) }
@@ -335,6 +374,11 @@ final class Lane: @unchecked Sendable {
             }
         }
         drain()
+    }
+
+    private func count() {
+        let total = batches.reduce(0) { $0 + $1.bytes }
+        stored.withLock { $0 = total }
     }
 
     private func finished() {

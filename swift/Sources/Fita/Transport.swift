@@ -5,9 +5,10 @@ import FoundationNetworking
 
 /// A request to Fita.
 struct Outgoing: Sendable {
+    var method = "POST"
     let url: URL
-    let headers: [String: String]
-    let body: Data
+    var headers: [String: String]
+    var body: Data
 }
 
 /// What to do after a send: it worked, try again (network, 408, 429, 5xx, with `Retry-After` when it comes)
@@ -49,8 +50,8 @@ final class URLSessionTransport: NSObject, Transport, URLSessionTaskDelegate, @u
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout * 3
-        // the errors go up to 4 at once, and must not hold the logs, the events and the flags
-        configuration.httpMaximumConnectionsPerHost = Lane.errorsAtOnce + 3
+        // the errors go up to 4 at once, and must not hold the logs, the events, the flags and the traces
+        configuration.httpMaximumConnectionsPerHost = Lane.errorsAtOnce + 4
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         return URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
@@ -62,10 +63,10 @@ final class URLSessionTransport: NSObject, Transport, URLSessionTaskDelegate, @u
 
     func send(_ request: Outgoing, completion: @escaping @Sendable (SendResult) -> Void) {
         var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-        urlRequest.httpMethod = "POST"
+        urlRequest.httpMethod = request.method
         urlRequest.httpShouldHandleCookies = false
         for (name, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
-        urlRequest.httpBody = request.body
+        if !request.body.isEmpty { urlRequest.httpBody = request.body }
         let task = session.dataTask(with: urlRequest) { data, response, error in
             completion(URLSessionTransport.result(data: data, response: response, error: error))
         }

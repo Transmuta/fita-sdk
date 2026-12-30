@@ -11,12 +11,14 @@ struct Capture {
     /// `nil` with `captureCrashes` off.
     let crash: CrashStore?
     let now: @Sendable () -> Date
+    /// Hears each error on its way to Fita, as it goes.
+    private let failed: @Sendable (JSON) -> Void
     /// The process's images, read on the first error: reading all of them costs, and they hardly change.
     private let images = Locked<[ErrorReport.Image]?>(nil)
 
     init(
         config: Config, device: Device, scope: Locked<Scope>, disk: Disk, outbox: Outbox, crash: CrashStore?,
-        now: @escaping @Sendable () -> Date
+        now: @escaping @Sendable () -> Date, failed: @escaping @Sendable (JSON) -> Void
     ) {
         self.config = config
         self.device = device
@@ -25,6 +27,7 @@ struct Capture {
         self.outbox = outbox
         self.crash = crash
         self.now = now
+        self.failed = failed
     }
 
     /// The handled error, with the causes and the stack of where it was called. The id, or `nil` if
@@ -63,7 +66,13 @@ struct Capture {
             id: id, time: now().timeIntervalSince1970, level: "error", values: values,
             scope: scope.withLock { $0.report(config, device) }, extra: extra, sdk: Client.sdk, images: images, stack: stack
         )
-        return outbox.put(.error, event, priority: 3, body: { envelope($0, id: id) }) ? id : nil
+        var sent: JSON?
+        let isKept = outbox.put(.error, event, priority: 3) { ready in
+            sent = ready
+            return envelope(ready, id: id)
+        }
+        if let sent { failed(sent) }
+        return isKept ? id : nil
     }
 
     private func envelope(_ ready: JSON, id: String) -> String {

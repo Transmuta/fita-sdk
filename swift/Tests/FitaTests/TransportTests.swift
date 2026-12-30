@@ -15,6 +15,8 @@ final class TinyServer: @unchecked Sendable {
         var status: Int
         var headers: [String: String] = [:]
         var body = ""
+        /// The request arrives, and nobody answers.
+        var isSilent = false
     }
 
     private let fd: Int32
@@ -93,6 +95,7 @@ final class TinyServer: @unchecked Sendable {
             seen.append((path, head, body))
             let response = routes[path] ?? Response(status: 202, body: "{}")
             lock.unlock()
+            if response.isSilent { continue }
             var out = "HTTP/1.1 \(response.status) X\r\nContent-Length: \(response.body.utf8.count)\r\nConnection: close\r\n"
             for (name, value) in response.headers { out += "\(name): \(value)\r\n" }
             out += "\r\n" + response.body
@@ -137,6 +140,24 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(send(transport, server.base + "/busy"), .retry(after: 7))
         XCTAssertEqual(send(transport, server.base + "/limited"), .retry(after: nil))
         XCTAssertEqual(send(transport, server.base + "/rejects"), .refused(status: 401, code: "invalid_key"))
+    }
+
+    /// The question of the device traces is a `GET`, without a body.
+    func testAGetHasNoBody() {
+        let server = TinyServer()
+        server.route("/v1/app?key=x", .init(status: 200, body: #"{"traces":{"sample_rate":1}}"#))
+        let done = expectation(description: "request")
+        let box = ResultBox()
+        var request = Outgoing(url: URL(string: server.base + "/v1/app?key=x")!, headers: [:], body: Data())
+        request.method = "GET"
+        URLSessionTransport(timeout: 5).send(request) {
+            box.value = $0
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(box.value, .ok(Data(#"{"traces":{"sample_rate":1}}"#.utf8)))
+        XCTAssertTrue(server.requests.first?.headers.hasPrefix("GET ") ?? false)
+        XCTAssertEqual(server.requests.first?.body, "")
     }
 
     func testNoServerIsRetry() {

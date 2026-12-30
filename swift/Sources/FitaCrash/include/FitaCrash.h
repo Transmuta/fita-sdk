@@ -1,6 +1,6 @@
 // What the Fita SDK does in C: what has to run inside a signal (the crash), without allocating memory or calling
 // what is not safe there, and what only Apple exposes in C (the loaded images, the main thread's stack, the
-// debugger and the time the process started).
+// debugger, and the time the process started and how the app opened).
 //
 // The crash record is text, one line per field, written to a file opened beforehand, and read on the app's next
 // launch:
@@ -40,6 +40,28 @@ int fita_debugger_attached(void);
 
 /// The time the process started, in seconds since 1970, or 0 if there is no way to know.
 double fita_process_start(void);
+
+/// Milliseconds of a clock that never goes back, and that counts while the device sleeps.
+double fita_ticks(void);
+
+/// Milliseconds of processor the current thread has used.
+double fita_thread_ms(void);
+
+/// How the process was born and what has happened to the app since, heard from before `main`. The times are in
+/// `fita_ticks`; -1, it has not happened, or cannot be known (outside iOS, everything).
+typedef struct {
+    /// iOS started the process ahead of time (`ActivePrewarm`, which it takes out of the environment in the launch).
+    int prewarmed;
+    double born;
+    /// The end of the launch.
+    double launched;
+    /// The first time in the foreground.
+    double foreground;
+    int in_background;
+} fita_launch;
+
+/// Read from the main thread, where UIKit says these things.
+void fita_launch_read(fita_launch *out);
 
 /// A loaded image (the app, the frameworks), for the stack to be translated later.
 typedef struct {

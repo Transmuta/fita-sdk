@@ -27,6 +27,6 @@ enum Ids {
 
     /// A new `traceparent`, with the device's mark.
     static func traceparent() -> String {
-        "00-\(hex(16))-\(deviceMark)\(hex(4))-01"
+        SpanIds().traceparent
     }
 }
