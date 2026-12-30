@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "What a driver writes in a text, and never leaves the app: the password in a connection address, the values of the row a database quotes in the message of its error, and the values the app wrote by hand in a statement, both the one a library repeats in an error (`statements`) and the one in a span (`queries`). The app repeats that text in its own errors and in its logs, so it is looked for in every text the redaction reads (messages, fields, names, breadcrumbs), before anything else in it, and no option lets it through, `patterns: false` included. The value becomes [redacted], and what says where it broke stays: the user and the host, the constraint, the table, the columns. An SDK that takes more out of its driver's own error (the whole DETAIL line, the SQL) goes on doing it: these cases are for a text that reaches the redaction as it is here. Every search is linear and case-sensitive, except the statement's. A language may hide more, for the libraries of its own world (Hibernate, H2, EF Core), and says so in its own tests: the cases here must still give exactly the same result. A text the app raises itself (`raise exception`, `redis.error_reply`, a MongoDB `$where`) follows no shape and stays.",
+  "about": "What a driver writes in a text, and never leaves the app: the password in a connection address, the values of the row a database quotes in the message of its error, and the values the app wrote by hand in a statement, both the one a library repeats in an error (`statements`) or an ORM logs (`query_logs`) and the one in a span (`queries`). The app repeats that text in its own errors and in its logs, so it is looked for in every text the redaction reads (messages, fields, names, breadcrumbs), before anything else in it but the tokens, and no option lets it through, `patterns: false` included. The value becomes [redacted], and what says where it broke stays: the user and the host, the constraint, the table, the columns. An SDK that takes more out of its driver's own error (the whole DETAIL line, the SQL) goes on doing it: these cases are for a text that reaches the redaction as it is here. Every search is linear and case-sensitive, except the statement's. A language may hide more, for the libraries of its own world (Hibernate, H2, EF Core), and says so in its own tests: the cases here must still give exactly the same result. A text the app raises itself (`raise exception`, `redis.error_reply`, a MongoDB `$where`) follows no shape and stays. A secret goes whole, wherever a statement is (messages, breadcrumbs, an error's message, `where`, a span's query): Bearer, a JWT and the password of an address are hidden before the rule of the statements, which would take a number out of the middle of one, and what is left would no longer look like a token (`Bearer 8S-4932-…`). The value of a field or a parameter with a secret name, with no quotes, goes whole too when the rule of the statements hid a part of it, with or without spaces around the separator; in a span's query the mark is `?`. How it is done is up to each language. A placeholder and a column under a secret name stay.",
   "passwords_about": "After `://`: the user, up to the first of / ? # @ : (a space, a quote \" ' `, < and > end the address). When what follows is a colon, and the user does not start with [ (an IPv6 host), the value goes from the colon to the first @ before the end of the address, and on to any other @ that comes before / ? #. It is not a password when it is empty, or only digits (or nothing) followed by the end of the text or one of / ? # , ; ) ] } a space, a quote, < or >: that is a port. When there is no @ before the end of the address, the password may have spaces in it: it goes up to an @ at most 100 characters further on, on the same line and with no quote, < or > before it.",
   "passwords": [
     {
@@ -89,7 +89,7 @@
       "expected": "open http://shop:x and write"
     }
   ],
-  "rows_about": "The sentences, in this order, with where the value ends; `…` is the value. `The last X of the line` is the last one before a line break, real or written as \\n in a repr, and without one the rest of the text. A quote that opens a value may have backslashes before it (a repr), which stay; those before the one that closes it go with the value. Postgres: `(columns)=(…)`, where the columns start at the last parenthesis with a space before it, at most 1000 characters back and on the same line, up to the first of `) already exists`, `) is not present in`, `) is still referenced`, `) conflicts with`, or else the last ) of the line; `Failing row contains (…`, up to a ) or ). followed by the end, a line break, a quote, \\ or ]; `invalid input syntax for T: \"…` and `invalid input value for T: \"…` (T with at most 300 characters), `malformed array literal: \"…`, `malformed record literal: \"…` and `field value out of range: \"…`, up to the last \" of the line; `value \"…\" is out of range`; ` at or near \"…\"`, up to a \" followed by the end, a space, \\ or one of ) , . : ; ' ] }, unless it is one word of letters and _, or only signs without quotes; `column \"…\" does not exist`, unless it is a name (letters, digits, _ . $ - and spaces). SQLite: `near \"…\": syntax error`, with the same exception as `at or near`; `unrecognized token: \"…`, up to the last \" of the line. MySQL: `Duplicate entry '…' for key`, the last `' for key` of the line, or else the first one after it, or else the rest of the text; `Truncated incorrect T value: '…`, up to the last ' of the line; ` value: '…' for column` or `for function`; ` near '…' at line `. SQL Server: `The duplicate key value is (…).`; `varchar value '…' to data type`; `Truncated value: '…`, up to the last ' of the line. Oracle: `row with column values (…`, up to the last ) of the line. MongoDB: `dup key: {…`, up to the last } of the line. Drizzle: a line break (or \\n written out) and `params: …`, to the end. SQLAlchemy: `[parameters: …`, up to the last ] of the line. Go: `invalid port \"…\" after host` and `invalid URL escape \"…`. After those, in the same order: `invalid value \"…\" for \"` (Postgres, a value that does not fit its format); the Postgres driver of Java: `Bad value for type T : …` (T with at most 300 characters) and `Bad value for type timestamp/date/time: …`, up to the line break, and ` started at position N in SQL …` (N with at most 300 characters), the whole statement, up to `. Expected ` or to the end; Laravel: ` (Connection: C, SQL: …` (C with at most 300 characters) and ` (SQL: …`, the whole statement, because it writes the values there with no quotes, up to the last ) of the text or to the end. Then: Postgres: `role`, `database` and `relation \"…\" does not exist`, with the same exception as `column`; `invalid value for parameter \"P\": \"…` (P with at most 300 characters, as everything that comes between two pieces of a sentence from here on) and ` in tsquery: \"…`, up to the last \" of the line; `time zone \"…\" not recognized`. SQLite: `no such column: \"…\" - should this be`, unless it is a name; `no such column: …` with no quote or backslash at the start, the rest of the line, unless it is only a name (letters, digits, _ . $ - and spaces) up to the end of the line or up to one of \" ' ) ] } , ; : \\ … that has no ASCII letter, digit, _ or character that is not ASCII right after it; `bad JSON path: '…`, up to the last ' of the line. MySQL: `XPATH syntax error: '…` and ` can't be set to the value of '…`, up to the last ' of the line; `Unknown column '…' in '` and `Unknown database '…` (the last ' of the line), unless it is a name. MongoDB: `Failed to parse T '…' in $convert`; `Error parsing date string '…'; `; `unrecognized time zone identifier: \"…`, up to the last \" of the line; ` with non-numeric argument: {…` and `Cannot create field F in element {…`, up to the last } of the line; ` of non-numeric type. {…} has the field `; `unknown operator: …` and `Unknown expression …`, as SQLite's column with no quotes; `no such command: '…`, up to the last ' of the line. Redis: `unknown command '…', with args beginning` and `with args beginning with: '…`, up to the last ' of the line, both also with ` in the place of '; `unknown subcommand '…'. Try `; ` for CONFIG SET - '…`, up to the last ' of the line; `Error in ACL SETUSER modifier '…': `; `user_script:N near '…`, up to the last ' of the line; and redis-py's `Command # N (…) of pipeline caused error`. Prisma: \"` invocation\", at most 2000 characters, { and a line break: from there to the first blank line (two line breaks, real or written out as the first one is), or to the end. Before all of them, the statements (`statements_about`). Last, Postgres's lines: after a line break, or \\n written out, DETAIL, CONTEXT, QUERY or STATEMENT (also DETALHE, DETALLE, CONTEXTO, CONSULTA, COMANDO, SENTENCIA) with a colon and two spaces, or LINE n (LINHA, LINEA, LÍNEA) with a colon and one space: the rest is hidden up to a line that starts with another label in capitals, [, (, an indented `at ` or `... `, or `Caused by: `. A line whose value one of the sentences already hid (`)=([redacted]` or `contains ([redacted]`) stays.",
+  "rows_about": "The sentences, in this order, with where the value ends; `…` is the value. `The last X of the line` is the last one before a line break, real or written as \\n in a repr, and without one the rest of the text. A quote that opens a value may have backslashes before it (a repr), which stay; those before the one that closes it go with the value. Postgres: `(columns)=(…)`, where the columns start at the last parenthesis with a space before it, at most 1000 characters back and on the same line, up to the first of `) already exists`, `) is not present in`, `) is still referenced`, `) conflicts with`, or else the last ) of the line; `Failing row contains (…`, up to a ) or ). followed by the end, a line break, a quote, \\ or ]; `invalid input syntax for T: \"…` and `invalid input value for T: \"…` (T with at most 300 characters), `malformed array literal: \"…`, `malformed record literal: \"…` and `field value out of range: \"…`, up to the last \" of the line; `value \"…\" is out of range`; ` at or near \"…\"`, up to a \" followed by the end, a space, \\ or one of ) , . : ; ' ] }, unless it is one word of letters and _, or only signs without quotes; `column \"…\" does not exist`, unless it is a name (letters, digits, _ . $ - and spaces). SQLite: `near \"…\": syntax error`, with the same exception as `at or near`; `unrecognized token: \"…`, up to the last \" of the line. MySQL: `Duplicate entry '…' for key`, the last `' for key` of the line, or else the first one after it, or else the rest of the text; `Truncated incorrect T value: '…`, up to the last ' of the line; ` value: '…' for column` or `for function`; ` near '…' at line `. SQL Server: `The duplicate key value is (…).`; `varchar value '…' to data type`; `Truncated value: '…`, up to the last ' of the line. Oracle: `row with column values (…`, up to the last ) of the line. MongoDB: `dup key: {…`, up to the last } of the line. Drizzle: a line break (or \\n written out) and `params: …`, to the end. SQLAlchemy: `[parameters: …`, up to the last ] of the line, which only a real line break ends here: a \\n written out is the value's. Go: `invalid port \"…\" after host` and `invalid URL escape \"…`. After those, in the same order: `invalid value \"…\" for \"` (Postgres, a value that does not fit its format); the Postgres driver of Java: `Bad value for type T : …` (T with at most 300 characters) and `Bad value for type timestamp/date/time: …`, up to the line break, and ` started at position N in SQL …` (N with at most 300 characters), the whole statement, up to `. Expected ` or to the end; Laravel: ` (Connection: C, SQL: …` (C with at most 300 characters) and ` (SQL: …`, the whole statement, because it writes the values there with no quotes, up to the last ) of the text or to the end. Then: Postgres: `role`, `database` and `relation \"…\" does not exist`, with the same exception as `column`; `invalid value for parameter \"P\": \"…` (P with at most 300 characters, as everything that comes between two pieces of a sentence from here on) and ` in tsquery: \"…`, up to the last \" of the line; `time zone \"…\" not recognized`. SQLite: `no such column: \"…\" - should this be`, unless it is a name; `no such column: …` with no quote or backslash at the start, the rest of the line, unless it is only a name (letters, digits, _ . $ - and spaces) up to the end of the line or up to one of \" ' ) ] } , ; : \\ … that has no ASCII letter, digit, _ or character that is not ASCII right after it; `bad JSON path: '…`, up to the last ' of the line. MySQL: `XPATH syntax error: '…` and ` can't be set to the value of '…`, up to the last ' of the line; `Unknown column '…' in '` and `Unknown database '…` (the last ' of the line), unless it is a name. MongoDB: `Failed to parse T '…' in $convert`; `Error parsing date string '…'; `; `unrecognized time zone identifier: \"…`, up to the last \" of the line; ` with non-numeric argument: {…` and `Cannot create field F in element {…`, up to the last } of the line; ` of non-numeric type. {…} has the field `; `unknown operator: …` and `Unknown expression …`, as SQLite's column with no quotes; `no such command: '…`, up to the last ' of the line. Redis: `unknown command '…', with args beginning` and `with args beginning with: '…`, up to the last ' of the line, both also with ` in the place of '; `unknown subcommand '…'. Try `; ` for CONFIG SET - '…`, up to the last ' of the line; `Error in ACL SETUSER modifier '…': `; `user_script:N near '…`, up to the last ' of the line; and redis-py's `Command # N (…) of pipeline caused error`. Then: MySQL: ` value is out of range in '…`, up to the last ' of the line. Postgres's own words about a JSON: `Token \"…\" is invalid`; `Expected X, but found \"…`, where X is one of end of input, array element or \"]\", \",\" or \"]\", \":\", JSON value, string, string or \"}\", \",\" or \"}\", up to the last \" of the line; `JSON data, line N: …`, up to the line break. asyncpg: `invalid input for query argument $N: …`, up to the last ` does not appear to be an IPv4 or IPv6 ` of the line, whose reason repeats the value, or else the last ` (`, where only a real line break ends the line, and `invalid UUID '…` (or \"), up to the last quote of the line. pgx: `unable to encode …`, up to the last ` into binary format for ` or ` into text format for ` of the line, and nothing without one of them. SQLite: `near \"…\"`, up to a \" that ends as in `at or near`, when it has a ' in it. MongoDB: `error processing query: `, at most 2000 characters, and `Tree: …`, up to a line break and `Sort: `, or ` planner returned error`; before every sentence, `failingDocumentId`, `consideredValue` and `consideredValues` followed (maybe after the quote that closes the name) by :, = or =>: the value goes as an object's does in redact.json. Then the parameters of `query_logs_about`. Prisma: \"` invocation\", at most 2000 characters, { and a line break: from there to the first blank line (two line breaks, real or written out as the first one is), or to the end. Before all of them, the statements (`statements_about`). Last, Postgres's lines: after a line break, or \\n written out, DETAIL, CONTEXT, QUERY or STATEMENT (also DETALHE, DETALLE, CONTEXTO, CONSULTA, COMANDO, SENTENCIA) with a colon and two spaces, or LINE n (LINHA, LINEA, LÍNEA) with a colon and one space: the rest is hidden up to a line that starts with another label in capitals, [, (, an indented `at ` or `... `, or `Caused by: `. A line whose value one of the sentences already hid (`)=([redacted]` or `contains ([redacted]`) stays. After the logs of `query_logs_about` and before every sentence, Python's words alone, where the value comes first: before ` does not appear to be an IPv4 or IPv6 `, the digits right before it, or else the value between the quote right before it and the first quote like it, on the same line and after the sentence before, that has the start of the line, or a character that is not an ASCII letter, a digit or _, before it (a b between the two is allowed). A line with `invalid input for query argument $` before it is asyncpg's, and is left for its own sentence. What comes first in the text is read first, because whoever fills in a form chooses the value: what says that a query starts (`statements_about`, `query_logs_about`), when it comes after the start of a sentence and not after a query that is already read, may be in the value of that sentence. So the queries before it are hidden, then the sentences that start before it, and only then the rest, in the order above. This is done once: a third one, in a text with a sentence, a query and another sentence, is not told apart.",
   "rows": [
     {
       "name": "Postgres, a unique key",
@@ -525,9 +525,159 @@
       "name": "Prisma, with no object",
       "input": "\nInvalid `prisma.a.create()` invocation:\n\n\nUnique constraint failed on the fields: (`email`)",
       "expected": "\nInvalid `prisma.a.create()` invocation:\n\n\nUnique constraint failed on the fields: (`email`)"
+    },
+    {
+      "name": "MySQL, a number that does not fit",
+      "input": "BIGINT UNSIGNED value is out of range in '(`shop`.`t`.`a` - 700123)'",
+      "expected": "BIGINT UNSIGNED value is out of range in '[redacted]'"
+    },
+    {
+      "name": "Postgres, a JSON token without its label",
+      "input": "Token \"ana\" is invalid.",
+      "expected": "Token \"[redacted]\" is invalid."
+    },
+    {
+      "name": "Postgres, what a JSON expected",
+      "input": "Expected end of input, but found \"ana\".\nJSON data, line 1: {\"a\":1} ana",
+      "expected": "Expected end of input, but found \"[redacted]\".\nJSON data, line 1: [redacted]"
+    },
+    {
+      "name": "Postgres, a JSON that expected a comma",
+      "input": "Expected \",\" or \"}\", but found \"\"ana\"\".",
+      "expected": "Expected \",\" or \"}\", but found \"[redacted]\"."
+    },
+    {
+      "name": "asyncpg, a parameter of the wrong type",
+      "input": "invalid input for query argument $1: 'ana (x)' ('str' object cannot be interpreted as an integer)",
+      "expected": "invalid input for query argument $1: [redacted] ('str' object cannot be interpreted as an integer)"
+    },
+    {
+      "name": "asyncpg, a UUID",
+      "input": "invalid UUID 'ana@example.com': length must be between 32..36 characters, got 15",
+      "expected": "invalid UUID '[redacted]': length must be between 32..36 characters, got 15"
+    },
+    {
+      "name": "SQLite, a piece of the statement and nothing after it",
+      "input": "near \"selct 'ana'\"",
+      "expected": "near \"[redacted]\""
+    },
+    {
+      "name": "MongoDB, a document that does not pass the validation",
+      "input": "Document failed validation {\"failingDocumentId\":{\"$oid\":\"66f0\"},\"details\":{\"consideredValue\":\"ana\",\"reason\":\"type did not match\",\"consideredValues\":[\"a\",\"b\"]}}",
+      "expected": "Document failed validation {\"failingDocumentId\":[redacted],\"details\":{\"consideredValue\":[redacted],\"reason\":\"type did not match\",\"consideredValues\":[redacted]}}"
+    },
+    {
+      "name": "MongoDB, the same in an inspect",
+      "input": "{ failingDocumentId: 700123, details: { consideredValue: 'ana', reason: 'x' } }",
+      "expected": "{ failingDocumentId: [redacted], details: { consideredValue: [redacted], reason: 'x' } }"
+    },
+    {
+      "name": "MongoDB, a query it could not plan",
+      "input": "error processing query: ns=shop.usersTree: email $eq \"ana\"\nSort: {}\nProj: {}\n planner returned error :: caused by :: no index",
+      "expected": "error processing query: ns=shop.usersTree: [redacted]\nSort: {}\nProj: {}\n planner returned error :: caused by :: no index"
+    },
+    {
+      "name": "a word of the app that looks like these",
+      "input": "Token refresh is invalid. Expected string, received number. near \"checkout\"",
+      "expected": "Token refresh is invalid. Expected string, received number. near \"checkout\""
+    },
+    {
+      "name": "SQLAlchemy, a parameter with a bracket and a written line break",
+      "input": "UNIQUE constraint failed: t.e\n[SQL: insert into t values (?, ?)]\n[parameters: ('a [b]\\nana@example.com', 41)]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)",
+      "expected": "UNIQUE constraint failed: t.e\n[SQL: insert into t values (?, ?)]\n[parameters: [redacted]]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)"
+    },
+    {
+      "name": "asyncpg, a reason that repeats the value",
+      "input": "invalid input for query argument $1: 'ana' ('ana' does not appear to be an IPv4 or IPv6 interface)",
+      "expected": "invalid input for query argument $1: [redacted] does not appear to be an IPv4 or IPv6 interface)"
+    },
+    {
+      "name": "asyncpg, a value with a parenthesis and a written line break",
+      "input": "invalid input for query argument $2: 'a (b\\nana' (an integer is required (got type str))",
+      "expected": "invalid input for query argument $2: [redacted] (got type str))"
+    },
+    {
+      "name": "pgx, a value it cannot encode",
+      "input": "failed to encode args[0]: unable to encode \"ana\" into binary format for int4 (OID 23): cannot find encode plan",
+      "expected": "failed to encode args[0]: unable to encode [redacted] into binary format for int4 (OID 23): cannot find encode plan"
+    },
+    {
+      "name": "pgx, a value with the sentence in it",
+      "input": "failed to encode args[1]: unable to encode \"a into text format for b\" into text format for int4 (OID 23): cannot find encode plan",
+      "expected": "failed to encode args[1]: unable to encode [redacted] into text format for int4 (OID 23): cannot find encode plan"
+    },
+    {
+      "name": "pgx, a value of Go with no quotes",
+      "input": "unable to encode 41771 into text format for bool (OID 16): cannot find encode plan",
+      "expected": "unable to encode [redacted] into text format for bool (OID 16): cannot find encode plan"
+    },
+    {
+      "name": "Python's address, alone",
+      "input": "'ana' does not appear to be an IPv4 or IPv6 interface",
+      "expected": "'[redacted]' does not appear to be an IPv4 or IPv6 interface"
+    },
+    {
+      "name": "Python's address, with a quote in the value",
+      "input": "ValueError: \"o'ana 'b\" does not appear to be an IPv4 or IPv6 network",
+      "expected": "ValueError: \"[redacted]\" does not appear to be an IPv4 or IPv6 network"
+    },
+    {
+      "name": "Python's address, a number",
+      "input": "41771 does not appear to be an IPv4 or IPv6 address",
+      "expected": "[redacted] does not appear to be an IPv4 or IPv6 address"
+    },
+    {
+      "name": "stays: what an app encodes",
+      "input": "unable to encode the video into mp4 format for \"web\"",
+      "expected": "unable to encode the video into mp4 format for \"web\""
+    },
+    {
+      "name": "stays: an app's sentence about an address",
+      "input": "the host does not appear to be an IPv4 or IPv6 address",
+      "expected": "the host does not appear to be an IPv4 or IPv6 address"
+    },
+    {
+      "name": "an unusual space after the quote that closes",
+      "input": "no at or near \"ana x\"{\"token\":\"a\"}",
+      "expected": "no at or near \"[redacted]\"{\"token\":\"[redacted]\"}"
+    },
+    {
+      "name": "asyncpg, a value with a lead in it",
+      "input": "invalid input for query argument $1: 'ana Executing (default): select bia' (an integer is required (got type str))",
+      "expected": "invalid input for query argument $1: [redacted]"
+    },
+    {
+      "name": "MySQL, a value with GORM's lead in it",
+      "input": "Incorrect integer value: 'ana [0.1ms] [rows:1] bia' for column 'a' at row 1",
+      "expected": "Incorrect integer value: '[redacted]'[redacted]' at row [redacted]"
+    },
+    {
+      "name": "Postgres, a value with Django's lead in it",
+      "input": "Key (email)=(ana (0.001) select 'x) already exists.",
+      "expected": "Key (email)=([redacted]"
+    },
+    {
+      "name": "Postgres, a value with SQLAlchemy's mark in it",
+      "input": "Key (email)=(ana [SQL: select 'x) already exists.",
+      "expected": "Key (email)=([redacted]"
+    },
+    {
+      "name": "a statement, and then a value with a lead in it",
+      "input": "insert into \"users\" (\"a\") values ($1) - Unknown column 'ana [0.1ms] [rows:1] bia@example.com' in 'where clause'",
+      "expected": "insert into \"[redacted]\" (\"[redacted]\") values ($1) - Unknown column '[redacted]'[redacted]'"
+    },
+    {
+      "name": "a sentence, and then the log of a query",
+      "input": "Key (email)=(ana) already exists.\n(0.001) SELECT 1 FROM t WHERE a = %s; args=('bia',); alias=default",
+      "expected": "Key (email)=([redacted]) already exists.\n(0.001) SELECT [redacted] FROM t WHERE a = %s; args=([redacted]); alias=default"
+    },
+    {
+      "name": "pgx, a value with the start of the parameters in it",
+      "input": "unable to encode \"ana-- params: [@bia\" into binary format for int4 (OID 23): x\nsyntax error at end of input",
+      "expected": "unable to encode [redacted] into binary format for int4 (OID 23): x\nsyntax error at end of input"
     }
   ],
-  "statements_about": "The statement a library repeats in its error, or a log beside it, with the values the app wrote in it by hand. The statement stays and its values become [redacted]: they are looked for only inside it, in this order. (1) From `[SQL: ` (SQLAlchemy) to the first ] followed by a line break; from `Failed query: ` (Drizzle) to a line break and `params: `; from `### SQL: ` (MyBatis) to a line break and `###`; from the line break after a colon (Ruby's sqlite3), when a statement starts there or when `\": syntax error` is before the colon, to the end. Each one goes to the end of the text when its end is not there, and is looked for again after it. (2) Before a dash (knex, `statement - message`), wherever the statement starts. The text is read in pieces, each one up to a line break, 1 to 20 spaces and `at ` (the stack), or to the end. In each piece the end of the statement is the last ` - `, and without one there is nothing to do. The statement starts at the first place before that dash where a statement starts, when no ASCII letter, digit, _ or character that is not ASCII comes right before it (the n, r or t of a \\n, \\r or \\t written out may). When the database says it did not understand it (a ` - ` of the piece followed, on the same line, by at most 250 characters without quotes and ` near ` with a quote, as in `near \"x\": syntax error`, `syntax error at or near \"x\"` and MySQL's `to use near 'x …'`), the first word of a statement is enough, and so is the word after that quote (letters and _), the first time it is in the piece as a whole word: the statement starts at the earliest of them. What comes after the dash is the driver's message, and stays for the sentences of `rows`. (3) Between brackets (Spring, jOOQ, Hibernate): after `SQL [`, unless `executing ` is before it, after `SQL grammar [`, and after `] [` when a statement starts there, up to the ] that closes it, counting the ones that open inside and outside a value. A statement starts, in any case and after at most 20 spaces, with more than its first word, because an app also writes `select a plan - then pay`. T is a table: up to 300 pieces, each one a character that is not a space, a double quote, ` , ( or [, or up to 100 characters between double quotes, ` or [ ] on the same line. A space is a real one or \\n, \\r or \\t written out, 1 to 20 of them, and at most 20 before a sign. The shapes: `insert` (with at most three words after it) or `replace`, `into T` and then ( or one of as, values, select, with, default, set, overriding; `merge into T` (and an alias) `using`; `update`, at most 300 characters on the same line, `set`, up to 300 characters that are neither a space nor =, and =; `delete from T` (and an alias) and one of where, using, order, limit, returning; `with` (and recursive) `T`, maybe columns between parentheses, `as`, maybe materialized or not materialized, and (; `call` and a name (letters, digits, _ and dots) right before (; `create` or `alter`, `user` or `role` and, at most 300 characters further on in the same line, password or identified. `select` needs one of two things. Either what follows it is a quote or $ (maybe after a backslash); a ( followed by a quote, a digit, ( or select; a number followed by a comma, ), ::, `as`, or one of - + * / % between spaces and then a quote or a digit; or a word (letters, digits, _ and dots) followed by one of , ( = < > | != :: or by one of + * / % ~ between spaces. Or, before the end of the statement, there is a `from` followed by a letter, _, a character that is not ASCII, a double quote, `, [, ( or a backslash. The end of a line is a real one or \\n written out. The values: between single quotes, up to the quote that closes, where '' and \\' are part of the value, and so is a quote right before an ASCII letter, a digit, _ or any character that is not ASCII ('O'Brien', which nobody escaped); between double quotes, up to the next one (or the next \\\" when the first has a backslash before it), unless it is a name (letters, digits, _ . $ - and spaces, at most 300 characters), which MySQL would take for a text and nobody can tell; between $$ or $tag$, with the marks; and a number, by the same rule as in `queries`, #7 included, where the sign and the # stay. The digits of a word, of a placeholder ($1, ?1, :1, @p1) and of what follows a \\n written out are not numbers. An empty value stays. A value that starts inside the statement goes to its own end, even past the statement's. A quote that never closes and has no letter, digit, _ or character that is not ASCII after it opens no value (the end of an inspect). Any other goes to the end of the text; before a dash, to that dash; between brackets, to the last `]; `, or else the last ], so that what the database said stays, unless the text was cut or that bracket is the one of a [redacted]. The same goes for a $tag$ that never closes.",
+  "statements_about": "The statement a library repeats in its error, or a log beside it, with the values the app wrote in it by hand. The statement stays and its values become [redacted]: they are looked for only inside it, in this order. (1) From `[SQL: ` (SQLAlchemy) to the first ] followed by a line break; from `Failed query: ` (Drizzle) to a line break and `params: `; from `### SQL: ` (MyBatis) to a line break and `###`; from the line break after a colon (Ruby's sqlite3), when a statement starts there or when `\": syntax error` is before the colon, to the end. Each one goes to the end of the text when its end is not there, and is looked for again after it. (2) Before a dash (knex, `statement - message`), wherever the statement starts. The text is read in pieces, each one up to a line break, 1 to 20 spaces and `at ` (the stack), or to the end. In each piece the end of the statement is the last ` - `, and without one there is nothing to do. The statement starts at the first place before that dash where a statement starts, when no ASCII letter, digit, _ or character that is not ASCII comes right before it (the n, r or t of a \\n, \\r or \\t written out may). When the database says it did not understand it (a ` - ` of the piece followed, on the same line, by at most 250 characters without quotes and ` near ` with a quote, as in `near \"x\": syntax error`, `syntax error at or near \"x\"` and MySQL's `to use near 'x …'`), the first word of a statement is enough, and so is the word after that quote (letters and _), the first time it is in the piece as a whole word: the statement starts at the earliest of them. What comes after the dash is the driver's message, and stays for the sentences of `rows`. The same goes for a colon in the place of the dash (Go, `statement: Error 1062 (23000): …`), when what comes after it is `Error NNNN: ` or `Error NNNN (SSSSS): `, `ERROR: `, `ERROR NNNN `, `pq: `, `SQLSTATE[`, `SQL logic error`, `near \"`, `no such table: `, `no such column: ` or UNIQUE, NOT NULL, CHECK or FOREIGN KEY and ` constraint failed`: the statement ends at the last such colon, or at the last dash when no such colon comes after its start. Which of the two ends it is not certain when it has both, and a reading of `readings_about` takes the later one. (3) Between brackets (Spring, jOOQ, Hibernate): after `SQL [`, unless `executing ` is before it, after `SQL grammar [`, and after `] [` when a statement starts there, up to the ] that closes it, counting the ones that open inside and outside a value. A statement starts, in any case and after at most 20 spaces, with more than its first word, because an app also writes `select a plan - then pay`. T is a table: up to 300 pieces, each one a character that is not a space, a double quote, ` , ( or [, or up to 100 characters between double quotes, ` or [ ] on the same line. A space is a real one or \\n, \\r or \\t written out, 1 to 20 of them, and at most 20 before a sign. The shapes: `insert` (with at most three words after it) or `replace` (and maybe low_priority or delayed), `into T` and then ( or one of as, values, select, with, default, set, overriding; `merge into T` (and an alias) `using`; `update`, at most 300 characters on the same line, `set`, up to 300 characters that are neither a space nor =, and =; `delete`, at most three of low_priority, quick and ignore, `from`, maybe only, `T` (and an alias) and one of where, using, order, limit, returning; `with` (and recursive) `T`, maybe columns between parentheses, `as`, maybe materialized or not materialized, and (; `do` and cast, convert, sleep, get_lock, release_lock or json_ and a name, right before (; `call` and a name (letters, digits, _ and dots) right before (; `create` or `alter`, `user` or `role` and, at most 300 characters further on in the same line, password or identified. `select` needs one of two things. Either what follows it is a quote or $ (maybe after a backslash); a ( followed by a quote, a digit, ( or select; a number followed by a comma, ), ::, `as`, or one of - + * / % between spaces and then a quote or a digit; or a word (letters, digits, _ and dots) followed by one of , ( = < > | != :: or by one of + * / % ~ between spaces. Or, before the end of the statement, there is a `from` followed by a letter, _, a character that is not ASCII, a double quote, `, [, ( or a backslash. The end of a line is a real one or \\n written out. The values: between single quotes, up to the quote that closes, where '' and \\' are part of the value, and so is a quote right before an ASCII letter, a digit, _ or any character that is not ASCII ('O'Brien', which nobody escaped), except in `escape '\\'`, below; between double quotes, up to the next one (or the next \\\" when the first has a backslash before it), unless it is a name (letters, digits, _ . $ - and spaces, at most 300 characters), except when the text, or its item (`items_about`), says that it is MySQL, or when the name of the statement's first table (after from, into, update, join or table) is between backticks, as GORM writes for SQLite (after update, at most two of `or abort` (fail, ignore, replace, rollback), low_priority, ignore and only may come before that table): there it is a text, with \"\" and \\\" in it, and always goes; between $$ or $tag$, with the marks; and a number, by the same rule as in `queries`, #7 included, where the sign and the # stay. The digits of a word, of a placeholder ($1, ?1, :1, @p1) and of what follows a \\n written out are not numbers. An empty value stays. A value that starts inside the statement goes to its own end, even past the statement's. A quote that never closes and has no letter, digit, _ or character that is not ASCII after it opens no value (the end of an inspect). Any other goes to the end of the text; before a dash, to that dash; between brackets, to the last `]; `, or else the last ], so that what the database said stays, unless the text was cut or that bracket is the one of a [redacted]. The same goes for a $tag$ that never closes. Right after the word escape (ignoring case, with no letter, digit, _ or $ before it, and at most 20 spaces after), a value that is only a backslash is whole: the quote after it closes it, unless another quote follows. Here and in every rule of this file, a character that is not ASCII is part of a word only when it is not one of the spaces of redact.json's `v2.spaces`: those end a word, as a plain space does. A quote written with backslashes, in a JSON, closes at the next one with exactly as many before it. Every space in the rules of this file is one of those, or a line break. What one rule hid, another never brings back: when two of them cover the same piece, it is hidden once, from the first start to the last end.",
   "statements": [
     {
       "name": "Spring",
@@ -778,9 +928,1574 @@
       "name": "an app's own text: a misspelt word with no syntax error",
       "input": "selec 'ana', 7 - try again",
       "expected": "selec 'ana', 7 - try again"
+    },
+    {
+      "name": "Go, with a colon before the error",
+      "input": "insert into t values ('ana', 5): Error 1062 (23000): Duplicate entry 'ana' for key 't.x'",
+      "expected": "insert into t values ('[redacted]', [redacted]): Error 1062 (23000): Duplicate entry '[redacted]' for key 't.x'"
+    },
+    {
+      "name": "Go, Postgres",
+      "input": "create it: select 'ana' from t where a = 5: ERROR: relation \"t\" does not exist (SQLSTATE 42P01)",
+      "expected": "create it: select '[redacted]' from t where a = [redacted]: ERROR: relation \"t\" does not exist (SQLSTATE 42P01)"
+    },
+    {
+      "name": "a cast of MySQL alone",
+      "input": "do cast('ana' as json)",
+      "expected": "do cast('[redacted]' as json)"
+    },
+    {
+      "name": "MySQL, double quotes are a text",
+      "input": "select `id` from `t` where a = \"ana\" and b = \"bia \"\"x\"\"\" - Unknown column 'z' in 'where clause'",
+      "expected": "select `id` from `t` where a = \"[redacted]\" and b = \"[redacted]\" - Unknown column 'z' in 'where clause'"
+    },
+    {
+      "name": "MySQL, its number and its state",
+      "input": "select x from t where a = \"ana\": Error 1054 (42S22): Unknown column 'x' in 'field list'",
+      "expected": "select x from t where a = \"[redacted]\": Error 1054 (42S22): Unknown column 'x' in 'field list'"
+    },
+    {
+      "name": "MySQL, PDO's state",
+      "input": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'x' in 'where clause'\n[SQL: select x from t where a = \"ana\"]",
+      "expected": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'x' in 'where clause'\n[SQL: select x from t where a = \"[redacted]\"]"
+    },
+    {
+      "name": "not MySQL, double quotes are a name",
+      "input": "select \"id\" from t where a = 'ana' - relation \"t\" does not exist",
+      "expected": "select \"id\" from t where a = '[redacted]' - relation \"t\" does not exist"
+    },
+    {
+      "name": "a dash and an error inside the values",
+      "input": "insert into t values ('ana - bia', 'x: ERROR: y', 5)",
+      "expected": "insert into t values ('[redacted]', '[redacted]', [redacted])"
+    },
+    {
+      "name": "the backslash of an escape",
+      "input": "[SQL: select a from t where e like '%ana%' escape '\\' and b = 'bia' limit 5]\n",
+      "expected": "[SQL: select a from t where e like '[redacted]' escape '[redacted]' and b = '[redacted]' limit [redacted]]\n"
+    },
+    {
+      "name": "MySQL, a number of the server that does not start with 1",
+      "input": "select x from t where a = \"ana\" - SQLSTATE[HY000]: General error: 3819 Check constraint 'c' is violated.",
+      "expected": "select x from t where a = \"[redacted]\" - SQLSTATE[HY000]: General error: 3819 Check constraint 'c' is violated."
+    },
+    {
+      "name": "MariaDB, a number of the server that does not start with 1",
+      "input": "select x from t where a = \"ana\" - SQLSTATE[23000]: Integrity constraint violation: 4025 CONSTRAINT `c` failed for `d`.`t`",
+      "expected": "select x from t where a = \"[redacted]\" - SQLSTATE[23000]: Integrity constraint violation: 4025 CONSTRAINT `c` failed for `d`.`t`"
+    },
+    {
+      "name": "another database, a number with one digit",
+      "input": "select \"x\" from t where a = 'ana' - SQLSTATE[HY000]: General error: 1 no such table: t",
+      "expected": "select \"x\" from t where a = '[redacted]' - SQLSTATE[HY000]: General error: 1 no such table: t"
+    },
+    {
+      "name": "a table between backticks: the double quotes are a text",
+      "input": "Failed query: update `people` set `name` = \"ana\" where id = 5",
+      "expected": "Failed query: update `people` set `name` = \"[redacted]\" where id = [redacted]"
+    },
+    {
+      "name": "an unusual space before a number",
+      "input": "[SQL: select a from t where b = 41771]\n",
+      "expected": "[SQL: select a from t where b = [redacted]]\n"
+    },
+    {
+      "name": "an unusual space after a value",
+      "input": "[SQL: select 'ana' , b from t where c = 'bia']\n",
+      "expected": "[SQL: select '[redacted]' , b from t where c = '[redacted]']\n"
+    },
+    {
+      "name": "a Bearer token with numbers in it",
+      "input": "select * from t where a = Bearer 8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "select * from t where a = Bearer [redacted] and b = [redacted]"
+    },
+    {
+      "name": "a JWT with numbers in it",
+      "input": "select * from t where a = eyJhbGciOiJIUzI1NiJ9.eyJzdWIi-4932-OiJ1.c2ln-77-bmF0dXJl and b = 1",
+      "expected": "select * from t where a = [redacted] and b = [redacted]"
+    },
+    {
+      "name": "a Bearer token after the colour of a terminal",
+      "input": "select * from t where a = Bearer \u001b[32m8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "select * from t where a = Bearer [redacted] and b = [redacted]"
+    },
+    {
+      "name": "a Bearer token, with the colour before the space",
+      "input": "select * from t where a = Bearer\u001b[0m 8Sabcd-4932-joRpTiLi and b = 1",
+      "expected": "select * from t where a = Bearer [redacted] and b = [redacted]"
+    },
+    {
+      "name": "a secret field, with a colon and a space",
+      "input": "select * from t where api_key: 8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "select * from t where api_key: [redacted] and b = [redacted]"
+    },
+    {
+      "name": "a secret field, with spaces around the equals sign",
+      "input": "select * from t where token = 8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "select * from t where token = [redacted] and b = [redacted]"
+    },
+    {
+      "name": "a secret field of an object",
+      "input": "insert into t (a) values ({token: 8S-4932-joRpTiLi})",
+      "expected": "insert into t (a) values ({token: [redacted]})"
+    },
+    {
+      "name": "a secret field between brackets, as PHP writes it",
+      "input": "select * from t where a = [token] => 8S-4932-joRpTiLi",
+      "expected": "select * from t where a = [token] => [redacted]"
+    },
+    {
+      "name": "a secret parameter, and the value after it",
+      "input": "insert into t (a, b) values (token=8S-4932-joRpTiLi, 7)",
+      "expected": "insert into t (a, b) values (token=[redacted], [redacted])"
+    },
+    {
+      "name": "the colour of a terminal before the word Bearer",
+      "input": "select * from t where a = \u001b[0mBearer 8S-4932-joRpTiLi and b = 1",
+      "expected": "select * from t where a = Bearer [redacted] and b = [redacted]"
+    },
+    {
+      "name": "the colour of a terminal before a JWT",
+      "input": "select * from t where a = \u001b[0meyJhbGciOiJIUzI1NiJ9.eyJzdWIi-4932-OiJ1.c2ln-77-bmF0dXJl and b = 1",
+      "expected": "select * from t where a = [redacted] and b = [redacted]"
+    },
+    {
+      "name": "a secret field right after a bracket",
+      "input": "insert into t (a) values (secret=ab0XhQiS-3090-R22X)",
+      "expected": "insert into t (a) values (secret=[redacted])"
+    },
+    {
+      "name": "stays: a placeholder and a column under a secret name",
+      "input": "select * from t where token = ? and api_key = t1.token2",
+      "expected": "select * from t where token = ? and api_key = t1.token2"
+    },
+    {
+      "name": "knex, MySQL's words before the table",
+      "input": "delete quick from people where name = 'ana' - Lock wait timeout exceeded",
+      "expected": "delete quick from people where name = '[redacted]' - Lock wait timeout exceeded"
+    },
+    {
+      "name": "SQLAlchemy, replace with a word before into",
+      "input": "(1205, 'Lock wait timeout exceeded')\n[SQL: REPLACE LOW_PRIORITY INTO people (name) VALUES ('ana')]\n",
+      "expected": "(1205, 'Lock wait timeout exceeded')\n[SQL: REPLACE LOW_PRIORITY INTO people (name) VALUES ('[redacted]')]\n"
+    },
+    {
+      "name": "Go, replace with a word before into",
+      "input": "REPLACE DELAYED INTO people (name) VALUES ('ana'): Error 1062 (23000): Duplicate",
+      "expected": "REPLACE DELAYED INTO people (name) VALUES ('[redacted]'): Error 1062 (23000): Duplicate"
+    },
+    {
+      "name": "an app's own text: update or abort",
+      "input": "update or abort the job 5 - it's 'free'",
+      "expected": "update or abort the job 5 - it's 'free'"
+    },
+    {
+      "name": "knex, a database's error inside a value, and more after it",
+      "input": "save insert into people (note, name) values ('x: ERROR: y', 'ana') - boom",
+      "expected": "save insert into people (note, name) values ('[redacted]', '[redacted]') - boom"
+    },
+    {
+      "name": "two statements, a line break between them",
+      "input": "insert into people (name, age) values ('ana', 41)\nreplace low_priority into people (name) values ('bia')",
+      "expected": "insert into people (name, age) values ('[redacted]', [redacted])\nreplace low_priority into people (name) values ('[redacted]')"
+    },
+    {
+      "name": "two statements, a colon between them",
+      "input": "save: insert into people (name, age) values ('ana', 41): replace low_priority into people (name) values ('bia')",
+      "expected": "save: insert into people (name, age) values ('[redacted]', [redacted]): replace low_priority into people (name) values ('[redacted]')"
+    },
+    {
+      "name": "two statements, a dash between them",
+      "input": "insert into people (name, age) values ('ana', 41) - replace low_priority into people (name) values ('bia')",
+      "expected": "insert into people (name, age) values ('[redacted]', [redacted]) - replace low_priority into people (name) values ('[redacted]')"
+    },
+    {
+      "name": "two statements, a semicolon between them",
+      "input": "insert into people (name, age) values ('ana', 41); update ignore people set name = 'bia' where age = 41",
+      "expected": "insert into people (name, age) values ('[redacted]', [redacted]); update ignore people set name = '[redacted]' where age = [redacted]"
+    },
+    {
+      "name": "two statements, a comma between them",
+      "input": "insert into people (name, age) values ('ana', 41), merge into people p using (select 'bia' as n) s on p.i = s.i when matched then delete",
+      "expected": "insert into people (name, age) values ('[redacted]', [redacted]), merge into people p using (select '[redacted]' as n) s on p.i = s.i when matched then delete"
+    },
+    {
+      "name": "two statements, the second in brackets",
+      "input": "insert into people (name, age) values ('ana', 41) (replace low_priority into people (name) values ('bia'))",
+      "expected": "insert into people (name, age) values ('[redacted]', [redacted]) (replace low_priority into people (name) values ('[redacted]'))"
+    },
+    {
+      "name": "two statements, caused by between them",
+      "input": "insert into people (name, age) values ('ana', 41) caused by update ignore people set name = 'bia' where age = 41",
+      "expected": "insert into people (name, age) values ('[redacted]', [redacted]) caused by update ignore people set name = '[redacted]' where age = [redacted]"
+    },
+    {
+      "name": "two statements, Caused by: in another line",
+      "input": "insert into people (name, age) values ('ana', 41)\nCaused by: replace low_priority into people (name) values ('bia')",
+      "expected": "insert into people (name, age) values ('[redacted]', [redacted])\nCaused by: replace low_priority into people (name) values ('[redacted]')"
+    },
+    {
+      "name": "a statement after a log of MongoDB's, in a list",
+      "input": "[\"Command started find shop {\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"ana\\\"}}\",\"update ignore people set name = 'bia' where age = 41\"]",
+      "expected": "[\"Command started find shop {\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"?\\\"}}\",\"update ignore people set name = '[redacted]' where age = [redacted]\"]"
+    },
+    {
+      "name": "two statements, a loose backslash and a semicolon between them",
+      "input": "delete ignore from people where name = 'ana\\' - duplicate key value; update only people set name = '{bia}' where age = 41 - boom",
+      "expected": "delete ignore from people where name = '[redacted]'[redacted]'[redacted]"
+    },
+    {
+      "name": "two statements, a loose backslash and a line break between them",
+      "input": "delete ignore from people where name = 'ana\\' - duplicate key value\nupdate only people set name = '{bia}' where age = 41: Error 1062 (23000): Duplicate",
+      "expected": "delete ignore from people where name = '[redacted]'[redacted]'[redacted]"
+    },
+    {
+      "name": "two statements, a loose backslash and the second in brackets",
+      "input": "delete ignore from people where name = 'ana\\' - duplicate key value (update people set name = '(bia)' where age = 41)",
+      "expected": "delete ignore from people where name = '[redacted]'[redacted]'[redacted]"
+    },
+    {
+      "name": "two statements, a loose backslash and Caused by:",
+      "input": "delete ignore from people where name = 'ana\\' - duplicate key value\nCaused by: update only people set name = '{bia}' where age = 41 - boom",
+      "expected": "delete ignore from people where name = '[redacted]'[redacted]'[redacted]"
     }
   ],
-  "steps_about": "A log as a step of the trail (breadcrumbs.json), in one line and cut at 300 characters. The value is hidden before that: afterwards, a password would have lost the @ that ends it, and Postgres's lines the break that starts them.",
+  "query_logs_about": "The query an ORM logs in debug: the query stays, and the values written in it and its parameters become [redacted]. It runs on every text, after the statements and before the sentences of `rows`, and `logger`, in a case, is the log's logger. The colours of a terminal (ESC, real or written as \\u001b, \\x1b, \\e or \\033, then [ digits and ; and m) are taken out before anything is compared, and the text goes out without them only when it is one of these logs. What says that a query starts, and nothing else does: Ecto's `QUERY OK` or `QUERY ERROR`, with ` db=` and a digit further on in the line (at most 500 characters), up to the line break, or to a space when select, insert, update, delete or with and a space follow, ignoring case (the rest is in this case); GORM's `[Nms] [rows:N] ` (N may be -), after which what is between double quotes is a text, unless the first table's name is between double quotes; `prisma:query `; `typeorm:query:log ` (error, slow); EF Core's `CommandTimeout='N']` and up to four spaces; knex's `__knexQueryUid: '…', sql: '`, in an inspect or a JSON. What says so only when a statement (`statements_about`) follows, after any comments: Django's `(N.NNN) ` (or when `; alias=` comes after it, whatever the statement, or when `; args=` does and any word a statement starts with is there); Rails's `(Nms)` and up to four spaces; `query: `, `query failed: `, `query is slow: ` and `Query: `; `Hibernate: `, `[Hibernate] `, `Slow query took N milliseconds [`, and Hibernate 5's `SlowQuery: N milliseconds. SQL: '`. For Sequelize's `Executing (default): ` and `Executed (default): ` (or the 36 characters of a transaction in the place of default), any word a statement starts with is enough, and so it is after SQLite's `\": syntax error` and a line break, and after GRDB's `while executing `` ` ``; after `no such function: ` (table, column or module), at most 300 characters and a line break, a statement has to follow. With none of those, a whole statement at the start of the text or of a line, or after one of : ) ] > | and at most four spaces (but not after `[SQL: `, `### SQL: ` or `Failed query: `), and it takes more to be one: `insert` or `replace` (with the words of `statements_about`) `into T`, maybe `as` and a name, columns, and values, select, default, overriding or set; `update`, at most two of `or abort` (fail, ignore, replace, rollback), low_priority, ignore and only, `T` (and an alias), maybe a join with on or using and at most 300 characters of the same line, and `set c =`; `merge into T` (and an alias) `using`, and then ( and select, values or with, or `T` (and an alias), `on` and an = in the next 300 characters of the line; `delete from T`, with the words of `statements_about`, with `using`, or with `where` and one of = < > in( like between is null in the next 300 characters of the line; `with T as (` and select, insert, update, delete or values; MySQL's `do cast(` and the like; and `select … from T` (and an alias) with that `where`, a comma and `(values (`, a join with on or using, `order by`, `group by`, or `limit` or `offset` and a digit or a placeholder. It ends at ` - ` and a word, or at a colon and a database's error, when that is outside its values and is not a subtraction. The query goes to the end, or to where it was called from: a line break, spaces and ↳, or `at `, outside its values. In it, values are hidden as in `statements`, but a number with ms, us, µs, ns or s glued to it is how long it took, and stays. Its parameters: a [ or a { after a space, followed by a quote, a digit, or one of [ { ( < ~ % # -, or nil, null, none, true, false ({ only before a quote), up to the last ] or } of the line, or of the text when a space comes right after it (an inspect in many lines); when the query has a parameter's mark before it (the ones in `items_about`), any [ right after args, bindArgs, arguments, params, parameters or bindings (ignoring case; and maybe :, = or => and up to two spaces on each side), whose values may have no quotes, up to the same place; Django's `; args=(`, up to the last closing one before the last `; alias=` of the line, or of the line itself when what follows that `; alias=` is not one word (no space, quote, bracket, comma or semicolon) that ends it, because Django 3.2 writes no alias and a value may have one; Sequelize's `; ` before a quote (with any backslashes before it, in a JSON), a digit, [, {, -, null, true or false, to the end. What looks like one of these inside a value is not. The same goes for what says that a query starts, because whoever fills in a form chooses that value: what comes first in the text is what counts. When the text starts with a query (with one of `query_loggers`), with parameters alone from its start to its end (the same), or when a whole statement comes before the first of those leads, it is read from there, and a lead further on counts only when it is outside its values. SQLAlchemy writes the parameters in a log of their own: `[generated in …] `, and the same with cached since, insertmanyvalues, no key, caching disabled, raw sql and `dialect X does not support caching`, followed by ( [ or {, up to the last closing one of the line. The parameters that come as a sentence are in `rows`' list, after its last one and before Prisma's: Hibernate's `binding parameter … <- [` (and ` - [`) and `extracted value … -> [` (and ` - [`), to the last ] of the text; EF Core's `[Parameters=[`, up to the last `], CommandType='` of the line, because a value may have one, or else the first one after it, or else to the end of the text, which was cut, unless EF Core hid the values itself (only `@p='?'` and the like, up to a ]); `-- PARAMETERS: [` and `-- params: [`, up to the last ] of the line; knex's `bindings: [` up to the ] before `__knexQueryUid`. When the log's logger is one of `query_loggers` (the same name, or that name and then . or :, ignoring case), the whole message is a query if it starts with any word a statement starts with (also show, set, explain, drop, begin and the like), and a message that is only ( [ or {, or `Row ` before it, is hidden up to the last closing one. A misspelt first word starts a statement too, but only after what comes before a query in the lists above or with one of `query_loggers`: 5 to 7 ASCII letters and a space, one letter missing, added or changed, or two neighbours swapped, from select, insert, update or delete, ignoring case; elect, invert, inset and those four with s, d or r at the end are words of an app, and don't. An object turned into text, a JSON or an inspect: this runs before everything else of this file but the password of an address. Its fields are a name (between quotes or not, with any backslashes before them, the same on both sides), after the start, a space or one of , { ( [, and then : or =>. When a field sql, query, statement or raw has a text where a statement starts, the values written in it go as in `statements`, never past the end of the field, and the fields params, parameters, binds, bind, bindings, args, values, replacements and instance of the same text lose what they have: the whole inside of the quotes or of the [ ] or { }, or the number; the marks around it stay, and what never closes goes to the end. With no statement in any of them, nothing changes; knex's own (`__knexQueryUid`) has its rule above. What is still not certain after all of this is in `readings_about`.",
+  "readings_about": "How `rows`, `statements` and `query_logs` are put together. Where a statement or a value ends is not always certain: a value may have a quote nobody escaped, or a database's error in it, and a text may have many logs, one after the other. So no rule chooses: the text as it came is read many times, each reading on its own, and what any of them hides is hidden (the union of the pieces, one mark for the ones that touch; when a log's colours were taken out, everything is done again, once, on the text without them, and a text that still has one becomes [redacted]). When reading 1 changes nothing and the text has no word a statement starts with, there is nothing else to read. The readings: (1) all the rules, in the order the other `_about` say; with one of `query_loggers`, first as though there were no logger, and then what is left with it, so that knowing the logger never hides less. (2) only the statements an error repeats (`statements_about`). (3) only the ones before a dash or a colon, (2) there, where the end is the later of the last dash and the last such colon. (4) only the sentences of `rows`, without Postgres's lines. (5) only the logs of `query_logs_about` that something before the query or the parameters says, and never a whole statement, nor a query at the start of the text. (6) every whole statement of the text, and not only the first, each one up to the next of: the start of a log of `query_logs_about`, where it was called from, a dash and a word, a colon and a database's error, or the quote that closes the one right before the statement. A whole statement starts here where `query_logs_about` says; and, only when reading 1 changed the text or it has a log of `command_log.json`, also after ; , ( [ */ a quote, a space and a dash, or `caused by` (ignoring case), and at most four spaces. In an app's own text (`job 7 - insert into people (a) values (5)`) nothing changes. (7) as (1), on the text with x in the place of each letter of the first word of these: `merge into`; `update` and or, low_priority, ignore or only, or with a join in the next 300 characters of the line; `delete` and low_priority, quick, ignore or from only; `replace` and low_priority or delayed; `insert`, at most three words, `into T as`: without them, what is after may be read otherwise. (8) as (1), on the text with an x in the place of each character that (4) hides, when it hides any: a value in a sentence may have `params: [` or `bindings: [` in it, which takes the query after it. (9) (1), (2), (3), (6) and (7) again, on the text with an x in the place of each backslash right before a single quote, when there is one: in standard SQL it escapes nothing, and that quote closes the value. A text with a value that looks like a log may lose a little more than the value, then, and reading it a second time may hide more, never less. Logs with nothing between them, or cut in the middle and joined, are not told apart.",
+  "query_loggers": [
+    "django.db.backends",
+    "sqlalchemy.engine",
+    "org.hibernate.SQL",
+    "org.hibernate.SQL_SLOW",
+    "org.hibernate.type",
+    "org.hibernate.orm.jdbc",
+    "Microsoft.EntityFrameworkCore.Database.Command",
+    "ActiveRecord",
+    "ecto",
+    "gorm",
+    "prisma",
+    "typeorm",
+    "sequelize",
+    "knex",
+    "drizzle",
+    "doctrine"
+  ],
+  "query_logs": [
+    {
+      "name": "Rails",
+      "input": "  User Load (0.5ms)  SELECT \"users\".* FROM \"users\" WHERE \"users\".\"email\" = $1 LIMIT $2  [[\"email\", \"ana@example.com\"], [\"LIMIT\", 1]]",
+      "expected": "  User Load (0.5ms)  SELECT \"users\".* FROM \"users\" WHERE \"users\".\"email\" = $1 LIMIT $2  [[redacted]]"
+    },
+    {
+      "name": "Rails, with colours and a comment",
+      "input": "  \u001b[1m\u001b[36mUser Load (0.5ms)\u001b[0m  \u001b[1m\u001b[34mSELECT \"users\".* FROM \"users\" WHERE \"users\".\"email\" = 'ana' /*action='show'*/\u001b[0m  [[\"name\", \"a]b\"]]",
+      "expected": "  User Load (0.5ms)  SELECT \"users\".* FROM \"users\" WHERE \"users\".\"email\" = '[redacted]' /*action='[redacted]'*/  [[redacted]]"
+    },
+    {
+      "name": "Rails, a comment first and where it was called from",
+      "input": "  CACHE User Load (0.0ms)  /*application:Shop*/ SELECT * FROM users WHERE id = 7\n  ↳ app/models/user.rb:12:in 'find'",
+      "expected": "  CACHE User Load (0.0ms)  /*application:Shop*/ SELECT * FROM users WHERE id = [redacted]\n  ↳ app/models/user.rb:12:in 'find'"
+    },
+    {
+      "name": "Rails, a transaction",
+      "input": "  TRANSACTION (0.1ms)  BEGIN",
+      "expected": "  TRANSACTION (0.1ms)  BEGIN"
+    },
+    {
+      "name": "Django",
+      "input": "(0.001) SELECT \"a\".\"id\" FROM \"a\" WHERE \"a\".\"email\" = 'ana'; args=('ana', 41); alias=default",
+      "expected": "(0.001) SELECT \"a\".\"id\" FROM \"a\" WHERE \"a\".\"email\" = '[redacted]'; args=([redacted]); alias=default"
+    },
+    {
+      "name": "Django, what ends it inside the values",
+      "input": "(0.001) INSERT INTO a (x, y) VALUES (%s, '; args=(ana'); args=('b); alias=x',); alias=default",
+      "expected": "(0.001) INSERT INTO a (x, y) VALUES (%s, '[redacted]'); args=([redacted]); alias=default"
+    },
+    {
+      "name": "Django, no parameters",
+      "input": "(0.000) BEGIN; args=None; alias=default",
+      "expected": "(0.000) BEGIN; args=None; alias=default"
+    },
+    {
+      "name": "SQLAlchemy, a new statement",
+      "input": "[generated in 0.00012s] ('ana', 41)",
+      "expected": "[generated in 0.00012s] ([redacted])"
+    },
+    {
+      "name": "SQLAlchemy, a cached one",
+      "input": "[cached since 12.3s ago] {'email': 'ana)'}",
+      "expected": "[cached since 12.3s ago] {[redacted]}"
+    },
+    {
+      "name": "SQLAlchemy, many",
+      "input": "[dialect sqlite+pysqlite does not support caching 0.00012s] [('ana', 1), ('bia', 2)]",
+      "expected": "[dialect sqlite+pysqlite does not support caching 0.00012s] [[redacted]]"
+    },
+    {
+      "name": "SQLAlchemy, no parameters",
+      "input": "[raw sql] ()",
+      "expected": "[raw sql] ()"
+    },
+    {
+      "name": "Ecto",
+      "input": "QUERY OK source=\"users\" db=0.5ms queue=0.2ms idle=12.3ms\nSELECT u0.\"id\" FROM \"users\" AS u0 WHERE (u0.\"email\" = $1) [\"ana\", 7]\n↳ Shop.Users.get/1, at: lib/shop/users.ex:12",
+      "expected": "QUERY OK source=\"users\" db=0.5ms queue=0.2ms idle=12.3ms\nSELECT u0.\"id\" FROM \"users\" AS u0 WHERE (u0.\"email\" = $1) [[redacted]]\n↳ Shop.Users.get/1, at: lib/shop/users.ex:12"
+    },
+    {
+      "name": "Ecto, an error and other types",
+      "input": "QUERY ERROR db=0.0ms queue=1.1ms\nSELECT 'ana' [~U[2026-01-01 00:00:00Z], <<1, 2>>]",
+      "expected": "QUERY ERROR db=0.0ms queue=1.1ms\nSELECT '[redacted]' [[redacted]]"
+    },
+    {
+      "name": "Ecto, no parameters",
+      "input": "QUERY OK db=0.1ms idle=3.0ms\nbegin []",
+      "expected": "QUERY OK db=0.1ms idle=3.0ms\nbegin []"
+    },
+    {
+      "name": "Prisma",
+      "input": "\u001b[34mprisma:query\u001b[39m SELECT 'ana' AS x OFFSET $1",
+      "expected": "prisma:query SELECT '[redacted]' AS x OFFSET $1"
+    },
+    {
+      "name": "Sequelize",
+      "input": "Executing (default): SELECT \"id\" FROM \"people\" WHERE \"people\".\"email\" = 'ana''o \"x\"' AND \"people\".\"age\" = 41;",
+      "expected": "Executing (default): SELECT \"id\" FROM \"people\" WHERE \"people\".\"email\" = '[redacted]' AND \"people\".\"age\" = [redacted];"
+    },
+    {
+      "name": "Sequelize, with the parameters",
+      "input": "Executed (default): INSERT INTO \"p\" (\"a\") VALUES ($1) RETURNING \"id\"; \"ana\\\"x\", 41",
+      "expected": "Executed (default): INSERT INTO \"p\" (\"a\") VALUES ($1) RETURNING \"id\"; [redacted]"
+    },
+    {
+      "name": "TypeORM",
+      "input": "query failed: SELECT * FROM \"p\" \"p\" WHERE (\"p\".\"e\" = $1) LIMIT 1 -- PARAMETERS: [\"ana\",41]",
+      "expected": "query failed: SELECT * FROM \"p\" \"p\" WHERE (\"p\".\"e\" = $1) LIMIT [redacted] -- PARAMETERS: [[redacted]]"
+    },
+    {
+      "name": "TypeORM's debug",
+      "input": "typeorm:query:log parameters: [\n  `ana'o`,\n  'Ana\\nMaria', 41\n]",
+      "expected": "typeorm:query:log parameters: [[redacted]]"
+    },
+    {
+      "name": "Drizzle",
+      "input": "Query: insert into \"people\" (\"a\", \"b\") values (default, $1) -- params: [\"ana]\", 41]",
+      "expected": "Query: insert into \"people\" (\"a\", \"b\") values (default, $1) -- params: [[redacted]]"
+    },
+    {
+      "name": "knex's debug",
+      "input": "{\n  method: 'select',\n  bindings: [ 'ana]', 3 ],\n  __knexQueryUid: 'x1',\n  sql: 'select * from \"people\" where \"email\" = ? limit ?'\n}",
+      "expected": "{\n  method: 'select',\n  bindings: [[redacted]],\n  __knexQueryUid: 'x1',\n  sql: 'select * from \"people\" where \"email\" = ? limit ?'\n}"
+    },
+    {
+      "name": "Hibernate",
+      "input": "Hibernate: select u1_0.id from users u1_0 where u1_0.name='ana' and u1_0.id=5",
+      "expected": "Hibernate: select u1_0.id from users u1_0 where u1_0.name='[redacted]' and u1_0.id=[redacted]"
+    },
+    {
+      "name": "Hibernate, a parameter",
+      "input": "binding parameter (1:VARCHAR) <- [ana]",
+      "expected": "binding parameter (1:VARCHAR) <- [[redacted]]"
+    },
+    {
+      "name": "Hibernate 5, a parameter",
+      "input": "binding parameter [1] as [VARCHAR] - [ana [x]]",
+      "expected": "binding parameter [1] as [VARCHAR] - [[redacted]]"
+    },
+    {
+      "name": "Hibernate, what it read",
+      "input": "extracted value (2:VARCHAR) -> [ana]",
+      "expected": "extracted value (2:VARCHAR) -> [[redacted]]"
+    },
+    {
+      "name": "Hibernate 5, what it read",
+      "input": "extracted value ([name1_0_] : [VARCHAR]) - [ana]",
+      "expected": "extracted value ([name1_0_] : [VARCHAR]) - [[redacted]]"
+    },
+    {
+      "name": "EF Core",
+      "input": "Executed DbCommand (12ms) [Parameters=[@p0='ana' (Nullable = false) (Size = 4000), @p1='7'], CommandType='Text', CommandTimeout='30']\nSELECT [u].[Id] FROM [Users] AS [u] WHERE [u].[Name] = N'ana' AND [u].[Age] = 7",
+      "expected": "Executed DbCommand (12ms) [Parameters=[[redacted]], CommandType='Text', CommandTimeout='30']\nSELECT [u].[Id] FROM [Users] AS [u] WHERE [u].[Name] = N'[redacted]' AND [u].[Age] = [redacted]"
+    },
+    {
+      "name": "GORM",
+      "input": "\u001b[32m/app/main.go:12\n\u001b[0m\u001b[33m[0.512ms] \u001b[34;1m[rows:1]\u001b[0m SELECT * FROM \"users\" WHERE name = 'ana' AND age = 41",
+      "expected": "/app/main.go:12\n[0.512ms] [rows:1] SELECT * FROM \"users\" WHERE name = '[redacted]' AND age = [redacted]"
+    },
+    {
+      "name": "Laravel's query in a log",
+      "input": "[2026-12-28 10:00:00] local.DEBUG: select * from `users` where `email` = ? and x = 5 {\"bindings\":[\"ana\"],\"time\":1.2} []",
+      "expected": "[2026-12-28 10:00:00] local.DEBUG: select * from `users` where `email` = ? and x = [redacted] {[redacted]} []"
+    },
+    {
+      "name": "a statement alone",
+      "input": "select * from users where email = ? and age > 40 [\"ana\", 7]",
+      "expected": "select * from users where email = ? and age > [redacted] [[redacted]]"
+    },
+    {
+      "name": "a line break and a caller inside a value",
+      "input": "Query: update t set a = 'x\n  ↳ ana', b = 5",
+      "expected": "Query: update t set a = '[redacted]', b = [redacted]"
+    },
+    {
+      "name": "SQL Server's names are not parameters",
+      "input": "Query: select [name] from [users] where [id] = 5",
+      "expected": "Query: select [name] from [users] where [id] = [redacted]"
+    },
+    {
+      "name": "the logger's name, the parameters alone",
+      "logger": "sqlalchemy.engine.Engine",
+      "input": "('ana', 41)",
+      "expected": "([redacted])"
+    },
+    {
+      "name": "the logger's name, a row",
+      "logger": "sqlalchemy.engine.Engine",
+      "input": "Row ('ana', 41)",
+      "expected": "Row ([redacted])"
+    },
+    {
+      "name": "the logger's name, any statement",
+      "logger": "django.db.backends",
+      "input": "show tables like 'ana'",
+      "expected": "show tables like '[redacted]'"
+    },
+    {
+      "name": "the logger's name, not a query",
+      "logger": "sequelize",
+      "input": "connected in 5ms, 3 pools",
+      "expected": "connected in 5ms, 3 pools"
+    },
+    {
+      "name": "another logger that starts the same",
+      "logger": "sqlalchemy.engineer",
+      "input": "('ana', 41)",
+      "expected": "('ana', 41)"
+    },
+    {
+      "name": "Django, a statement of another kind",
+      "input": "(0.002) SHOW TABLES LIKE %s; args=('ana',); alias=default",
+      "expected": "(0.002) SHOW TABLES LIKE %s; args=([redacted]); alias=default"
+    },
+    {
+      "name": "GORM, a call",
+      "input": "[0.512ms] [rows:0] CALL charge('ana', 41)",
+      "expected": "[0.512ms] [rows:0] CALL charge('[redacted]', [redacted])"
+    },
+    {
+      "name": "Sequelize, a statement of another kind",
+      "input": "Executing (default): SHOW TABLES LIKE 'ana';",
+      "expected": "Executing (default): SHOW TABLES LIKE '[redacted]';"
+    },
+    {
+      "name": "Django on SQLite, the backslash of an escape",
+      "input": "(0.001) SELECT \"a\".\"e\" FROM \"a\" WHERE \"a\".\"e\" LIKE '%ana%' ESCAPE '\\'; args=('%ana%', 7); alias=default",
+      "expected": "(0.001) SELECT \"a\".\"e\" FROM \"a\" WHERE \"a\".\"e\" LIKE '[redacted]' ESCAPE '[redacted]'; args=([redacted]); alias=default"
+    },
+    {
+      "name": "Django 3.2, no alias",
+      "input": "(0.001) insert into t (e) values (%s); args=[('b; alias=x',), ('ana',)]",
+      "expected": "(0.001) insert into t (e) values (%s); args=[[redacted]]"
+    },
+    {
+      "name": "SQLAlchemy, many in one statement",
+      "logger": "sqlalchemy.engine.Engine",
+      "input": "[insertmanyvalues 2/4 (ordered; batch not supported)] ('ana@example.com', 41)",
+      "expected": "[insertmanyvalues 2/4 (ordered; batch not supported)] ([redacted])"
+    },
+    {
+      "name": "a first word misspelt, Django",
+      "input": "(0.000) selct 'ana'; args=(); alias=default",
+      "expected": "(0.000) selct '[redacted]'; args=(); alias=default"
+    },
+    {
+      "name": "a first word misspelt, Sequelize",
+      "input": "Executing (default): insret into t values ('ana');",
+      "expected": "Executing (default): insret into t values ('[redacted]');"
+    },
+    {
+      "name": "a first word misspelt, TypeORM",
+      "input": "query failed: updte t set a = 'ana'",
+      "expected": "query failed: updte t set a = '[redacted]'"
+    },
+    {
+      "name": "a first word misspelt, the logger's name",
+      "logger": "django.db.backends",
+      "input": "delette from t where a = 'ana'",
+      "expected": "delette from t where a = '[redacted]'"
+    },
+    {
+      "name": "a JSON with the query and its parameters",
+      "input": "[{\"query\":\"select * from \\\"people\\\" where \\\"email\\\" = ?\",\"bindings\":[\"ana@example.com\",41771],\"time\":0.51}]",
+      "expected": "[{\"query\":\"select * from \\\"people\\\" where \\\"email\\\" = ?\",\"bindings\":[[redacted]],\"time\":0.51}]"
+    },
+    {
+      "name": "a JSON with the query and its parameters, after a word",
+      "input": "query {\"sql\":\"select * from \\\"people\\\" where \\\"email\\\" = ?\",\"bindings\":[\"ana@example.com\",41771],\"time\":0.51}",
+      "expected": "query {\"sql\":\"select * from \\\"people\\\" where \\\"email\\\" = ?\",\"bindings\":[[redacted]],\"time\":0.51}"
+    },
+    {
+      "name": "a JSON with the parameters first",
+      "input": "query {\"bindings\":[\"a]\\\"}x\",41771],\"sql\":\"select * from \\\"people\\\" where \\\"email\\\" = ?\",\"time\":0.51}",
+      "expected": "query {\"bindings\":[[redacted]],\"sql\":\"select * from \\\"people\\\" where \\\"email\\\" = ?\",\"time\":0.51}"
+    },
+    {
+      "name": "a JSON inside a JSON",
+      "input": "{\"message\":\"{\\\"query\\\":\\\"select * from \\\\\\\"people\\\\\\\" where \\\\\\\"email\\\\\\\" = ?\\\",\\\"bindings\\\":[\\\"ana@example.com\\\",41771],\\\"time\\\":0.51}\"}",
+      "expected": "{\"message\":\"{\\\"query\\\":\\\"select * from \\\\\\\"people\\\\\\\" where \\\\\\\"email\\\\\\\" = ?\\\",\\\"bindings\\\":[[redacted]],\\\"time\\\":0.51}\"}"
+    },
+    {
+      "name": "an inspect with the query and its parameters",
+      "input": "{ sql: 'select * from t where a = ?', params: [ 'ana', 5 ], time: 3 }",
+      "expected": "{ sql: 'select * from t where a = ?', params: [[redacted]], time: 3 }"
+    },
+    {
+      "name": "a JSON with the values in the statement",
+      "input": "SQL {\"raw\":\"select * from \\\"people\\\" where \\\"email\\\" = 'ana@example.com' and \\\"age\\\" > 41771\",\"time\":5}",
+      "expected": "SQL {\"raw\":\"select * from \\\"people\\\" where \\\"email\\\" = '[redacted]' and \\\"age\\\" > [redacted]\",\"time\":5}"
+    },
+    {
+      "name": "GORM, a text between double quotes",
+      "input": "[0.194ms] [rows:1] UPDATE `people` SET `age`=41776,`name`=\"ana\" WHERE id = 1",
+      "expected": "[0.194ms] [rows:1] UPDATE `people` SET `age`=[redacted],`name`=\"[redacted]\" WHERE id = [redacted]"
+    },
+    {
+      "name": "GORM, a text between double quotes and names with none",
+      "input": "[0.028ms] [rows:0] update people set age = \"ana\" where name = \"ana\"",
+      "expected": "[0.028ms] [rows:0] update people set age = \"[redacted]\" where name = \"[redacted]\""
+    },
+    {
+      "name": "GORM, a misspelt word and a text between double quotes",
+      "input": "[0.016ms] [rows:-] selct * from people where email = \"ana\"",
+      "expected": "[0.016ms] [rows:-] selct * from people where email = \"[redacted]\""
+    },
+    {
+      "name": "GORM, names between double quotes",
+      "input": "[0.016ms] [rows:1] SELECT \"id\" FROM \"users\" WHERE \"name\" = 'ana'",
+      "expected": "[0.016ms] [rows:1] SELECT \"id\" FROM \"users\" WHERE \"name\" = '[redacted]'"
+    },
+    {
+      "name": "Ecto, one line and capitals",
+      "input": "QUERY OK db=0.5ms SELECT a FROM t WHERE b = 'ana'",
+      "expected": "QUERY OK db=0.5ms SELECT a FROM t WHERE b = '[redacted]'"
+    },
+    {
+      "name": "SQLite, a misspelt statement in the next line",
+      "input": "near \"selct\": syntax error\nselct 'zoe', 700123",
+      "expected": "near \"selct\": syntax error\nselct '[redacted]', [redacted]"
+    },
+    {
+      "name": "SQLite, a statement in the next line that does not parse",
+      "input": "near \"users\": syntax error\nselect 'zoe', 700123 fro users whre a = 'bia'",
+      "expected": "near \"users\": syntax error\nselect '[redacted]', [redacted] fro users whre a = '[redacted]'"
+    },
+    {
+      "name": "SQLite, a function that does not exist",
+      "input": "no such function: pg_sleep\nselect pg_sleep(0), 'zoe', 700123",
+      "expected": "no such function: pg_sleep\nselect pg_sleep([redacted]), '[redacted]', [redacted]"
+    },
+    {
+      "name": "GRDB, a misspelt statement",
+      "input": "SQLite error 1: near \"SELCT\": syntax error - while executing `SELCT 'ana', 700123`",
+      "expected": "SQLite error 1: near \"SELCT\": syntax error - while executing `SELCT '[redacted]', [redacted]`"
+    },
+    {
+      "name": "a value with GORM's lead in it, by the logger",
+      "logger": "gorm",
+      "input": "insert into t values ('ana', 41), ('[0.1ms] [rows:1] x', 7)",
+      "expected": "insert into t values ('[redacted]', [redacted]), ('[redacted]'[redacted]"
+    },
+    {
+      "name": "a value with GORM's lead in it, a whole statement",
+      "input": "insert into t (a, b) values ('ana', 41), ('[0.1ms] [rows:1] x', 7)",
+      "expected": "insert into t (a, b) values ('[redacted]', [redacted]), ('[redacted]'[redacted]"
+    },
+    {
+      "name": "a value with GORM's lead in it, after GORM's",
+      "input": "[0.2ms] [rows:1] insert into t values ('ana', 41), ('[0.1ms] [rows:1] x', 7)",
+      "expected": "[0.2ms] [rows:1] insert into t values ('[redacted]', [redacted]), ('[redacted]', [redacted])"
+    },
+    {
+      "name": "a value with Ecto's lead in it",
+      "input": "update t set a = 'ana', b = 41, c = 'QUERY OK db=0.1ms select 1' where d = 7",
+      "expected": "update t set a = '[redacted]', b = [redacted], c = '[redacted]'[redacted]"
+    },
+    {
+      "name": "a value with Django's lead in it",
+      "logger": "django.db.backends",
+      "input": "select * from t where a = 'ana' and b = 41 and c = '(0.001) select x' limit 7",
+      "expected": "select * from t where a = '[redacted]' and b = [redacted] and c = '[redacted]'[redacted]"
+    },
+    {
+      "name": "a value with SQLAlchemy's lead in it",
+      "input": "select * from t where a = 'ana' and b = 41 and c = '[generated in 0.1s] (x' limit 7",
+      "expected": "select * from t where a = '[redacted]' and b = [redacted] and c = '[redacted]"
+    },
+    {
+      "name": "a value with a lead in it, in SQLAlchemy's parameters",
+      "input": "[generated in 0.1s] ('ana', 41, '[0.1ms] [rows:1] x', 7)",
+      "expected": "[generated in 0.1s] ([redacted])"
+    },
+    {
+      "name": "a value with a lead in it, in parameters alone",
+      "logger": "sqlalchemy.engine.Engine",
+      "input": "('ana', 41, '[0.1ms] [rows:1] x', 7)",
+      "expected": "([redacted])"
+    },
+    {
+      "name": "a statement, and the log of another after it",
+      "input": "select * from t where a = 'ana'\n(0.001) SELECT 1 FROM t WHERE a = %s; args=('bia',); alias=default",
+      "expected": "select * from t where a = '[redacted]'\n(0.001) SELECT [redacted] FROM t WHERE a = %s; args=([redacted]); alias=default"
+    },
+    {
+      "name": "a first word misspelt, Django, and no other word of a query",
+      "input": "(0.002) insrt into t values (5)",
+      "expected": "(0.002) insrt into t values ([redacted])"
+    },
+    {
+      "name": "Hibernate 5's slow query, a value in the middle",
+      "input": "SlowQuery: 3 milliseconds. SQL: 'select id from people where email = 'ana@example.com' group by id'",
+      "expected": "SlowQuery: 3 milliseconds. SQL: 'select id from people where email = '[redacted]' group by id'"
+    },
+    {
+      "name": "Hibernate 5's slow query, an insert",
+      "input": "SlowQuery: 3 milliseconds. SQL: 'insert into people (id,email) values (('3'::int4),('ana@example.com'))'",
+      "expected": "SlowQuery: 3 milliseconds. SQL: 'insert into people (id,email) values (('[redacted]'::int4),('[redacted]'))'"
+    },
+    {
+      "name": "Hibernate 5's slow query, a value at the end",
+      "input": "SlowQuery: 3 milliseconds. SQL: 'select id from people where email = 'ana@example.com''",
+      "expected": "SlowQuery: 3 milliseconds. SQL: 'select id from people where email = '[redacted]"
+    },
+    {
+      "name": "EF Core, a value with the end mark in it",
+      "input": "Executing DbCommand [Parameters=[@v='a], CommandType='ana' (Size = 22)], CommandType='Text', CommandTimeout='30']\nSELECT 1",
+      "expected": "Executing DbCommand [Parameters=[[redacted]], CommandType='Text', CommandTimeout='30']\nSELECT [redacted]"
+    },
+    {
+      "name": "EF Core, cut in a value",
+      "input": "Executing DbCommand [Parameters=[@v='ana@exam",
+      "expected": "Executing DbCommand [Parameters=[[redacted]"
+    },
+    {
+      "name": "EF Core, a value with a line break",
+      "input": "Executing DbCommand [Parameters=[@v='ana\nbia'], CommandType='Text', CommandTimeout='30']\nSELECT 1",
+      "expected": "Executing DbCommand [Parameters=[[redacted]], CommandType='Text', CommandTimeout='30']\nSELECT [redacted]"
+    },
+    {
+      "name": "a whole statement with a table of values",
+      "input": "select email, sum(1) from people, (values (1),(2)) as x(y) where email = 'ana' group by email",
+      "expected": "select email, sum([redacted]) from people, (values ([redacted]),([redacted])) as x(y) where email = '[redacted]' group by email"
+    },
+    {
+      "name": "parameters alone with a statement in them, hidden once",
+      "logger": "sequelize",
+      "input": "(a: select * from t where a = 5 and b = secretword)",
+      "expected": "([redacted])"
+    },
+    {
+      "name": "parameters alone with a statement in a line of a value, hidden once",
+      "logger": "sqlalchemy.engine.Engine",
+      "input": "('x\nselect a from t where a = 5 is my-secret', 41)",
+      "expected": "([redacted])"
+    },
+    {
+      "name": "a list of parameters with no quotes",
+      "input": "Query: SELECT * FROM people WHERE email = ? args: [ana@example.com, 41]",
+      "expected": "Query: SELECT * FROM people WHERE email = ? args: [[redacted]]"
+    },
+    {
+      "name": "a list of parameters with no quotes, another name",
+      "input": "SELECT * FROM people WHERE email = $1 bindArgs=[ana, 41]",
+      "expected": "SELECT * FROM people WHERE email = $1 bindArgs=[[redacted]]"
+    },
+    {
+      "name": "a list of parameters with no quotes, in the next line",
+      "input": "Query: INSERT INTO people (email) VALUES (?)\narguments: [ana@example.com]",
+      "expected": "Query: INSERT INTO people (email) VALUES (?)\narguments: [[redacted]]"
+    },
+    {
+      "name": "the logger's name, and brackets before the statement",
+      "logger": "gorm",
+      "input": "[db] select * from t where a = 'ana'",
+      "expected": "[[redacted]] select * from t where a = '[redacted]'"
+    },
+    {
+      "name": "the logger's name, and a date in brackets before the statement",
+      "logger": "gorm",
+      "input": "[2026-12-28 10:00:00] insert into t (a) values ('ana')",
+      "expected": "[[redacted]] insert into t (a) values ('[redacted]')"
+    },
+    {
+      "name": "stays: User Load balancer (2ms)",
+      "input": "User Load balancer (2ms)",
+      "expected": "User Load balancer (2ms)"
+    },
+    {
+      "name": "stays: User Load (2ms) finished",
+      "input": "User Load (2ms) finished",
+      "expected": "User Load (2ms) finished"
+    },
+    {
+      "name": "stays: called f with args=(1, 2)",
+      "input": "called f with args=(1, 2)",
+      "expected": "called f with args=(1, 2)"
+    },
+    {
+      "name": "stays: (0.001) seconds; args=(1, 2)",
+      "input": "(0.001) seconds; args=(1, 2)",
+      "expected": "(0.001) seconds; args=(1, 2)"
+    },
+    {
+      "name": "stays: [cached since yesterday] ok (1)",
+      "input": "[cached since yesterday] ok (1)",
+      "expected": "[cached since yesterday] ok (1)"
+    },
+    {
+      "name": "stays: Query: 5 results",
+      "input": "Query: 5 results",
+      "expected": "Query: 5 results"
+    },
+    {
+      "name": "stays: query: ana 5",
+      "input": "query: ana 5",
+      "expected": "query: ana 5"
+    },
+    {
+      "name": "stays: Executing (default): 5 jobs",
+      "input": "Executing (default): 5 jobs",
+      "expected": "Executing (default): 5 jobs"
+    },
+    {
+      "name": "stays: Select a plan from our list of 5",
+      "input": "Select a plan from our list of 5",
+      "expected": "Select a plan from our list of 5"
+    },
+    {
+      "name": "stays: select one from the menu where you can",
+      "input": "select one from the menu where you can",
+      "expected": "select one from the menu where you can"
+    },
+    {
+      "name": "stays: update the app and set it to 5",
+      "input": "update the app and set it to 5",
+      "expected": "update the app and set it to 5"
+    },
+    {
+      "name": "stays: delete from cart 5 items",
+      "input": "delete from cart 5 items",
+      "expected": "delete from cart 5 items"
+    },
+    {
+      "name": "stays: insert into cart 5",
+      "input": "insert into cart 5",
+      "expected": "insert into cart 5"
+    },
+    {
+      "name": "stays: Selected 5 items from \"cart\"",
+      "input": "Selected 5 items from \"cart\"",
+      "expected": "Selected 5 items from \"cart\""
+    },
+    {
+      "name": "stays: Hibernate: 5 machines",
+      "input": "Hibernate: 5 machines",
+      "expected": "Hibernate: 5 machines"
+    },
+    {
+      "name": "stays: [12ms] [rows:5]",
+      "input": "[12ms] [rows:5]",
+      "expected": "[12ms] [rows:5]"
+    },
+    {
+      "name": "stays: prisma:info Starting a postgresql pool with 17 connections.",
+      "input": "prisma:info Starting a postgresql pool with 17 connections.",
+      "expected": "prisma:info Starting a postgresql pool with 17 connections."
+    },
+    {
+      "name": "stays: with 5 retries as (planned)",
+      "input": "with 5 retries as (planned)",
+      "expected": "with 5 retries as (planned)"
+    },
+    {
+      "name": "stays: Completed 200 OK in 12ms (Views: 5.1ms | ActiveRecord: 2.0ms)",
+      "input": "Completed 200 OK in 12ms (Views: 5.1ms | ActiveRecord: 2.0ms)",
+      "expected": "Completed 200 OK in 12ms (Views: 5.1ms | ActiveRecord: 2.0ms)"
+    },
+    {
+      "name": "stays: GET /api 200 (3ms)  select",
+      "input": "GET /api 200 (3ms)  select",
+      "expected": "GET /api 200 (3ms)  select"
+    },
+    {
+      "name": "stays: ('ana', 41)",
+      "input": "('ana', 41)",
+      "expected": "('ana', 41)"
+    },
+    {
+      "name": "stays: user [\"ana\", 7]",
+      "input": "user [\"ana\", 7]",
+      "expected": "user [\"ana\", 7]"
+    },
+    {
+      "name": "stays: failed 5",
+      "input": "\u001b[31mfailed 5\u001b[0m",
+      "expected": "\u001b[31mfailed 5\u001b[0m"
+    },
+    {
+      "name": "stays: Sequelize's words, and no statement",
+      "input": "Executing (default): 5 jobs, then select 7",
+      "expected": "Executing (default): 5 jobs, then select 7"
+    },
+    {
+      "name": "stays: a first word misspelt, and nothing that says it is a query",
+      "input": "selct 'ana'",
+      "expected": "selct 'ana'"
+    },
+    {
+      "name": "stays: words one letter away",
+      "input": "query: updated 5 users",
+      "expected": "query: updated 5 users"
+    },
+    {
+      "name": "stays: elect",
+      "input": "Query: elect 5 members",
+      "expected": "Query: elect 5 members"
+    },
+    {
+      "name": "stays: the logger's name, a word one letter away",
+      "logger": "knex",
+      "input": "inserts 5 done",
+      "expected": "inserts 5 done"
+    },
+    {
+      "name": "stays: a JSON with these names and no statement",
+      "input": "{\"query\":\"ana 5\",\"bindings\":[1],\"args\":[\"x\"]}",
+      "expected": "{\"query\":\"ana 5\",\"bindings\":[1],\"args\":[\"x\"]}"
+    },
+    {
+      "name": "stays: a JSON with a sentence that starts like a statement",
+      "input": "{\"query\":\"select a plan\",\"args\":[1]}",
+      "expected": "{\"query\":\"select a plan\",\"args\":[1]}"
+    },
+    {
+      "name": "stays: a JSON with parameters and no query",
+      "input": "{\"args\":[1,2],\"values\":[\"x\"],\"page\":3}",
+      "expected": "{\"args\":[1,2],\"values\":[\"x\"],\"page\":3}"
+    },
+    {
+      "name": "stays: SQLite's error and an app's line",
+      "input": "no such table: users\nretry 5 of 7",
+      "expected": "no such table: users\nretry 5 of 7"
+    },
+    {
+      "name": "stays: a syntax error and an app's line",
+      "input": "near \"x\": syntax error\nline 5 of 7",
+      "expected": "near \"x\": syntax error\nline 5 of 7"
+    },
+    {
+      "name": "stays: executing something else",
+      "input": "failed while executing `job 5`",
+      "expected": "failed while executing `job 5`"
+    },
+    {
+      "name": "stays: EF Core, values it hid itself",
+      "input": "[Parameters=[@p='?']]",
+      "expected": "[Parameters=[@p='?']]"
+    },
+    {
+      "name": "stays: a slow query that is not one",
+      "input": "SlowQuery: 3 milliseconds. SQL: 'none of 5'",
+      "expected": "SlowQuery: 3 milliseconds. SQL: 'none of 5'"
+    },
+    {
+      "name": "stays: a list with a parenthesis",
+      "input": "select a plan from people, (values may vary) and 5 more",
+      "expected": "select a plan from people, (values may vary) and 5 more"
+    },
+    {
+      "name": "stays: a list under args, and a sentence",
+      "input": "Query: select a plan? args: [basic, pro]",
+      "expected": "Query: select a plan? args: [basic, pro]"
+    },
+    {
+      "name": "stays: a list under args, and a query with no parameter",
+      "input": "Query: SELECT a FROM t args: [basic, pro]",
+      "expected": "Query: SELECT a FROM t args: [basic, pro]"
+    },
+    {
+      "name": "stays: a list under params, and no query",
+      "input": "page 2 done? params: [basic, pro]",
+      "expected": "page 2 done? params: [basic, pro]"
+    },
+    {
+      "name": "stays: the logger's name, and a value already hidden at the start",
+      "logger": "activerecord",
+      "input": "[redacted] is out of range",
+      "expected": "[redacted] is out of range"
+    },
+    {
+      "name": "a JWT in a misspelt query, with the logger's name",
+      "logger": "gorm",
+      "input": "updaet eyJhbGciOiJIUzI1NiJ9.eyJzdWIi-4932-OiJ1.c2ln-77-bmF0dXJl is not null",
+      "expected": "updaet [redacted] is not null"
+    },
+    {
+      "name": "SQLite, update or abort",
+      "input": "UPDATE OR ABORT people SET name = 'ana' WHERE id = 41",
+      "expected": "UPDATE OR ABORT people SET name = '[redacted]' WHERE id = [redacted]"
+    },
+    {
+      "name": "SQLite, update or replace, after a logger's name",
+      "input": "[db] update or replace people set name = 'ana'",
+      "expected": "[db] update or replace people set name = '[redacted]'"
+    },
+    {
+      "name": "SQLite, update or ignore, a table between backticks",
+      "input": "UPDATE OR IGNORE `people` SET `name` = \"ana\"",
+      "expected": "UPDATE OR IGNORE `people` SET `name` = \"[redacted]\""
+    },
+    {
+      "name": "MySQL, update with two words",
+      "input": "UPDATE LOW_PRIORITY IGNORE people SET name = 'ana'",
+      "expected": "UPDATE LOW_PRIORITY IGNORE people SET name = '[redacted]'"
+    },
+    {
+      "name": "MySQL, update ignore with an alias",
+      "input": "UPDATE IGNORE people AS p SET p.name = 'ana'",
+      "expected": "UPDATE IGNORE people AS p SET p.name = '[redacted]'"
+    },
+    {
+      "name": "MySQL, update with a join",
+      "input": "UPDATE people p INNER JOIN shops s ON s.id = p.shop_id SET p.name = 'ana'",
+      "expected": "UPDATE people p INNER JOIN shops s ON s.id = p.shop_id SET p.name = '[redacted]'"
+    },
+    {
+      "name": "Postgres, update only",
+      "input": "UPDATE ONLY people AS p SET name = 'ana'",
+      "expected": "UPDATE ONLY people AS p SET name = '[redacted]'"
+    },
+    {
+      "name": "SQLite, insert or replace",
+      "input": "INSERT OR REPLACE INTO people (name) VALUES ('ana')",
+      "expected": "INSERT OR REPLACE INTO people (name) VALUES ('[redacted]')"
+    },
+    {
+      "name": "MySQL, insert with two words",
+      "input": "INSERT LOW_PRIORITY IGNORE INTO people (name) VALUES ('ana')",
+      "expected": "INSERT LOW_PRIORITY IGNORE INTO people (name) VALUES ('[redacted]')"
+    },
+    {
+      "name": "Postgres, insert with an alias",
+      "input": "INSERT INTO people AS p (name) VALUES ('ana')",
+      "expected": "INSERT INTO people AS p (name) VALUES ('[redacted]')"
+    },
+    {
+      "name": "MySQL, replace low_priority",
+      "input": "REPLACE LOW_PRIORITY INTO people (name) VALUES ('ana')",
+      "expected": "REPLACE LOW_PRIORITY INTO people (name) VALUES ('[redacted]')"
+    },
+    {
+      "name": "MySQL, replace delayed",
+      "input": "REPLACE DELAYED INTO people VALUES ('ana', 41)",
+      "expected": "REPLACE DELAYED INTO people VALUES ('[redacted]', [redacted])"
+    },
+    {
+      "name": "MySQL, delete with three words",
+      "input": "DELETE LOW_PRIORITY QUICK IGNORE FROM people WHERE name = 'ana'",
+      "expected": "DELETE LOW_PRIORITY QUICK IGNORE FROM people WHERE name = '[redacted]'"
+    },
+    {
+      "name": "Postgres, delete from only",
+      "input": "DELETE FROM ONLY people AS p WHERE name = 'ana'",
+      "expected": "DELETE FROM ONLY people AS p WHERE name = '[redacted]'"
+    },
+    {
+      "name": "merge, from a query",
+      "input": "MERGE INTO people p USING (SELECT 'ana' AS name) s ON (p.name = s.name) WHEN NOT MATCHED THEN INSERT (name) VALUES (s.name)",
+      "expected": "MERGE INTO people p USING (SELECT '[redacted]' AS name) s ON (p.name = s.name) WHEN NOT MATCHED THEN INSERT (name) VALUES (s.name)"
+    },
+    {
+      "name": "merge, from a table",
+      "input": "MERGE INTO people AS p USING shops AS s ON p.id = s.id WHEN MATCHED THEN UPDATE SET name = 'ana'",
+      "expected": "MERGE INTO people AS p USING shops AS s ON p.id = s.id WHEN MATCHED THEN UPDATE SET name = '[redacted]'"
+    },
+    {
+      "name": "stays: update or abort the job 5",
+      "input": "update or abort the job 5",
+      "expected": "update or abort the job 5"
+    },
+    {
+      "name": "stays: update or abort the job, then set 'dark' for 5 users",
+      "input": "update or abort the job, then set 'dark' for 5 users",
+      "expected": "update or abort the job, then set 'dark' for 5 users"
+    },
+    {
+      "name": "stays: update only 5 rows and set it to 7",
+      "input": "update only 5 rows and set it to 7",
+      "expected": "update only 5 rows and set it to 7"
+    },
+    {
+      "name": "stays: update the app join us and set it to 5",
+      "input": "update the app join us and set it to 5",
+      "expected": "update the app join us and set it to 5"
+    },
+    {
+      "name": "stays: update ignore list 5",
+      "input": "update ignore list 5",
+      "expected": "update ignore list 5"
+    },
+    {
+      "name": "stays: replace delayed into 5 parts",
+      "input": "replace delayed into 5 parts",
+      "expected": "replace delayed into 5 parts"
+    },
+    {
+      "name": "stays: insert or replace into the box 5",
+      "input": "insert or replace into the box 5",
+      "expected": "insert or replace into the box 5"
+    },
+    {
+      "name": "stays: delete quick notes from the list 5",
+      "input": "delete quick notes from the list 5",
+      "expected": "delete quick notes from the list 5"
+    },
+    {
+      "name": "stays: delete from only 3 lists where possible",
+      "input": "delete from only 3 lists where possible",
+      "expected": "delete from only 3 lists where possible"
+    },
+    {
+      "name": "stays: merge into main using squash 5",
+      "input": "merge into main using squash 5",
+      "expected": "merge into main using squash 5"
+    },
+    {
+      "name": "stays: merge into main using 'squash' on 2026-12-28",
+      "input": "merge into main using 'squash' on 2026-12-28",
+      "expected": "merge into main using 'squash' on 2026-12-28"
+    },
+    {
+      "name": "a value with Django's lead and a quote nobody escaped, delete",
+      "input": "delete low_priority from people where n = '(0.001) INSERT INTO a (x) VALUES (%s, '; args=(ana, bia",
+      "expected": "delete low_priority from people where n = '[redacted]'[redacted]"
+    },
+    {
+      "name": "a value with Django's lead and a quote nobody escaped, merge",
+      "input": "merge into people using (select 'x (0.001) INSERT INTO a (x) VALUES (%s, '; args=(ana, bia",
+      "expected": "merge into people using (select '[redacted]'[redacted]"
+    },
+    {
+      "name": "a value with Django's lead and a quote nobody escaped, insert",
+      "input": "insert into people (n) values ('(0.001) INSERT INTO a (x) VALUES (%s, '; args=(ana, bia",
+      "expected": "insert into people (n) values ('[redacted]'[redacted]"
+    },
+    {
+      "name": "a sentence of MongoDB's after a statement",
+      "input": "delete quick from people where n = 8 error processing query: ns=shop.usersTree: email $eq \"ana\"\nSort: {}\n",
+      "expected": "delete quick from people where n = [redacted] error processing query: ns=shop.usersTree: [redacted]\nSort: {}\n"
+    },
+    {
+      "name": "an error of SQLAlchemy's, and a statement after it",
+      "input": "(x) boom\n[SQL: insert into people (name) values (?)]\n[parameters: ('ana', 41)]\n(Background): replace low_priority into people (name) values ('bia')",
+      "expected": "(x) boom\n[SQL: insert into people (name) values (?)]\n[parameters: [redacted]]\n(Background): replace low_priority into people (name) values ('[redacted]')"
+    },
+    {
+      "name": "an error of asyncpg's and a statement, in a list",
+      "input": "[\"invalid input for query argument $1: 'ana at bia' (an integer is required (got type str))\",\"syntax error at end of input\\nLINE 1: insert into people (name) values ('ana', 'bia-- params: [x')\"]",
+      "expected": "[\"invalid input for query argument $1: [redacted] ('[redacted]', '[redacted]]"
+    },
+    {
+      "name": "a log of Django's, and a query in a JSON",
+      "input": "(0.001) select * from t where a = 'ana'; args=('ana',); alias=default\nCaused by: {\"query\":\"insert into t (a) values (?)\",\"bindings\":[\"bia\",42],\"time\":0.5}",
+      "expected": "(0.001) select * from t where a = '[redacted]'; args=([redacted]); alias=default\nCaused by: {[redacted]}"
+    },
+    {
+      "name": "the log of a query in a JSON, and SQLite's error with another",
+      "input": "{\"raw\":\"DELETE FROM users WHERE a = 'ana: ERROR: -- params: [x'\"}; SQLite error 1: near \"x\": syntax error - while executing `DELETE FROM users WHERE a = 'bia'`",
+      "expected": "{\"raw\":\"DELETE FROM users WHERE a = '[redacted]"
+    },
+    {
+      "name": "two statements with words before the table, in two lines",
+      "input": "UPDATE ONLY users SET a = 'ana', b = 'QUERY OK db=0.1ms x' WHERE c > 'ana' - boom\n[db] INSERT DELAYED INTO users (a) VALUES (42)",
+      "expected": "UPDATE ONLY users SET a = '[redacted]', b = '[redacted]' WHERE c > '[redacted]' - boom\n[db] INSERT DELAYED INTO users (a) VALUES ([redacted])"
+    },
+    {
+      "name": "a sentence with the start of the parameters in it, and a query in a JSON",
+      "input": "Duplicate entry 'ana params: [x' for key 'x' {\"query\":\"select 1 from t where a = 'bia'\",\"bindings\":[\"bia\",41],\"time\":0.5}",
+      "expected": "Duplicate entry '[redacted]' for key 'x' {\"query\":\"select [redacted] from t where a = '[redacted]'\",\"bindings\":[[redacted]],\"time\":0.5}"
+    },
+    {
+      "name": "a sentence with the name of the bindings in it, and a query in a JSON",
+      "input": "Key (a)=(ana bindings: [x) already exists.\n{\"sql\":\"insert into t (a) values (?)\",\"params\":[\"bia\"]}",
+      "expected": "Key (a)=([redacted]) already exists.\n{\"sql\":\"insert into t (a) values (?)\",\"params\":[[redacted]]}"
+    },
+    {
+      "name": "pgx, a value with the start of the parameters in it, and a query in a JSON",
+      "input": "unable to encode \"ana-- params: [x\" into binary format for int4 (OID 23): x: {\"query\":\"select 1 from t where a = 'bia'\",\"bindings\":[\"bia\",42],\"time\":0.5}",
+      "expected": "unable to encode [redacted] into binary format for int4 (OID 23): x: {\"query\":\"select [redacted] from t where a = '[redacted]'\",\"bindings\":[[redacted]],\"time\":0.5}"
+    }
+  ],
+  "items_about": "Whole items, through the redaction of an item (`type`: log or error), as in `ids` of redact.json. (1) The fields params, parameters, binds, bind, bindings, args, values, replacements and instance, ignoring case, become [redacted] whatever is in them, except nothing, true, false or an empty list, when the log's logger is one of `query_loggers`, or when the same object has a query: a field sql, query, statement or raw with a statement in it, or both plain and raw as true or false (Sequelize). The query's field is read as a query, and `where`, as a piece of one. How long it took stays. When the item's own message (message or msg) is a statement with a placeholder in it (?, $1, %s, %(name)s, :name or @name), the item's fields with those names become [redacted] too, and so do the ones whose name is only digits, and context when it is a list or an object whose names are only digits (Laravel, Monolog). An object with sql, rows and duration is GORM's: a misspelt first word starts its statement, and what is between double quotes is a text, as after its `[rows:N]`. (2) failingDocumentId, consideredValue and consideredValues become [redacted] in any object. No option lets these through. (3) The item is about MySQL or MariaDB when an error in it (the log's error or err, the item itself, `extra`, the exception) has errno and sqlState, a code that starts with ER_, or a class or a file of the stack with mysql or mariadb in it: then what is between double quotes in a statement is a text in every text of the item. `is about MySQL`, for a text alone, is one of these in it: mysql (my_sql), mariadb, `error in your SQL syntax`, `Error NNNN (SSSSS)`, `SQLSTATE[SSSSS]: …: NNNN ` (four digits, the first one not 0), `SQLSTATE[42S..]`, ER_ and a name, `Unknown column '`, `Duplicate entry '`; and never with `[Microsoft]` or `ORA-` and a digit in it.",
+  "items": [
+    {
+      "name": "Django's fields",
+      "type": "log",
+      "input": {
+        "logger": "django.db.backends",
+        "message": "(0.001) SELECT 1 FROM a WHERE x = %s; args=('ana',); alias=default",
+        "duration": 0.001,
+        "sql": "SELECT 'ana' FROM x WHERE a = 5",
+        "params": ["ana"],
+        "alias": "default"
+      },
+      "expected": {
+        "logger": "django.db.backends",
+        "message": "(0.001) SELECT [redacted] FROM a WHERE x = %s; args=([redacted]); alias=default",
+        "duration": 0.001,
+        "sql": "SELECT '[redacted]' FROM x WHERE a = [redacted]",
+        "params": "[redacted]",
+        "alias": "default"
+      }
+    },
+    {
+      "name": "a query with its parameters beside it",
+      "type": "log",
+      "input": {
+        "logger": "app",
+        "message": "slow",
+        "query": {
+          "sql": "select * from t where a = ?",
+          "bindings": ["ana", 5],
+          "time": 2
+        }
+      },
+      "expected": {
+        "logger": "app",
+        "message": "slow",
+        "query": {
+          "sql": "select * from t where a = ?",
+          "bindings": "[redacted]",
+          "time": 2
+        }
+      }
+    },
+    {
+      "name": "Prisma's event",
+      "type": "log",
+      "input": {
+        "message": "q",
+        "e": {
+          "query": "SELECT \"a\" FROM \"b\" WHERE \"c\" = $1",
+          "params": "[\"ana\"]",
+          "duration": 3,
+          "target": "x"
+        }
+      },
+      "expected": {
+        "message": "q",
+        "e": {
+          "query": "SELECT \"a\" FROM \"b\" WHERE \"c\" = $1",
+          "params": "[redacted]",
+          "duration": 3,
+          "target": "x"
+        }
+      }
+    },
+    {
+      "name": "Sequelize's options",
+      "type": "log",
+      "input": {
+        "message": "q",
+        "options": {
+          "plain": false,
+          "raw": true,
+          "where": "\"a\" = 'ana'",
+          "bind": ["ana"],
+          "type": "SELECT"
+        }
+      },
+      "expected": {
+        "message": "q",
+        "options": {
+          "plain": false,
+          "raw": true,
+          "where": "\"a\" = '[redacted]'",
+          "bind": "[redacted]",
+          "type": "SELECT"
+        }
+      }
+    },
+    {
+      "name": "no parameters",
+      "type": "log",
+      "input": {
+        "message": "q",
+        "e": {
+          "sql": "select a from b",
+          "params": [],
+          "args": null
+        }
+      },
+      "expected": {
+        "message": "q",
+        "e": {
+          "sql": "select a from b",
+          "params": [],
+          "args": null
+        }
+      }
+    },
+    {
+      "name": "the app's own fields with these names",
+      "type": "log",
+      "input": {
+        "logger": "app",
+        "message": "search",
+        "query": "ana",
+        "params": {
+          "page": 2
+        },
+        "args": [1],
+        "values": ["x"]
+      },
+      "expected": {
+        "logger": "app",
+        "message": "search",
+        "query": "ana",
+        "params": {
+          "page": 2
+        },
+        "args": [1],
+        "values": ["x"]
+      }
+    },
+    {
+      "name": "MongoDB's errInfo",
+      "type": "log",
+      "input": {
+        "message": "x",
+        "errInfo": {
+          "failingDocumentId": 7,
+          "details": {
+            "consideredValue": "ana",
+            "reason": "type did not match"
+          }
+        }
+      },
+      "expected": {
+        "message": "x",
+        "errInfo": {
+          "failingDocumentId": "[redacted]",
+          "details": {
+            "consideredValue": "[redacted]",
+            "reason": "type did not match"
+          }
+        }
+      }
+    },
+    {
+      "name": "a log whose error is MySQL's",
+      "type": "log",
+      "input": {
+        "message": "failed: select x from t where a = \"ana\" - boom",
+        "error": {
+          "name": "Error",
+          "message": "select x from t where a = \"ana\" - boom",
+          "errno": 1054,
+          "sqlState": "42S22"
+        }
+      },
+      "expected": {
+        "message": "failed: select x from t where a = \"[redacted]\" - boom",
+        "error": {
+          "name": "Error",
+          "message": "select x from t where a = \"[redacted]\" - boom",
+          "errno": 1054,
+          "sqlState": "42S22"
+        }
+      }
+    },
+    {
+      "name": "an error of MySQL, by its number and its state",
+      "type": "error",
+      "input": {
+        "exception": {
+          "values": [
+            {
+              "type": "Error",
+              "value": "select x from t where a = \"ana\" - boom"
+            }
+          ]
+        },
+        "extra": {
+          "error.errno": 1054,
+          "error.sqlState": "42S22"
+        }
+      },
+      "expected": {
+        "exception": {
+          "values": [
+            {
+              "type": "Error",
+              "value": "select x from t where a = \"[redacted]\" - boom"
+            }
+          ]
+        },
+        "extra": {
+          "error.errno": 1054,
+          "error.sqlState": "42S22"
+        }
+      }
+    },
+    {
+      "name": "an error of MySQL, by its class",
+      "type": "error",
+      "input": {
+        "exception": {
+          "values": [
+            {
+              "type": "com.mysql.cj.jdbc.exceptions.MysqlDataTruncation",
+              "value": "x"
+            },
+            {
+              "type": "QueryError",
+              "value": "select x from t where a = \"ana\" - boom"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "exception": {
+          "values": [
+            {
+              "type": "com.mysql.cj.jdbc.exceptions.MysqlDataTruncation",
+              "value": "x"
+            },
+            {
+              "type": "QueryError",
+              "value": "select x from t where a = \"[redacted]\" - boom"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "an error of another database",
+      "type": "error",
+      "input": {
+        "exception": {
+          "values": [
+            {
+              "type": "Error",
+              "value": "select \"x\" from t where a = \"ana\" - boom"
+            }
+          ]
+        },
+        "extra": {
+          "error.code": "42703"
+        }
+      },
+      "expected": {
+        "exception": {
+          "values": [
+            {
+              "type": "Error",
+              "value": "select \"x\" from t where a = \"ana\" - boom"
+            }
+          ]
+        },
+        "extra": {
+          "error.code": "42703"
+        }
+      }
+    },
+    {
+      "name": "a query in the message and its parameters numbered (Laravel's context)",
+      "type": "log",
+      "input": {
+        "0": "ana@example.com",
+        "1": 41771,
+        "logger": "local",
+        "message": "select * from \"people\" where \"email\" = ? and \"age\" > ?"
+      },
+      "expected": {
+        "0": "[redacted]",
+        "1": "[redacted]",
+        "logger": "local",
+        "message": "select * from \"people\" where \"email\" = ? and \"age\" > ?"
+      }
+    },
+    {
+      "name": "a query in the message and its parameters in a list",
+      "type": "log",
+      "input": {
+        "message": "select * from t where a = $1",
+        "context": ["ana", 5],
+        "level": "info"
+      },
+      "expected": {
+        "message": "select * from t where a = $1",
+        "context": "[redacted]",
+        "level": "info"
+      }
+    },
+    {
+      "name": "a query in the message and its parameters by name",
+      "type": "log",
+      "input": {
+        "message": "select * from t where a = $1",
+        "bindings": ["ana"],
+        "user": "7"
+      },
+      "expected": {
+        "message": "select * from t where a = $1",
+        "bindings": "[redacted]",
+        "user": "7"
+      }
+    },
+    {
+      "name": "GORM's fields",
+      "type": "log",
+      "input": {
+        "message": "SQL executed",
+        "trace": {
+          "duration": "0.387ms",
+          "rows": 2,
+          "sql": "UPDATE `people` SET `name`=\"ana\" WHERE id = 1"
+        }
+      },
+      "expected": {
+        "message": "SQL executed",
+        "trace": {
+          "duration": "0.387ms",
+          "rows": 2,
+          "sql": "UPDATE `people` SET `name`=\"[redacted]\" WHERE id = [redacted]"
+        }
+      }
+    },
+    {
+      "name": "GORM's fields, names with no quotes",
+      "type": "log",
+      "input": {
+        "message": "SQL executed",
+        "trace": {
+          "duration": "0.387ms",
+          "rows": 2,
+          "sql": "update people set name = \"ana\" where id = 1"
+        }
+      },
+      "expected": {
+        "message": "SQL executed",
+        "trace": {
+          "duration": "0.387ms",
+          "rows": 2,
+          "sql": "update people set name = \"[redacted]\" where id = [redacted]"
+        }
+      }
+    },
+    {
+      "name": "GORM's fields, a misspelt statement",
+      "type": "log",
+      "input": {
+        "message": "SQL executed",
+        "trace": {
+          "duration": "0.387ms",
+          "rows": 2,
+          "sql": "selct * from people where email = 'ana'"
+        }
+      },
+      "expected": {
+        "message": "SQL executed",
+        "trace": {
+          "duration": "0.387ms",
+          "rows": 2,
+          "sql": "selct * from people where email = '[redacted]'"
+        }
+      }
+    },
+    {
+      "name": "no query in the message, the same fields",
+      "type": "log",
+      "input": {
+        "0": "x",
+        "message": "five items for you?",
+        "context": ["ana"]
+      },
+      "expected": {
+        "0": "x",
+        "message": "five items for you?",
+        "context": ["ana"]
+      }
+    },
+    {
+      "name": "a query with no parameter in the message",
+      "type": "log",
+      "input": {
+        "0": "x",
+        "message": "select * from t order by a",
+        "context": ["ana"]
+      },
+      "expected": {
+        "0": "x",
+        "message": "select * from t order by a",
+        "context": ["ana"]
+      }
+    },
+    {
+      "name": "GORM's fields, with its logger's name",
+      "type": "log",
+      "input": {
+        "message": "SQL executed",
+        "logger": "gorm",
+        "trace": {
+          "duration": "0.1ms",
+          "rows": 0,
+          "sql": "select * from people2 where email = \"byhand6\""
+        }
+      },
+      "expected": {
+        "message": "SQL executed",
+        "logger": "gorm",
+        "trace": {
+          "duration": "0.1ms",
+          "rows": 0,
+          "sql": "select * from people2 where email = \"[redacted]\""
+        }
+      }
+    },
+    {
+      "name": "a Bearer token in the condition beside a query",
+      "type": "log",
+      "input": {
+        "message": "x",
+        "err": {
+          "sql": "select a from t",
+          "where": "a = Bearer 8S-4932-joRpTiLiabc-77-x"
+        }
+      },
+      "expected": {
+        "message": "x",
+        "err": {
+          "sql": "select a from t",
+          "where": "a = Bearer [redacted]"
+        }
+      }
+    },
+    {
+      "name": "a sentence of MySQL in the condition, with the logger's name",
+      "type": "log",
+      "input": {
+        "logger": "sequelize",
+        "message": "x",
+        "where": "select x from t where a = \"ana\": Error 1054 (42S22): Unknown column"
+      },
+      "expected": {
+        "logger": "sequelize",
+        "message": "x",
+        "where": "select x from t where a = \"[redacted]\": Error [redacted] ([redacted]): Unknown column"
+      }
+    }
+  ],
+  "steps_about": "A log as a step of the trail (breadcrumbs.json), in one line and cut at 300 characters. The value is hidden before that: afterwards, a password would have lost the @ that ends it, and Postgres's lines the break that starts them. The step is read with the log's logger, as the log is. Only the ASCII spaces are joined into one: an unusual space may be part of a secret, and as a plain one it would end it before the redaction.",
   "steps": [
     {
       "name": "a password that would be cut",
@@ -791,9 +2506,19 @@
       "name": "a line that would be joined to the one before",
       "input": "oops\nDETAIL:  Token \"ana\" is invalid.",
       "expected": "oops DETAIL: [redacted]"
+    },
+    {
+      "name": "an unusual space in a value",
+      "input": "token=abc1 def",
+      "expected": "token=abc1 def"
+    },
+    {
+      "name": "a Bearer token in a query",
+      "input": "select * from t where a = Bearer 8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "select * from t where a = Bearer [redacted] and b = [redacted]"
     }
   ],
-  "queries_about": "The query of a database span: the attributes `db.query.text` and `db.statement`, whatever instrumentation made the span, before the redaction and before any cut. No option lets a value through. `system` is the span's `db.system.name`, or else `db.system`, in lower case; the names here are how it starts. A query longer than the longest text the SDK sends may stop being read when what goes out has that size. Every scan goes only forward. SQL, for any other system or none: each literal becomes ?, and the rest stays as it was written. A text between single quotes, with '' in it, up to a quote that is not right before an ASCII letter, a digit, _ or a character that is not ASCII. A backslash before a quote is part of the text in `mysql`, `mariadb`, `bigquery`, `gcp.bigquery` and `neo4j` (the ones like MySQL) and after E; it is not in `postgres`, `sqlite`, `mssql`, `microsoft.sql_server`, `oracle`, `cockroachdb`, `db2`, `ibm.db2`, `h2`, `hsqldb` and `derby`; in any other, nobody knows where that text ends, and everything from its start goes. The prefixes E, N, X, B and U& go with the text, and so do Oracle's q'[…]' and nq'[…]'; another word before it stays. A text between $$ or $tag$. A number (digits, or a dot and digits, with the letters, digits, _ and dots that follow, and the exponent's sign), but not the digits of a word, of a name after a dot, or of a placeholder: $1, ?1, @p1, and :1 when no letter, digit, _ or character that is not ASCII is before the colon. The sign before a number stays, and so does the # right before one (#7), which is a comment in the ones like MySQL; #tmp1 is a name. Double quotes are a text in the ones like MySQL. Elsewhere, and between backticks in any, they are a name, which stays when it has only letters, digits, _ . $ - and spaces, at most 300 characters, and becomes ? otherwise: SQLite takes a value there. What is in a comment becomes ?: `--?` up to the line break, `/*?*/` counting the ones inside it, and in the ones like MySQL `#?` and `-- ?`, where `--` is only a comment before a space or the end. A text, a name or a comment that never closes goes to the end. Documents, for `mongodb`, `elasticsearch`, `opensearch`, `dynamodb`, `aws.dynamodb` and `couchdb`, and for a text that starts with { or [ after any spaces: each text between single or double quotes (with \\ before what is escaped) and each number, with its minus sign, becomes \"?\". A text before a colon is the name of a field, and stays by the same rule as a name in SQL. The other words, `true`, `false` and `null` stay. In `mongodb`, the first text of a query that starts with { or [ (after only spaces, { and [) is the name of the command when it is a field and is the `operation` of the span (`db.operation.name`, or else `db.operation`), or when the span says no operation. If it is in `mongodb_on_collection` and its value is a text by the rule of a name, that value is the collection, and stays. If the span says that operation and it is not in `mongodb_commands`, it becomes \"?\". Any other `mongodb` query starts with a word, up to a space, { or [: when what is after its last dot (without what comes from a ( on) is not in `mongodb_commands`, the word becomes ?. Commands, for `redis`, `valkey` and `memcached`: the command stays when it is in `redis_commands`, or is one of `redis_modules`, a dot and 1 to 20 letters or _ (`JSON.SET`), and all its arguments become one ?. The start of the first one stays when it is a letter and up to 39 letters, _ or -, followed by a colon (`GET session:?`), except in AUTH. A text in which every line is only a command and ? marks stays. What is not a command becomes ?: somebody may have sent a value in its place. The lists are compared without case. What stays, on purpose: a word with no quotes in SQL, a name between double quotes, the field names of a document, and the end of a text with a quote nobody escaped before a space ('O' Brien' gives ? Brien?), which cannot be told from valid SQL.",
+  "queries_about": "The query of a database span: the attributes `db.query.text` and `db.statement`, whatever instrumentation made the span, before the redaction and before any cut. No option lets a value through. `system` is the span's `db.system.name`, or else `db.system`, in lower case; the names here are how it starts. A query longer than the longest text the SDK sends may stop being read when what goes out has that size. Every scan goes only forward. SQL, for any other system or none: each literal becomes ?, and the rest stays as it was written. A text between single quotes, with '' in it, up to a quote that is not right before an ASCII letter, a digit, _ or a character that is not ASCII. A backslash before a quote is part of the text in `mysql`, `mariadb`, `bigquery`, `gcp.bigquery` and `neo4j` (the ones like MySQL) and after E; it is not in `postgres`, `sqlite`, `mssql`, `microsoft.sql_server`, `oracle`, `cockroachdb`, `db2`, `ibm.db2`, `h2`, `hsqldb` and `derby`; in any other, nobody knows where that text ends, and everything from its start goes. In every system, `escape '\\'` is as in `statements_about`. The prefixes E, N, X, B and U& go with the text, and so do Oracle's q'[…]' and nq'[…]'; another word before it stays. A text between $$ or $tag$. A number (digits, or a dot and digits, with the letters, digits, _ and dots that follow, and the exponent's sign), but not the digits of a word, of a name after a dot, or of a placeholder: $1, ?1, @p1, and :1 when no letter, digit, _ or character that is not ASCII is before the colon. The sign before a number stays, and so does the # right before one (#7), which is a comment in the ones like MySQL; #tmp1 is a name. Double quotes are a text in the ones like MySQL. They are a text too, in any system, when the name of the query's first table is between backticks (GORM on SQLite). Elsewhere, and between backticks in any, they are a name, which stays when it has only letters, digits, _ . $ - and spaces, at most 300 characters, and becomes ? otherwise: SQLite takes a value there. What is in a comment becomes ?: `--?` up to the line break, `/*?*/` counting the ones inside it, and in the ones like MySQL `#?` and `-- ?`, where `--` is only a comment before a space or the end. A text, a name or a comment that never closes goes to the end. Documents, for `mongodb`, `elasticsearch`, `opensearch`, `dynamodb`, `aws.dynamodb` and `couchdb`, and for a text that starts with { or [ after any spaces: each text between single or double quotes (with \\ before what is escaped) and each number, with its minus sign, becomes \"?\". A text before a colon is the name of a field, and stays by the same rule as a name in SQL. The other words, `true`, `false` and `null` stay. In `mongodb`, the first text of a query that starts with { or [ (after only spaces, { and [) is the name of the command when it is a field and is the `operation` of the span (`db.operation.name`, or else `db.operation`), or when the span says no operation. If it is in `mongodb_on_collection` and its value is a text by the rule of a name, that value is the collection, and stays. If the span says that operation and it is not in `mongodb_commands`, it becomes \"?\". Any other `mongodb` query starts with a word, up to a space, { or [: when what is after its last dot (without what comes from a ( on) is not in `mongodb_commands`, the word becomes ?. Commands, for `redis`, `valkey` and `memcached`: the command stays when it is in `redis_commands`, or is one of `redis_modules`, a dot and 1 to 20 letters or _ (`JSON.SET`), and all its arguments become one ?. The start of the first one stays when it is a letter and up to 39 letters, _ or -, followed by a colon (`GET session:?`), except in AUTH. A text in which every line is only a command and ? marks stays. What is not a command becomes ?: somebody may have sent a value in its place. The lists are compared without case. What stays, on purpose: a word with no quotes in SQL, a name between double quotes, the field names of a document, and the end of a text with a quote nobody escaped before a space ('O' Brien' gives ? Brien?), which cannot be told from valid SQL.",
   "redis_commands": [
     "acl",
     "add",
@@ -1488,6 +3213,52 @@
       "system": "mongodb",
       "input": "db.users.find({\"a\":1})",
       "expected": "db.users.find({\"a\":\"?\"})"
+    },
+    {
+      "name": "the backslash of an escape, sqlite",
+      "system": "sqlite",
+      "input": "select a from t where e like '%ana%' escape '\\' and b = ' bia' limit 5",
+      "expected": "select a from t where e like ? escape ? and b = ? limit ?"
+    },
+    {
+      "name": "the backslash of an escape, MySQL",
+      "system": "mysql",
+      "input": "select a from t where e like '%ana%' escape '\\' and b = ' bia' limit 5",
+      "expected": "select a from t where e like ? escape ? and b = ? limit ?"
+    },
+    {
+      "name": "the backslash of an escape, a database nobody named",
+      "input": "select a from t where e like '%ana%' escape '\\' and b = ' bia' limit 5",
+      "expected": "select a from t where e like ? escape ? and b = ? limit ?"
+    },
+    {
+      "name": "a table between backticks: the double quotes are a text, sqlite",
+      "system": "sqlite",
+      "input": "update `people` set `name` = \"ana\" where id = 5",
+      "expected": "update `people` set `name` = ? where id = ?"
+    },
+    {
+      "name": "a table between backticks: the double quotes are a text, a database nobody named",
+      "input": "update `people` set `name` = \"ana\" where id = 5",
+      "expected": "update `people` set `name` = ? where id = ?"
+    },
+    {
+      "name": "a Bearer token with numbers in it",
+      "system": "postgresql",
+      "input": "select * from t where a = Bearer 8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "select * from t where a = Bearer [redacted] and b = ?"
+    },
+    {
+      "name": "a secret field with numbers in it",
+      "system": "postgresql",
+      "input": "select * from t where token = 8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "select * from t where token = ? and b = ?"
+    },
+    {
+      "name": "the password of an address with numbers in it",
+      "system": "postgresql",
+      "input": "select * from t where a = https://shop:4932-joRp:TiLi@db/shop",
+      "expected": "select * from t where a = https://shop:[redacted]@db/shop"
     }
   ],
   "query_names_about": "The name of a span that has a query: some instrumentations use the query's beginning. It goes through the same rule when the query starts with it, or when it has a single or a double quote.",
@@ -1670,306 +3441,282 @@
       }
     }
   ],
-  "cost_max_ms": 50,
-  "cost_about": "Texts built to hang the search, as in redact.json: repeated pieces ([text, times]) that assemble the input and the expected. Each one finishes within cost_max_ms (the best time of three).",
+  "cost_growth_about": "How the cost is measured, in every language: by how the time grows, and not by how long it takes, so that a slow machine passes and a quadratic rule does not. Each case runs whole, and with the times of every piece divided by `part` (at least 1); a linear rule takes about `part` times longer in the whole one, and a quadratic one, `part` squared. The time of each is the best of `tries`, each one repeated until it takes at least 1 ms, so that the clock is not what is measured. When the whole one takes more than `max_ratio` times the other, both are measured again, up to `tries` times, and it fails when none passes. `max_ms`, for one run of the whole, is only against a hang. `expected` is for the whole text.",
+  "cost_growth": {
+    "part": 4,
+    "max_ratio": 8,
+    "tries": 5,
+    "max_ms": 5000
+  },
+  "cost_about": "Texts built to hang the search, as in redact.json: repeated pieces ([text, times]) that assemble the input and the expected. `cost_growth` says how each one is measured.",
   "cost": [
     {
       "name": "addresses with no end",
-      "input": [
-        [
-          "a://b:c",
-          4500
-        ]
-      ],
-      "expected": [
-        [
-          "a://b:c",
-          4500
-        ]
-      ]
+      "input": [["a://b:c", 4500]],
+      "expected": [["a://b:c", 4500]]
     },
     {
       "name": "addresses with ports",
-      "input": [
-        [
-          "a://b:1/",
-          4000
-        ]
-      ],
-      "expected": [
-        [
-          "a://b:1/",
-          4000
-        ]
-      ]
+      "input": [["a://b:1/", 4000]],
+      "expected": [["a://b:1/", 4000]]
     },
     {
       "name": "a user that does not end",
-      "input": [
-        [
-          "://",
-          10000
-        ]
-      ],
-      "expected": [
-        [
-          "://",
-          10000
-        ]
-      ]
+      "input": [["://", 10000]],
+      "expected": [["://", 10000]]
     },
     {
       "name": "keys with no end",
-      "input": [
-        [
-          " (a)=(b",
-          4500
-        ]
-      ],
+      "input": [[" (a)=(b", 4500]],
       "expected": [
-        [
-          " (a)=(",
-          1
-        ],
-        [
-          "[redacted]",
-          1
-        ],
-        [
-          ")=(",
-          1
-        ],
-        [
-          "[redacted]",
-          1
-        ]
+        [" (a)=(", 1],
+        ["[redacted]", 1],
+        [")=(", 1],
+        ["[redacted]", 1]
       ]
     },
     {
       "name": "details, one after the other",
-      "input": [
-        [
-          "\nDETAIL:  x",
-          2900
-        ]
-      ],
-      "expected": [
-        [
-          "\nDETAIL:  [redacted]",
-          2900
-        ]
-      ]
+      "input": [["\nDETAIL:  x", 2900]],
+      "expected": [["\nDETAIL:  [redacted]", 2900]]
     },
     {
       "name": "sentences that never end",
-      "input": [
-        [
-          "value \"",
-          4500
-        ]
-      ],
-      "expected": [
-        [
-          "value \"",
-          4500
-        ]
-      ]
+      "input": [["value \"", 4500]],
+      "expected": [["value \"", 4500]]
     },
     {
       "name": "quotes in a statement",
       "input": [
-        [
-          "select 'a',",
-          2800
-        ],
-        [
-          " 1 - x",
-          1
-        ]
+        ["select 'a',", 2800],
+        [" 1 - x", 1]
       ],
       "expected": [
-        [
-          "select '[redacted]',",
-          2800
-        ],
-        [
-          " [redacted] - x",
-          1
-        ]
+        ["select '[redacted]',", 2800],
+        [" [redacted] - x", 1]
       ]
     },
     {
       "name": "statements after a colon",
-      "input": [
-        [
-          ":\nupdate a ",
-          2700
-        ]
-      ],
-      "expected": [
-        [
-          ":\nupdate a ",
-          2700
-        ]
-      ]
+      "input": [[":\nupdate a ", 2700]],
+      "expected": [[":\nupdate a ", 2700]]
     },
     {
       "name": "brackets with no statement",
-      "input": [
-        [
-          "] [update a",
-          2900
-        ]
-      ],
-      "expected": [
-        [
-          "] [update a",
-          2900
-        ]
-      ]
+      "input": [["] [update a", 2900]],
+      "expected": [["] [update a", 2900]]
     },
     {
       "name": "statements before a dash with no literal",
-      "input": [
-        [
-          "select a from b - ",
-          1800
-        ]
-      ],
-      "expected": [
-        [
-          "select a from b - ",
-          1800
-        ]
-      ]
+      "input": [["select a from b - ", 1800]],
+      "expected": [["select a from b - ", 1800]]
     },
     {
       "name": "first words that start no statement",
       "input": [
-        [
-          "select ",
-          4600
-        ],
-        [
-          " - x",
-          1
-        ]
+        ["select ", 4600],
+        [" - x", 1]
       ],
       "expected": [
-        [
-          "select ",
-          4600
-        ],
-        [
-          " - x",
-          1
-        ]
+        ["select ", 4600],
+        [" - x", 1]
       ]
     },
     {
       "name": "updates with no end",
       "input": [
-        [
-          "update a set b ",
-          2100
-        ],
-        [
-          "- x",
-          1
-        ]
+        ["update a set b ", 2100],
+        ["- x", 1]
       ],
       "expected": [
-        [
-          "update a set b ",
-          2100
-        ],
-        [
-          "- x",
-          1
-        ]
+        ["update a set b ", 2100],
+        ["- x", 1]
       ]
     },
     {
       "name": "dashes with no error near them",
-      "input": [
-        [
-          " - near",
-          4600
-        ]
-      ],
-      "expected": [
-        [
-          " - near",
-          4600
-        ]
-      ]
+      "input": [[" - near", 4600]],
+      "expected": [[" - near", 4600]]
     },
     {
       "name": "stack lines with a dash",
-      "input": [
-        [
-          "\n    at a - b",
-          2300
-        ]
-      ],
-      "expected": [
-        [
-          "\n    at a - b",
-          2300
-        ]
-      ]
+      "input": [["\n    at a - b", 2300]],
+      "expected": [["\n    at a - b", 2300]]
     },
     {
       "name": "numbers in a statement",
       "input": [
-        [
-          "Failed query: ",
-          1
-        ],
-        [
-          "1,",
-          16000
-        ]
+        ["Failed query: ", 1],
+        ["1,", 16000]
       ],
       "expected": [
-        [
-          "Failed query: ",
-          1
-        ],
-        [
-          "[redacted],",
-          16000
-        ]
+        ["Failed query: ", 1],
+        ["[redacted],", 16000]
       ]
     },
     {
       "name": "commands with no end",
-      "input": [
-        [
-          "Command # (",
-          2900
-        ]
-      ],
-      "expected": [
-        [
-          "Command # (",
-          2900
-        ]
-      ]
+      "input": [["Command # (", 2900]],
+      "expected": [["Command # (", 2900]]
     },
     {
       "name": "columns with a name",
+      "input": [["no such column: a; ", 1700]],
+      "expected": [["no such column: a; ", 1700]]
+    },
+    {
+      "name": "comments with no end",
+      "input": [["/* query: ", 3000]],
+      "expected": [["/* query: ", 3000]]
+    },
+    {
+      "name": "leads with no statement",
+      "input": [["(0.5ms)  ", 3500]],
+      "expected": [["(0.5ms)  ", 3500]]
+    },
+    {
+      "name": "first words, one per line, and no table",
+      "input": [["\nselect ", 4000]],
+      "expected": [["\nselect ", 4000]]
+    },
+    {
+      "name": "pieces of a statement with no end",
+      "input": [["near \"", 5000]],
+      "expected": [["near \"", 5000]]
+    },
+    {
+      "name": "queries, one after the other",
+      "input": [["(0.5ms)  select a from b where c = 1\n", 800]],
+      "expected": [["(0.5ms)  select a from b where c = [redacted]\n", 800]]
+    },
+    {
+      "name": "parameters that never close",
       "input": [
-        [
-          "no such column: a; ",
-          1700
-        ]
+        ["(0.5ms)  select a from b where c = $1 ", 1],
+        ["[\"a ", 8000]
+      ],
+      "expected": [["(0.5ms)  select a from b where c = $1 [[redacted]", 1]]
+    },
+    {
+      "name": "colours",
+      "input": [["\u001b[1m", 7000]],
+      "expected": [["\u001b[1m", 7000]]
+    },
+    {
+      "name": "dashes in a statement alone",
+      "input": [
+        ["select a from b where c = 'x' and d", 1],
+        [" - d", 7000]
       ],
       "expected": [
-        [
-          "no such column: a; ",
-          1700
-        ]
+        ["select a from b where c = '[redacted]' and d", 1],
+        [" - d", 7000]
+      ]
+    },
+    {
+      "name": "parameters and callers in a statement alone",
+      "input": [
+        ["insert into t values (5ms", 1],
+        ["- [\\\"\n    at \t", 1500]
+      ],
+      "expected": [
+        ["insert into t values (5ms", 1],
+        ["- [[redacted]\n    at \t", 1500]
+      ]
+    },
+    {
+      "name": "values that MongoDB considered and never close",
+      "input": [["consideredValue: {", 1700]],
+      "expected": [["consideredValue: [redacted]", 1]]
+    },
+    {
+      "name": "addresses that are not, with no value",
+      "input": [[" does not appear to be an IPv4 or IPv6 ", 800]],
+      "expected": [[" does not appear to be an IPv4 or IPv6 ", 800]]
+    },
+    {
+      "name": "values that pgx never says the format of",
+      "input": [["unable to encode ", 1900]],
+      "expected": [["unable to encode ", 1900]]
+    },
+    {
+      "name": "queries in a JSON that never close",
+      "input": [["\"sql\":\"", 4500]],
+      "expected": [["\"sql\":\"", 4500]]
+    },
+    {
+      "name": "parameters in a JSON that never close",
+      "input": [
+        ["{\"sql\":\"select a from b\",\"args\":[", 1],
+        ["{\"args\":[", 3000]
+      ],
+      "expected": [
+        ["{\"sql\":\"select a from b\",\"args\":[", 1],
+        ["[redacted]", 1]
+      ]
+    },
+    {
+      "name": "syntax errors, each in a line",
+      "input": [["near \"a\": syntax error\n", 1400]],
+      "expected": [["near \"a\": syntax error\n", 1400]]
+    },
+    {
+      "name": "knex's bindings with no bracket that closes",
+      "input": [
+        ["bindings: [", 2700],
+        ["__knexQueryUid: 'a'", 1]
+      ],
+      "expected": [
+        ["bindings: [", 2700],
+        ["__knexQueryUid: 'a'", 1]
+      ]
+    },
+    {
+      "name": "a statement whose value has a lead, many times",
+      "input": [
+        ["update t set a = 'x', b = '", 1],
+        ["(0.001) select ", 2000],
+        ["'", 1]
+      ],
+      "expected": [["update t set a = '[redacted]', b = '[redacted]'", 1]]
+    },
+    {
+      "name": "statements, each with a lead that isn't one",
+      "input": [["update t set a = ? (0.001) x\n", 1100]],
+      "expected": [["update t set a = ? ([redacted]) x\n", 1100]]
+    },
+    {
+      "name": "EF Core's parameters that never end, each in a line",
+      "input": [["[Parameters=[a\n", 2000]],
+      "expected": [["[Parameters=[[redacted]", 1]]
+    },
+    {
+      "name": "lists of parameters that never close",
+      "input": [
+        ["Query: select a from t where a = ?", 1],
+        [" args: [a", 3000]
+      ],
+      "expected": [["Query: select a from t where a = ? args: [[redacted]", 1]]
+    },
+    {
+      "name": "a sentence and a lead, many times",
+      "input": [["Key (a)=(b (0.001) select 1) already exists.\n", 700]],
+      "expected": [["Key (a)=([redacted]) already exists.\n", 700]]
+    },
+    {
+      "name": "queries in a JSON, each with a quote that never closes",
+      "input": [["{\"sql\":\"select a from b where 'x\"}", 900]],
+      "expected": [["{\"sql\":\"select a from b where '[redacted]\"}", 900]]
+    },
+    {
+      "name": "a query with secret fields, one after the other",
+      "input": [
+        ["select * from t where ", 1],
+        ["token = 8S-4932-x and ", 1400]
+      ],
+      "expected": [
+        ["select * from t where ", 1],
+        ["token = [redacted] and ", 1400]
       ]
     }
   ],
@@ -1977,102 +3724,40 @@
   "query_cost": [
     {
       "name": "numbers",
-      "input": [
-        [
-          "1,",
-          16000
-        ]
-      ],
-      "expected": [
-        [
-          "?,",
-          16000
-        ]
-      ]
+      "input": [["1,", 16000]],
+      "expected": [["?,", 16000]]
     },
     {
       "name": "dollars",
-      "input": [
-        [
-          "$a",
-          16000
-        ]
-      ],
+      "input": [["$a", 16000]],
       "expected": [
-        [
-          "?a",
-          1
-        ],
-        [
-          "$a",
-          15996
-        ]
+        ["?a", 1],
+        ["$a", 15996]
       ]
     },
     {
       "name": "comments inside comments",
-      "input": [
-        [
-          "/*",
-          16000
-        ]
-      ],
-      "expected": [
-        [
-          "/*?",
-          1
-        ]
-      ]
+      "input": [["/*", 16000]],
+      "expected": [["/*?", 1]]
     },
     {
       "name": "comments inside comments, with one end far away",
       "input": [
-        [
-          "/*",
-          16000
-        ],
-        [
-          "*/",
-          1
-        ]
+        ["/*", 16000],
+        ["*/", 1]
       ],
-      "expected": [
-        [
-          "/*?*/",
-          1
-        ]
-      ]
+      "expected": [["/*?*/", 1]]
     },
     {
       "name": "texts",
-      "input": [
-        [
-          "'a',",
-          8000
-        ]
-      ],
-      "expected": [
-        [
-          "?,",
-          8000
-        ]
-      ]
+      "input": [["'a',", 8000]],
+      "expected": [["?,", 8000]]
     },
     {
       "name": "documents",
       "system": "mongodb",
-      "input": [
-        [
-          "{\"a\":1",
-          3000
-        ]
-      ],
-      "expected": [
-        [
-          "{\"a\":\"?\"",
-          3000
-        ]
-      ]
+      "input": [["{\"a\":1", 3000]],
+      "expected": [["{\"a\":\"?\"", 3000]]
     }
   ]
 }

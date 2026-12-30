@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The redaction of what leaves the app: every SDK hides exactly this. In text, the search inside text (cards by Luhn, not counting numbers whose digits are all the same, CPF and CNPJ by their check digits, and credentials, which not even patterns: false turns off). The document search only matches a sequence of digits (with a dot, hyphen, slash or space between them) that touches no ASCII letter or digit on either side: the release SHA, a UUID and an app's hexadecimal id are not documents. The cost is that a CPF glued to a letter (CPF52998224725) is not found in the text; a field with a sensitive name (cpf, cartao…) is still hidden by its name. A credential in text takes three forms, searched in this order and before the documents: (1) the word Bearer, in any case and with no letter or digit before it, followed by a space and 8 or more token characters (letters, digits and -._~+/=), which become [redacted]; when it is only letters, fewer than 20 of them and maybe a period at the end, it is a word, and stays; (2) a bare JWT, eyJ….eyJ….…, with no letter, digit, hyphen or underscore before it, whether or not the signature is empty; (3) the parameter with a secret name: at the start of the text or after ?, &, ; or a space, a name made of letters, digits, hyphens and underscores followed by =, which contains token, key, senha, secret, password, passwd, code, signature, sig or auth; the value is removed up to the &, the #, the space or the quote. E-mail addresses stay in the text, on purpose: many people need them in their own logs, and the Fita dashboard masks them. In cost, texts built to hang a regular expression, written as repeated pieces ([text, times]) to assemble the input and the expected: each one finishes within cost_max_ms (the best time of three). The parameter expression has to be linear: match only [a-z0-9_-]*= and look for the secret word in the name, inside the replacement function; with the word inside the expression, 33 KB of repeated \"key\" took seconds. And do not let the value of an ordinary parameter consume the separator of the next one. In fields, the field name, ignoring case, hyphens and underscores: credentials always, personal data by default, the extra fields (contained text, or regex) and allow, which releases one exact name of personal data and refuses credentials (refused). The field name also goes through the text redaction, after deciding whether it hides the value. In limits, the caps: 10 levels (the rest becomes […]), 200 fields, 100 items and 32,768 characters plus the ellipsis. The long text cases are ASCII, so they do not depend on how the language counts characters. In ids, the whole data of an item, with the default policy: the ids the SDK itself sets go through intact, if they have the shape of an id (32 lowercase hexadecimal characters in the log's trace_id and in the error's event_id and contexts.trace.trace_id; 16 in the log's span_id and in the error's contexts.trace.span_id). With another shape, or in another field, or in another type of item, redaction applies as usual.",
+  "about": "The redaction of what leaves the app: every SDK hides exactly this. In text, the search inside text (cards by Luhn, not counting numbers whose digits are all the same, CPF and CNPJ by their check digits, and credentials, which not even patterns: false turns off). The document search only matches a sequence of digits (with a dot, hyphen, slash or space between them) that touches no ASCII letter or digit on either side: the release SHA, a UUID and an app's hexadecimal id are not documents. The cost is that a CPF glued to a letter (CPF52998224725) is not found in the text; a field with a sensitive name (cpf, cartao…) is still hidden by its name. A credential in text takes three forms, searched in this order and before the documents: (1) the word Bearer, in any case and with no letter or digit before it, followed by a space and 8 or more token characters (letters, digits and -._~+/=), which become [redacted]; when it is only letters, fewer than 20 of them and maybe a period at the end, it is a word, and stays; (2) a bare JWT, eyJ….eyJ….…, with no letter, digit, hyphen or underscore before it, whether or not the signature is empty; (3) the parameter with a secret name: at the start of the text or after ?, &, ; or a space, a name made of letters, digits, hyphens and underscores followed by =, which contains token, key, senha, secret, password, passwd, code, signature, sig or auth; the value is removed up to the &, the #, the space or the quote. And, last of all, (4) a long word under a secret name with a space between them, which the field of an object takes for prose (`api_key: 8S-4932-…`, `token = 8f3a…`): the name is hidden by the rule of the fields, then come `:` or `=` with any spaces around it, and a value of 16 characters or more with an ASCII letter and a digit in it, up to a space, a quote, a backslash or one of `$ ( ) [ ] { } < > , ; | * % ? : = @ & #`; right before a `(` it is a function, and stays. In Bearer, the colour of a terminal may come before the word, before the space or after it, and before a JWT too (ESC, or \\u001b, \\x1b, \\e and \\033 written out, then `[`, up to 20 digits and semicolons, and `m`). E-mail addresses stay in the text, on purpose: many people need them in their own logs, and the Fita dashboard masks them. In cost, texts built to hang a regular expression, written as repeated pieces ([text, times]) to assemble the input and the expected: `cost_growth` says how each one is measured. The parameter expression has to be linear: match only [a-z0-9_-]*= and look for the secret word in the name, inside the replacement function; with the word inside the expression, 33 KB of repeated \"key\" took seconds. And do not let the value of an ordinary parameter consume the separator of the next one. In fields, the field name, ignoring case, hyphens and underscores: credentials always, personal data by default, the extra fields (contained text, or regex) and allow, which releases one exact name of personal data and refuses credentials (refused). The field name also goes through the text redaction, after deciding whether it hides the value. In limits, the caps: 10 levels (the rest becomes […]), 200 fields, 100 items and 32,768 characters plus the ellipsis. The long text cases are ASCII, so they do not depend on how the language counts characters. In ids, the whole data of an item, with the default policy: the ids the SDK itself sets go through intact, if they have the shape of an id (32 lowercase hexadecimal characters in the log's trace_id and in the error's event_id and contexts.trace.trace_id; 16 in the log's span_id and in the error's contexts.trace.span_id). With another shape, or in another field, or in another type of item, redaction applies as usual.",
   "redacted": "[redacted]",
   "text": [
     {
@@ -290,9 +290,45 @@
       "input": "/x?a=&api-key=k1",
       "patterns": true,
       "expected": "/x?a=&api-key=[redacted]"
+    },
+    {
+      "name": "a long word with letters and digits under a secret name, after a space",
+      "patterns": true,
+      "input": "api_key: 8S-4932-joRpTiLiabc-77-x and b = 1",
+      "expected": "api_key: [redacted] and b = 1"
+    },
+    {
+      "name": "the same, with spaces around the equals sign, and a field after it",
+      "patterns": true,
+      "input": "token = 8f3a9c1d2e4b5a6f7081 user=5",
+      "expected": "token = [redacted] user=5"
+    },
+    {
+      "name": "a short word under a secret name, after a space, stays",
+      "patterns": true,
+      "input": "password: hunter2x9 for ana",
+      "expected": "password: hunter2x9 for ana"
+    },
+    {
+      "name": "the name of a function under a secret name stays",
+      "patterns": true,
+      "input": "privateKey = pki.privateKeyFromAsn1(key)",
+      "expected": "privateKey = pki.privateKeyFromAsn1(key)"
+    },
+    {
+      "name": "a Bearer token between the colours of a terminal",
+      "patterns": true,
+      "input": "sent Bearer \u001b[32m8S-4932-joRpTiLiabc-77-x\u001b[0m ok",
+      "expected": "sent Bearer \u001b[32m[redacted]\u001b[0m ok"
     }
   ],
-  "cost_max_ms": 200,
+  "cost_growth_about": "As in driver_text.json, whose `cost_growth_about` says how it is measured.",
+  "cost_growth": {
+    "part": 4,
+    "max_ratio": 8,
+    "tries": 5,
+    "max_ms": 5000
+  },
   "cost": [
     {
       "name": "the name with the secret word repeated, and no equals sign right after",
@@ -434,9 +470,62 @@
       "expected": [
         ["1 ", 16000]
       ]
+    },
+    {
+      "name": "secret names with a space and a short value",
+      "input": [
+        [
+          "token: a1 ",
+          3000
+        ]
+      ],
+      "expected": [
+        [
+          "token: a1 ",
+          3000
+        ]
+      ]
+    },
+    {
+      "name": "a secret name with too many spaces after it",
+      "input": [
+        [
+          "token",
+          1
+        ],
+        [
+          " ",
+          32000
+        ]
+      ],
+      "expected": [
+        [
+          "token",
+          1
+        ],
+        [
+          " ",
+          32000
+        ]
+      ]
+    },
+    {
+      "name": "bearer and colours that never reach a token",
+      "input": [
+        [
+          "bearer \u001b[1m ",
+          2500
+        ]
+      ],
+      "expected": [
+        [
+          "bearer \u001b[1m ",
+          2500
+        ]
+      ]
     }
   ],
-  "objects_about": "The object the app turned into text before sending (a JSON.stringify in the message, an inspect, a dump, an error message): the value of a field with a hidden name is removed from the text too. The name is decided by the SAME rule as fields (credentials always; personal data by default; fields, allow and regex apply), and not by the list of the URL parameter: code and key stay. patterns does not turn it off. It is a single pass, AFTER Bearer and JWT and before the documents and the URL parameter: before Bearer, authorization:Bearer abc would lose only the word Bearer, and the token would stay. The URL parameter does not touch what this pass already redacted: it skips when, right after the =, comes a quote (with or without backslashes) or a [redacted] followed by a comma, } ] ) a quote, a space, &, # or the end of the text. The cases are for the whole text, with every rule. The name is a sequence of ASCII letters, digits, hyphens and underscores. After it come, if present, the quote that closes it (single or double, with the backslashes of a JSON inside another: it only counts if the character before the name is the same quote) or the ] of [name] (with [ before it), spaces, and the separator: =>, : or = (after [name], only =>), and spaces. A separator followed by another : or = does not count (Token::criar, token == x). It only hides if one of these is true: the name was in quotes; it was [name] =>; the value starts with a quote; before the name there is { [ ( or a comma, with or without a space in between; or the separator is a : glued to the value, which does not start with //. That is what separates the object from prose: 'o token: expirado ontem' stays. The value that is removed: (a) in quotes, up to the same quote with the same number of backslashes before it, and the quotes stay; without the closing quote (truncated text), up to the end of the text; (b) { or [, up to the matching closer, not counting what is in quotes (which close as in a), or up to the end of the text; (c) bare, up to the comma, } or ] or the line break, and also up to the space if the name was in quotes or the separator is a glued :, and up to the ) in the others; after [name] =>, up to the line break. The trailing space is not part of the bare value. An empty value changes nothing. What is removed becomes [redacted]. Running it again on text already redacted changes nothing. The cost: a harmless value under a secret name is removed ('token':'expirado'), and a password with a space in the Go format (senha:duas palavras) is only removed up to the space. A quote written as \\u0022, which System.Text.Json uses in a JSON inside another, does not count as a quote, and the secret there gets through. objects_cost follows the rule of cost: linear, within the same deadline.",
+  "objects_about": "The object the app turned into text before sending (a JSON.stringify in the message, an inspect, a dump, an error message): the value of a field with a hidden name is removed from the text too. The name is decided by the SAME rule as fields (credentials always; personal data by default; fields, allow and regex apply), and not by the list of the URL parameter: code and key stay. patterns does not turn it off. It is a single pass, AFTER Bearer and JWT and before the documents and the URL parameter: before Bearer, authorization:Bearer abc would lose only the word Bearer, and the token would stay. The URL parameter does not touch what this pass already redacted: it skips when, right after the =, comes a quote (with or without backslashes) or a [redacted] followed by a comma, } ] ) a quote, a space, &, # or the end of the text. The cases are for the whole text, with every rule. The name is a sequence of ASCII letters, digits, hyphens and underscores. After it come, if present, the quote that closes it (single or double, with the backslashes of a JSON inside another: it only counts if the character before the name is the same quote) or the ] of [name] (with [ before it), spaces, and the separator: =>, : or = (after [name], only =>), and spaces. A separator followed by another : or = does not count (Token::criar, token == x). It only hides if one of these is true: the name was in quotes; it was [name] =>; the value starts with a quote; before the name there is { [ ( or a comma, with or without a space in between; or the separator is a : glued to the value, which does not start with //. That is what separates the object from prose: 'o token: expirado ontem' stays. The value that is removed: (a) in quotes, up to the same quote with the same number of backslashes before it, and the quotes stay; without the closing quote (truncated text), up to the end of the text; (b) { or [, up to the matching closer, not counting what is in quotes (which close as in a), or up to the end of the text; (c) bare, up to the comma, } or ] or the line break, and also up to the space if the name was in quotes or the separator is a glued :, and up to the ) in the others; after [name] =>, up to the line break. The trailing space is not part of the bare value. An empty value changes nothing. What is removed becomes [redacted]. Running it again on text already redacted changes nothing. The cost: a harmless value under a secret name is removed ('token':'expirado'), and a password with a space in the Go format (senha:duas palavras) is only removed up to the space. A quote written as \\u0022, which System.Text.Json uses in a JSON inside another, does not count as a quote, and the secret there gets through. objects_cost follows the rule of cost.",
   "objects": [
     {
       "name": "JSON in the text",
@@ -1796,11 +1885,37 @@
     }
   ],
   "v2": {
-    "about": "Version 2 of the rule (December 24, 2026): hiding by name stops hiding what cannot be a secret, and the app has the last word. Every SDK follows it: the cases here take the place of the ones in `replaces`. Three changes. (1) A value that cannot be a secret stays, under a name hidden by the built-in lists: true and false, always; and a number (or, in a text, a bare number), when the name has the word `tokens`, in the plural, and nothing else of a credential (prompt_tokens, maxTokens). Any other number is still hidden (password: 123456, reset_token: 482913, password_reset_tokens: 5), and so are a quoted number and a list. It applies to a field, to the field of an object in the text and to a parameter in the text, whose value is compared without the comma, semicolon or closing bracket at its end. A name the app added in `fields` hides every value. (2) The names of personal data (cartao, card, cvv, cpf, cnpj) count as a whole word of the name, in the singular or the plural, and not as a piece of one: words are split at anything that is not an ASCII letter and at a capital (cardNumber, CPFCliente, card_number, cpf2), and creditcard, debitcard and cardnumber, written together, count too. discard, cardinality and scorecard stay. Credentials still count anywhere in the name (accesstoken). (3) `allow` releases any exact name, credentials included, in a field, in an object in the text and in a parameter; `released` lists the credentials it released, and the SDK warns about them once. Only the exact name: token_count does not release token. The value released still goes through the text redaction, so Bearer and a JWT never go out.",
+    "about": "Version 2 of the rule (December 24, 2026): hiding by name stops hiding what cannot be a secret, and the app has the last word. Every SDK follows it: the cases here take the place of the ones in `replaces`. Five changes. (1) A value that cannot be a secret stays, under a name hidden by the built-in lists: true and false, always; and a number (or, in a text, a bare number), when the name has the word `tokens`, in the plural, and nothing else of a credential (prompt_tokens, maxTokens). Any other number is still hidden (password: 123456, reset_token: 482913, password_reset_tokens: 5), and so are a quoted number and a list. It applies to a field, to the field of an object in the text and to a parameter in the text, whose value is compared without the comma, semicolon or closing bracket at its end. A name the app added in `fields` hides every value. (2) The names of personal data (cartao, card, cvv, cpf, cnpj) count as a whole word of the name, in the singular or the plural, and not as a piece of one: words are split at anything that is not an ASCII letter and at a capital (cardNumber, CPFCliente, card_number, cpf2), and creditcard, debitcard and cardnumber, written together, count too. discard, cardinality and scorecard stay. Credentials still count anywhere in the name (accesstoken). (3) `allow` releases any exact name, credentials included, in a field, in an object in the text and in a parameter; `released` lists the credentials it released, and the SDK warns about them once. Only the exact name: token_count does not release token. The value released still goes through the text redaction, so Bearer and a JWT never go out. (4) The spaces. A space inside a line is one of `spaces`, written as code points, because each language's idea of a space is another: any of them may come before the name of a parameter, before and after the separator of an object's field, and between Bearer and the token. A bare value ends only at an ASCII space, tab or line break, as before, so an unusual space in it belongs to it, and `true` followed by one is not `true`. A colon counts as glued to the value unless an ASCII space comes right after it. (5) A parameter in a text named exactly decode stays when its whole value is a number and ms, us, µs, ns or s (decode=1.5ms): it is how long Ecto took to read the rows, and only looks like a credential because it has `code` in it. No other name with `code` has this, and `fields` still hides it.",
     "replaces": [
       "the name contains the word",
       "allow does not release credentials",
       "allow releases personal data, not credentials"
+    ],
+    "spaces": [
+      "0020",
+      "0009",
+      "000b",
+      "000c",
+      "0085",
+      "00a0",
+      "1680",
+      "2000",
+      "2001",
+      "2002",
+      "2003",
+      "2004",
+      "2005",
+      "2006",
+      "2007",
+      "2008",
+      "2009",
+      "200a",
+      "2028",
+      "2029",
+      "202f",
+      "205f",
+      "3000",
+      "feff"
     ],
     "text": [
       {
@@ -1817,6 +1932,16 @@
         "name": "a number in a secret parameter does not go out",
         "input": "reset_token=482913 tokens=5a",
         "expected": "reset_token=[redacted] tokens=[redacted]"
+      },
+      {
+        "name": "Ecto's decode, how long it took, stays",
+        "input": "QUERY OK db=0.6ms decode=1.5ms queue=41.4ms idle=0.0ms",
+        "expected": "QUERY OK db=0.6ms decode=1.5ms queue=41.4ms idle=0.0ms"
+      },
+      {
+        "name": "a time under another name with code, and a decode that is not a time",
+        "input": "x_decode=5ms code=5ms decode=5 decode=abc1",
+        "expected": "x_decode=[redacted] code=[redacted] decode=[redacted] decode=[redacted]"
       },
       {
         "name": "a second parameter inside the value does not go out",
@@ -1842,6 +1967,31 @@
         },
         "input": "max_tokens=500 {max_tokens: 500}",
         "expected": "max_tokens=[redacted] {max_tokens: [redacted]}"
+      },
+      {
+        "name": "an unusual space after Bearer",
+        "input": "Bearer abcdef123456",
+        "expected": "Bearer [redacted]"
+      },
+      {
+        "name": "an unusual space before a parameter",
+        "input": "token=abc",
+        "expected": "token=[redacted]"
+      },
+      {
+        "name": "an unusual space at the start of the value",
+        "input": "token=﻿abc",
+        "expected": "token=[redacted]"
+      },
+      {
+        "name": "an unusual space in the middle of the value",
+        "input": "/x?token=a bc&id=7",
+        "expected": "/x?token=[redacted]&id=7"
+      },
+      {
+        "name": "true and an unusual space",
+        "input": "password=true﻿abc",
+        "expected": "password=[redacted]"
       }
     ],
     "objects": [
@@ -1875,6 +2025,21 @@
         },
         "input": "{\"cpf\":\"1\",\"senha\":\"2\",\"senha2\":\"3\"}",
         "expected": "{\"cpf\":\"1\",\"senha\":\"2\",\"senha2\":\"[redacted]\"}"
+      },
+      {
+        "name": "an unusual space before the separator",
+        "input": "{token :abc}",
+        "expected": "{token :[redacted]}"
+      },
+      {
+        "name": "an unusual space after the separator",
+        "input": "{token:　abc, id: 7}",
+        "expected": "{token:　[redacted], id: 7}"
+      },
+      {
+        "name": "an unusual space in prose",
+        "input": "o token : expirado ontem",
+        "expected": "o token : expirado ontem"
       }
     ],
     "fields": [

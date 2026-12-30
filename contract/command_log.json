@@ -1,0 +1,690 @@
+{
+  "version": 1,
+  "about": "The log of the commands of MongoDB's own drivers (Node, Java, .NET, Python, Ruby, Go), with their log at debug: the whole command, with every value the app sent, and the whole reply. The names of the fields come from MongoDB's specification (command-logging-and-monitoring and logging, in mongodb/specifications). It is part of what `driver_text.json` hides, with the same rules: it runs on every text and every item the redaction reads, after the password of an address and beside every other rule of the texts (below), no option lets a value through, and every search is linear. The command, its collection and the names of the fields stay, and each value becomes `?`, as in the `queries` of `driver_text.json` for `mongodb`; the redaction of the texts comes after that. true, false and null stay.",
+  "texts_about": "The log in one text. What says that it is one, and nothing else does: (1) commandName and requestId, ignoring case, with a number after requestId: only one of : = > \" ' ` \\ ] and spaces between them, at most 40, and no letter, digit, _ or - right after the number; or the number glued to the name. (2) `The request ID is N`, or `The requestID is N` (Java, and the specification's sentence). In both, a document is what starts with { after `command` or `reply`, ignoring case, with at most 40 of the same characters between them. (3) .NET, which writes the values alone: `Command started NAME DATABASE {` and `Command succeeded NAME DATABASE MILLISECONDS {`. (4) Ruby: `req:N … | … | STARTED | {`. (5) Elixir, whose driver has a log of its own: `CMD name \"collection\" [` (or a number or - in the place of the collection), up to the last ` db=Nms` of the text, or its end: what is between them becomes [redacted]. A document may be between quotes, and those may have backslashes before them (a text inside another): it is read without them, up to 4 levels, and goes out with the same ones. A document that is not whole, or is not JSON (what the driver cut, which ends with `...`; Ruby's; ObjectId(…), in .NET's version 2), becomes [redacted], with the quote that opens it, and so does everything after it: nothing there says where the values end. What this rule takes out never keeps another rule from seeing what it needs (the end of a statement, `QUERY OK`): every other rule for the texts of a driver reads the text twice, as it came and without what this one took, and what either reading hides is hidden. A sentence that starts inside a whole document, in one of its values, ends with the document.",
+  "texts": [
+    {
+      "name": "Node, an insert",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"insert\":\"people\",\"documents\":[{\"_id\":41771,\"name\":\"ana \\\\\"the\\\\\" \\\\\\\\ silva\",\"age\":41,\"tags\":[\"vip\",41772,null,true],\"address\":{\"street\":\"9 oak\",\"geo\":[-23.5505,46.6333]}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}' }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"insert\":\"people\",\"documents\":[{\"_id\":\"?\",\"name\":\"?\",\"age\":\"?\",\"tags\":[\"?\",\"?\",null,true],\"address\":{\"street\":\"?\",\"geo\":[\"?\",\"?\"]}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"?\",\"subType\":\"?\"}}},\"$db\":\"?\"}' }"
+    },
+    {
+      "name": "Node, the types of BSON",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"insert\":\"people\",\"documents\":[{\"id\":{\"$oid\":\"6b32fcae31a19787c3a9ea99\"},\"money\":{\"$numberDecimal\":\"41771.36\"},\"at\":{\"$date\":\"2026-10-12T17:49:24Z\"},\"code\":{\"$code\":\"return \\\\\"ana\\\\\"\"},\"re\":{\"$regularExpression\":{\"pattern\":\"ana.*\",\"options\":\"i\"}}},{\"weird \\\\\"field\\\\\"\":\"ana\",\"a.b\":\"bia\"}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}' }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"insert\":\"people\",\"documents\":[{\"id\":{\"$oid\":\"?\"},\"money\":{\"$numberDecimal\":\"?\"},\"at\":{\"$date\":\"?\"},\"code\":{\"$code\":\"?\"},\"re\":{\"$regularExpression\":{\"pattern\":\"?\",\"options\":\"?\"}}},{\"?\":\"?\",\"a.b\":\"?\"}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"?\",\"subType\":\"?\"}}},\"$db\":\"?\"}' }"
+    },
+    {
+      "name": "Node, an update",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'update', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"update\":\"people\",\"updates\":[{\"q\":{\"_id\":41771},\"u\":{\"$set\":{\"name\":\"bia\",\"address.street\":\"8 elm\"},\"$push\":{\"tags\":\"new\"},\"$inc\":{\"age\":3}}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}' }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'update', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"update\":\"people\",\"updates\":[{\"q\":{\"_id\":\"?\"},\"u\":{\"$set\":{\"name\":\"?\",\"address.street\":\"?\"},\"$push\":{\"tags\":\"?\"},\"$inc\":{\"age\":\"?\"}}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"?\",\"subType\":\"?\"}}},\"$db\":\"?\"}' }"
+    },
+    {
+      "name": "Node, an aggregation",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'aggregate', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"aggregate\":\"people\",\"pipeline\":[{\"$match\":{\"name\":\"ana\"}},{\"$group\":{\"_id\":\"$name\",\"n\":{\"$sum\":1}}},{\"$project\":{\"label\":{\"$concat\":[\"for \",\"$_id\"]}}}],\"cursor\":{},\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}' }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'aggregate', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"aggregate\":\"people\",\"pipeline\":[{\"$match\":{\"name\":\"?\"}},{\"$group\":{\"_id\":\"?\",\"n\":{\"$sum\":\"?\"}}},{\"$project\":{\"label\":{\"$concat\":[\"?\",\"?\"]}}}],\"cursor\":{},\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"?\",\"subType\":\"?\"}}},\"$db\":\"?\"}' }"
+    },
+    {
+      "name": "Node, a reply with a duplicate key",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command succeeded', durationMS: 2, reply: '{\"n\":0,\"writeErrors\":[{\"index\":0,\"code\":11000,\"errmsg\":\"E11000 duplicate key error collection: shop.people index: name_1 dup key: { name: \\\\\"ana\\\\\" }\",\"keyPattern\":{\"name\":1},\"keyValue\":{\"name\":\"ana\"}}],\"ok\":1}' }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 7, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command succeeded', durationMS: 2, reply: '{\"n\":\"?\",\"writeErrors\":[{\"index\":\"?\",\"code\":\"?\",\"errmsg\":\"?\",\"keyPattern\":{\"name\":\"?\"},\"keyValue\":{\"name\":\"?\"}}],\"ok\":\"?\"}' }"
+    },
+    {
+      "name": "Node, a value with a single quote",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'find', requestId: 8, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: `{\"find\":\"people\",\"filter\":{\"street\":\"d'agua 9\"},\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}` }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'find', requestId: 8, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: `{\"find\":\"people\",\"filter\":{\"street\":\"?\"},\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"?\",\"subType\":\"?\"}}},\"$db\":\"?\"}` }"
+    },
+    {
+      "name": "Node, a document the driver cut",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 9, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: '{\"insert\":\"people\",\"documents\":[{\"_id\":41771,\"name\":\"ana \\\\\"the\\\\\" \\\\\\\\ silva\",\"age\":41,\"tags\":[\"...' }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'insert', requestId: 9, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command started', command: [redacted]"
+    },
+    {
+      "name": "Node, a failure",
+      "input": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'findAndModify', requestId: 19, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command failed', durationMS: 3, failure: 'E11000 duplicate key error collection: shop.people index: name_1 dup key: { name: \"ana\" }' }",
+      "expected": "{ t: 2026-11-28T10:00:00.000Z, c: 'command', s: 'debug', commandName: 'findAndModify', requestId: 19, driverConnectionId: 1, serverHost: '127.0.0.1', serverPort: 27017, databaseName: 'shop', serverConnectionId: 7n, message: 'Command failed', durationMS: 3, failure: 'E11000 duplicate key error collection: shop.people index: name_1 dup key: {[redacted]}"
+    },
+    {
+      "name": "a line of JSON",
+      "input": "{\"commandName\":\"insert\",\"requestId\":7,\"message\":\"Command started\",\"command\":\"{\\\"insert\\\":\\\"people\\\",\\\"documents\\\":[{\\\"_id\\\":41771,\\\"name\\\":\\\"ana \\\\\\\"the\\\\\\\" \\\\\\\\ silva\\\",\\\"age\\\":41,\\\"tags\\\":[\\\"vip\\\",41772,null,true],\\\"address\\\":{\\\"street\\\":\\\"9 oak\\\",\\\"geo\\\":[-23.5505,46.6333]}}],\\\"ordered\\\":true,\\\"lsid\\\":{\\\"id\\\":{\\\"$binary\\\":{\\\"base64\\\":\\\"5XJZQd3YQ1e3VRxGdBtESQ==\\\",\\\"subType\\\":\\\"04\\\"}}},\\\"$db\\\":\\\"shop\\\"}\"}",
+      "expected": "{\"commandName\":\"insert\",\"requestId\":7,\"message\":\"Command started\",\"command\":\"{\\\"insert\\\":\\\"people\\\",\\\"documents\\\":[{\\\"_id\\\":\\\"?\\\",\\\"name\\\":\\\"?\\\",\\\"age\\\":\\\"?\\\",\\\"tags\\\":[\\\"?\\\",\\\"?\\\",null,true],\\\"address\\\":{\\\"street\\\":\\\"?\\\",\\\"geo\\\":[\\\"?\\\",\\\"?\\\"]}}],\\\"ordered\\\":true,\\\"lsid\\\":{\\\"id\\\":{\\\"$binary\\\":{\\\"base64\\\":\\\"?\\\",\\\"subType\\\":\\\"?\\\"}}},\\\"$db\\\":\\\"?\\\"}\"}"
+    },
+    {
+      "name": "a line of JSON inside another",
+      "input": "{\"log\": \"{\\\"commandName\\\":\\\"update\\\",\\\"requestId\\\":7,\\\"message\\\":\\\"Command started\\\",\\\"command\\\":\\\"{\\\\\\\"update\\\\\\\":\\\\\\\"people\\\\\\\",\\\\\\\"updates\\\\\\\":[{\\\\\\\"q\\\\\\\":{\\\\\\\"_id\\\\\\\":41771},\\\\\\\"u\\\\\\\":{\\\\\\\"$set\\\\\\\":{\\\\\\\"name\\\\\\\":\\\\\\\"bia\\\\\\\",\\\\\\\"address.street\\\\\\\":\\\\\\\"8 elm\\\\\\\"},\\\\\\\"$push\\\\\\\":{\\\\\\\"tags\\\\\\\":\\\\\\\"new\\\\\\\"},\\\\\\\"$inc\\\\\\\":{\\\\\\\"age\\\\\\\":3}}}],\\\\\\\"ordered\\\\\\\":true,\\\\\\\"lsid\\\\\\\":{\\\\\\\"id\\\\\\\":{\\\\\\\"$binary\\\\\\\":{\\\\\\\"base64\\\\\\\":\\\\\\\"5XJZQd3YQ1e3VRxGdBtESQ==\\\\\\\",\\\\\\\"subType\\\\\\\":\\\\\\\"04\\\\\\\"}}},\\\\\\\"$db\\\\\\\":\\\\\\\"shop\\\\\\\"}\\\"}\"}",
+      "expected": "{\"log\": \"{\\\"commandName\\\":\\\"update\\\",\\\"requestId\\\":7,\\\"message\\\":\\\"Command started\\\",\\\"command\\\":\\\"{\\\\\\\"update\\\\\\\":\\\\\\\"people\\\\\\\",\\\\\\\"updates\\\\\\\":[{\\\\\\\"q\\\\\\\":{\\\\\\\"_id\\\\\\\":\\\\\\\"?\\\\\\\"},\\\\\\\"u\\\\\\\":{\\\\\\\"$set\\\\\\\":{\\\\\\\"name\\\\\\\":\\\\\\\"?\\\\\\\",\\\\\\\"address.street\\\\\\\":\\\\\\\"?\\\\\\\"},\\\\\\\"$push\\\\\\\":{\\\\\\\"tags\\\\\\\":\\\\\\\"?\\\\\\\"},\\\\\\\"$inc\\\\\\\":{\\\\\\\"age\\\\\\\":\\\\\\\"?\\\\\\\"}}}],\\\\\\\"ordered\\\\\\\":true,\\\\\\\"lsid\\\\\\\":{\\\\\\\"id\\\\\\\":{\\\\\\\"$binary\\\\\\\":{\\\\\\\"base64\\\\\\\":\\\\\\\"?\\\\\\\",\\\\\\\"subType\\\\\\\":\\\\\\\"?\\\\\\\"}}},\\\\\\\"$db\\\\\\\":\\\\\\\"?\\\\\\\"}\\\"}\"}"
+    },
+    {
+      "name": "a command and a reply in one text",
+      "input": "{\"commandName\":\"update\",\"requestId\":7,\"message\":\"Command started\",\"command\":\"{\\\"update\\\":\\\"people\\\",\\\"updates\\\":[{\\\"q\\\":{\\\"_id\\\":41771},\\\"u\\\":{\\\"$set\\\":{\\\"name\\\":\\\"bia\\\",\\\"address.street\\\":\\\"8 elm\\\"},\\\"$push\\\":{\\\"tags\\\":\\\"new\\\"},\\\"$inc\\\":{\\\"age\\\":3}}}],\\\"ordered\\\":true,\\\"lsid\\\":{\\\"id\\\":{\\\"$binary\\\":{\\\"base64\\\":\\\"5XJZQd3YQ1e3VRxGdBtESQ==\\\",\\\"subType\\\":\\\"04\\\"}}},\\\"$db\\\":\\\"shop\\\"}\"}\n{\"commandName\":\"update\",\"requestId\":7,\"message\":\"Command started\",\"reply\":\"{\\\"n\\\":0,\\\"writeErrors\\\":[{\\\"index\\\":0,\\\"code\\\":11000,\\\"errmsg\\\":\\\"E11000 duplicate key error collection: shop.people index: name_1 dup key: { name: \\\\\\\"ana\\\\\\\" }\\\",\\\"keyPattern\\\":{\\\"name\\\":1},\\\"keyValue\\\":{\\\"name\\\":\\\"ana\\\"}}],\\\"ok\\\":1}\"}",
+      "expected": "{\"commandName\":\"update\",\"requestId\":7,\"message\":\"Command started\",\"command\":\"{\\\"update\\\":\\\"people\\\",\\\"updates\\\":[{\\\"q\\\":{\\\"_id\\\":\\\"?\\\"},\\\"u\\\":{\\\"$set\\\":{\\\"name\\\":\\\"?\\\",\\\"address.street\\\":\\\"?\\\"},\\\"$push\\\":{\\\"tags\\\":\\\"?\\\"},\\\"$inc\\\":{\\\"age\\\":\\\"?\\\"}}}],\\\"ordered\\\":true,\\\"lsid\\\":{\\\"id\\\":{\\\"$binary\\\":{\\\"base64\\\":\\\"?\\\",\\\"subType\\\":\\\"?\\\"}}},\\\"$db\\\":\\\"?\\\"}\"}\n{\"commandName\":\"update\",\"requestId\":7,\"message\":\"Command started\",\"reply\":\"{\\\"n\\\":\\\"?\\\",\\\"writeErrors\\\":[{\\\"index\\\":\\\"?\\\",\\\"code\\\":\\\"?\\\",\\\"errmsg\\\":\\\"?\\\",\\\"keyPattern\\\":{\\\"name\\\":\\\"?\\\"},\\\"keyValue\\\":{\\\"name\\\":\\\"?\\\"}}],\\\"ok\\\":\\\"?\\\"}\"}"
+    },
+    {
+      "name": "Python",
+      "input": "{\"message\": \"Command started\", \"clientId\": {\"$oid\": \"6b32fcae31a19787c3a9ea99\"}, \"command\": \"{\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"ana\\\", \\\"age\\\": {\\\"$gt\\\": 41}}, \\\"limit\\\": 1, \\\"$db\\\": \\\"shop\\\"}\", \"commandName\": \"find\", \"databaseName\": \"shop\", \"requestId\": 7, \"operationId\": 7, \"driverConnectionId\": 1, \"serverConnectionId\": 9, \"serverHost\": \"localhost\", \"serverPort\": 27017}",
+      "expected": "{\"message\": \"Command started\", \"clientId\": {\"$oid\": \"6b32fcae31a19787c3a9ea99\"}, \"command\": \"{\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"?\\\", \\\"age\\\": {\\\"$gt\\\": \\\"?\\\"}}, \\\"limit\\\": \\\"?\\\", \\\"$db\\\": \\\"?\\\"}\", \"commandName\": \"find\", \"databaseName\": \"shop\", \"requestId\": 7, \"operationId\": 7, \"driverConnectionId\": 1, \"serverConnectionId\": 9, \"serverHost\": \"localhost\", \"serverPort\": 27017}"
+    },
+    {
+      "name": "Python, a document the driver cut",
+      "input": "{\"message\": \"Command started\", \"clientId\": {\"$oid\": \"6b32fcae31a19787c3a9ea99\"}, \"command\": \"{\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"ana\\\", \\\"age\\\": ...\", \"commandName\": \"find\", \"databaseName\": \"shop\", \"requestId\": 7, \"operationId\": 7, \"driverConnectionId\": 1, \"serverConnectionId\": 9, \"serverHost\": \"localhost\", \"serverPort\": 27017}",
+      "expected": "{\"message\": \"Command started\", \"clientId\": {\"$oid\": \"6b32fcae31a19787c3a9ea99\"}, \"command\": [redacted]"
+    },
+    {
+      "name": "Go, with slog or an app's own logger",
+      "input": "Command started commandName find requestId 7 command {\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\": {\"$gt\": 41}}, \"limit\": 1, \"$db\": \"shop\"} serverPort 27017",
+      "expected": "Command started commandName find requestId 7 command {\"find\": \"people\", \"filter\": {\"name\": \"?\", \"age\": {\"$gt\": \"?\"}}, \"limit\": \"?\", \"$db\": \"?\"} serverPort 27017"
+    },
+    {
+      "name": "Go, with nothing between the fields",
+      "input": "Command startedcommandNamefindrequestId7command{\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\": {\"$gt\": 41}}, \"limit\": 1, \"$db\": \"shop\"}serverPort27017",
+      "expected": "Command startedcommandNamefindrequestId7command{\"find\": \"people\", \"filter\": {\"name\": \"?\", \"age\": {\"$gt\": \"?\"}}, \"limit\": \"?\", \"$db\": \"?\"}serverPort27017"
+    },
+    {
+      "name": "Go, in logfmt",
+      "input": "msg=\"Command started\" commandName=find requestId=7 command=\"{\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"ana\\\", \\\"age\\\": {\\\"$gt\\\": 41}}, \\\"limit\\\": 1, \\\"$db\\\": \\\"shop\\\"}\" serverPort=27017",
+      "expected": "msg=\"Command started\" commandName=find requestId=7 command=\"{\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"?\\\", \\\"age\\\": {\\\"$gt\\\": \\\"?\\\"}}, \\\"limit\\\": \\\"?\\\", \\\"$db\\\": \\\"?\\\"}\" serverPort=27017"
+    },
+    {
+      "name": "Go, a document the driver cut, in a sentence",
+      "input": "Command started commandName find requestId 7 command {\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\": ... serverPort 27017",
+      "expected": "Command started commandName find requestId 7 command [redacted]"
+    },
+    {
+      "name": "Java",
+      "input": "Command \"find\" started on database \"shop\" using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The request ID is 7 and the operation ID is 5. Command: {\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\": {\"$gt\": 41}}, \"limit\": 1, \"$db\": \"shop\"}",
+      "expected": "Command \"find\" started on database \"shop\" using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The request ID is 7 and the operation ID is 5. Command: {\"find\": \"people\", \"filter\": {\"name\": \"?\", \"age\": {\"$gt\": \"?\"}}, \"limit\": \"?\", \"$db\": \"?\"}"
+    },
+    {
+      "name": "Java, a reply",
+      "input": "Command \"find\" succeeded on database \"shop\" in 1.52 ms using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The request ID is 7 and the operation ID is 5. Command reply: {\"ok\": 1.0, \"cursor\": {\"id\": 0, \"ns\": \"shop.people\", \"firstBatch\": [{\"_id\": {\"$oid\": \"6b32fcae31a19787c3a9ea99\"}, \"name\": \"ana\"}]}}",
+      "expected": "Command \"find\" succeeded on database \"shop\" in 1.52 ms using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The request ID is 7 and the operation ID is 5. Command reply: {\"ok\": \"?\", \"cursor\": {\"id\": \"?\", \"ns\": \"?\", \"firstBatch\": [{\"_id\": {\"$oid\": \"?\"}, \"name\": \"?\"}]}}"
+    },
+    {
+      "name": "Java, a document the driver cut",
+      "input": "Command \"find\" started on database \"shop\" using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The request ID is 7 and the operation ID is 5. Command: {\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\":  ...",
+      "expected": "Command \"find\" started on database \"shop\" using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The request ID is 7 and the operation ID is 5. Command: [redacted]"
+    },
+    {
+      "name": "the sentence of MongoDB's specification",
+      "input": "Command \"find\" started on database \"shop\" using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The requestID is 7 and the operation ID is 5. Command: {\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\": {\"$gt\": 41}}, \"limit\": 1, \"$db\": \"shop\"}",
+      "expected": "Command \"find\" started on database \"shop\" using a connection with driver-generated ID 3 and server-generated ID 9 to localhost:27017. The requestID is 7 and the operation ID is 5. Command: {\"find\": \"people\", \"filter\": {\"name\": \"?\", \"age\": {\"$gt\": \"?\"}}, \"limit\": \"?\", \"$db\": \"?\"}"
+    },
+    {
+      "name": ".NET",
+      "input": "1 2 localhost 27017 9 7 5 Command started find shop { \"find\" : \"people\", \"filter\" : { \"name\" : \"ana\", \"age\" : { \"$gt\" : 41 } }, \"$db\" : \"shop\" }",
+      "expected": "1 2 localhost 27017 9 7 5 Command started find shop { \"find\" : \"people\", \"filter\" : { \"name\" : \"?\", \"age\" : { \"$gt\" : \"?\" } }, \"$db\" : \"?\" }"
+    },
+    {
+      "name": ".NET, a reply",
+      "input": "1 2 localhost 27017 9 7 5 Command succeeded find shop 1.5234 { \"ok\" : 1.0, \"n\" : 41 }",
+      "expected": "1 2 localhost 27017 9 7 5 Command succeeded find shop 1.5234 { \"ok\" : \"?\", \"n\" : \"?\" }"
+    },
+    {
+      "name": ".NET, a document the driver cut",
+      "input": "1 2 localhost 27017 9 7 5 Command started find shop { \"find\" : \"people\", \"filter\" : { \"name\" : \"an...",
+      "expected": "1 2 localhost 27017 9 7 5 Command started find shop [redacted]"
+    },
+    {
+      "name": ".NET's version 2, with what is not JSON",
+      "input": "1 2 localhost 27017 9 7 5 Command started find shop { \"find\" : \"people\", \"filter\" : { \"_id\" : ObjectId(\"6b32fcae31a19787c3a9ea99\"), \"name\" : \"ana\" } }",
+      "expected": "1 2 localhost 27017 9 7 5 Command started find shop [redacted]"
+    },
+    {
+      "name": ".NET, in a JSON",
+      "input": "{\"LogLevel\":\"Debug\",\"Category\":\"MongoDB.Command\",\"Message\":\"1 2 localhost 27017 9 7 5 Command started find shop { \\\"find\\\" : \\\"people\\\", \\\"filter\\\" : { \\\"name\\\" : \\\"ana\\\", \\\"age\\\" : { \\\"$gt\\\" : 41 } }, \\\"$db\\\" : \\\"shop\\\" }\",\"State\":{\"RequestId\":7,\"Message\":\"Command started\",\"CommandName\":\"find\",\"DatabaseName\":\"shop\",\"Command\":\"{ \\\"find\\\" : \\\"people\\\", \\\"filter\\\" : { \\\"name\\\" : \\\"ana\\\", \\\"age\\\" : { \\\"$gt\\\" : 41 } }, \\\"$db\\\" : \\\"shop\\\" }\"}}",
+      "expected": "{\"LogLevel\":\"Debug\",\"Category\":\"MongoDB.Command\",\"Message\":\"1 2 localhost 27017 9 7 5 Command started find shop { \\\"find\\\" : \\\"people\\\", \\\"filter\\\" : { \\\"name\\\" : \\\"?\\\", \\\"age\\\" : { \\\"$gt\\\" : \\\"?\\\" } }, \\\"$db\\\" : \\\"?\\\" }\",\"State\":{\"RequestId\":7,\"Message\":\"Command started\",\"CommandName\":\"find\",\"DatabaseName\":\"shop\",\"Command\":\"{ \\\"find\\\" : \\\"people\\\", \\\"filter\\\" : { \\\"name\\\" : \\\"?\\\", \\\"age\\\" : { \\\"$gt\\\" : \\\"?\\\" } }, \\\"$db\\\" : \\\"?\\\" }\"}}"
+    },
+    {
+      "name": "Ruby",
+      "input": "localhost:27017 req:7 conn:1:1 sconn:9 | shop.insert | STARTED | {\"insert\"=>\"people\", \"ordered\"=>true, \"$db\"=>\"shop\", \"documents\"=>[{\"name\"=>\"ana\", \"_id\"=>BSON::ObjectId('6b32fcae31a19787c3a9ea99')}]}",
+      "expected": "localhost:27017 req:7 conn:1:1 sconn:9 | shop.insert | STARTED | [redacted]"
+    },
+    {
+      "name": "Ruby 3.4, a document the driver cut",
+      "input": "MONGODB | localhost:27017 req:7 conn:1:1 sconn:9 | shop.insert | STARTED | {\"insert\" => \"people\", \"documents\" => [{\"name\" => \"ana...",
+      "expected": "MONGODB | localhost:27017 req:7 conn:1:1 sconn:9 | shop.insert | STARTED | [redacted]"
+    },
+    {
+      "name": "Elixir",
+      "input": "CMD insert \"people\" [documents: [%{name: \"ana\", age: 41}], ordered: true] db=0.4ms",
+      "expected": "CMD insert \"people\" [redacted] db=0.4ms"
+    },
+    {
+      "name": "Elixir, over some lines",
+      "input": "CMD find \"people\" [\n  filter: %{name: \"ana db=1ms bia\"},\n  limit: 1\n] db=1.2ms",
+      "expected": "CMD find \"people\" [redacted] db=1.2ms"
+    },
+    {
+      "name": "Elixir, a text that was cut",
+      "input": "CMD find \"people\" [filter: %{name: \"ana",
+      "expected": "CMD find \"people\" [redacted]"
+    },
+    {
+      "name": "a value of a statement with .NET's words and no document",
+      "input": "save insert into people (email, note) values ('ana@example.com', 'Command started a b {') - duplicate key value",
+      "expected": "save insert into people (email, note) values ('[redacted]', '[redacted]"
+    },
+    {
+      "name": "a value of a statement with the two names and no document",
+      "input": "save insert into people (email, note) values ('ana@example.com', 'commandName a requestId 7 command {') - duplicate key value",
+      "expected": "save insert into people (email, note) values ('[redacted]', '[redacted]"
+    },
+    {
+      "name": "a value of a statement with Java's sentence and no document",
+      "input": "save insert into people (email, note) values ('ana@example.com', 'The request ID is 7 and the operation ID is 5. Command: {') - duplicate key value",
+      "expected": "save insert into people (email, note) values ('[redacted]', '[redacted]"
+    },
+    {
+      "name": "a value of a statement with Ruby's and no document",
+      "input": "save insert into people (email, note) values ('ana@example.com', 'req:7 conn:1 | a.b | STARTED | {') - duplicate key value",
+      "expected": "save insert into people (email, note) values ('[redacted]', '[redacted]"
+    },
+    {
+      "name": "a value of a statement with Elixir's log",
+      "input": "save update people set email = 'ana@example.com', note = 'CMD find \"a\" [' - boom",
+      "expected": "save update people set email = '[redacted]', note = '[redacted]"
+    },
+    {
+      "name": "the same before an error, after a colon",
+      "input": "insert into people (email, note) values ('ana@example.com', 'Command started a b {'): Error 1062 (23000): Duplicate entry",
+      "expected": "insert into people (email, note) values ('[redacted]', '[redacted]"
+    },
+    {
+      "name": "Elixir's log before Ecto's",
+      "input": "CMD insert \"people\" [a: \"ana\"] db=0.4ms QUERY OK source=\"people\" db=0.5ms\nINSERT INTO \"people\" (\"a\") VALUES ($1) [\"bia\"]",
+      "expected": "CMD insert \"people\" [redacted] db=0.5ms\nINSERT INTO \"people\" (\"a\") VALUES ($1) [[redacted]]"
+    },
+    {
+      "name": "PHP, whose requestId is a text",
+      "input": "{\"commandName\": \"find\", \"requestId\": \"29\", \"command\": \"{\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"ana\\\", \\\"age\\\": {\\\"$gt\\\": 41}}, \\\"limit\\\": 1, \\\"$db\\\": \\\"shop\\\"}\"}",
+      "expected": "{\"commandName\": \"find\", \"requestId\": \"29\", \"command\": \"{\\\"find\\\": \\\"people\\\", \\\"filter\\\": {\\\"name\\\": \\\"?\\\", \\\"age\\\": {\\\"$gt\\\": \\\"?\\\"}}, \\\"limit\\\": \\\"?\\\", \\\"$db\\\": \\\"?\\\"}\"}"
+    },
+    {
+      "name": "an app's command stays",
+      "input": "run command {\"make\": \"build\"}",
+      "expected": "run command {\"make\": \"build\"}"
+    },
+    {
+      "name": "the two names with no command stays",
+      "input": "commandName requestId {\"make\": \"build\"}",
+      "expected": "commandName requestId {\"make\": \"build\"}"
+    },
+    {
+      "name": "an app's command with an id stays",
+      "input": "{\"commandName\":\"CreateOrder\",\"requestId\":\"9f1c2b7e\",\"command\":{\"item\":\"book\"}}",
+      "expected": "{\"commandName\":\"CreateOrder\",\"requestId\":\"9f1c2b7e\",\"command\":{\"item\":\"book\"}}"
+    },
+    {
+      "name": "a command with no id stays",
+      "input": "{\"commandName\":\"CreateOrder\",\"command\":{\"item\":\"book\"}}",
+      "expected": "{\"commandName\":\"CreateOrder\",\"command\":{\"item\":\"book\"}}"
+    },
+    {
+      "name": "a container's command stays",
+      "input": "CMD [\"node\", \"server.js\"]",
+      "expected": "CMD [\"node\", \"server.js\"]"
+    },
+    {
+      "name": "a command that started stays",
+      "input": "Command started build {\"target\": \"web\"}",
+      "expected": "Command started build {\"target\": \"web\"}"
+    },
+    {
+      "name": "no value in it stays",
+      "input": "commandName ping requestId 7 command {}",
+      "expected": "commandName ping requestId 7 command {}"
+    }
+  ],
+  "items_about": "The same as fields, through the redaction of an item, as in `items` of driver_text.json. An object with commandName, a text, and requestId, a whole number (or a text with only one), ignoring case, is this log: its fields command and reply are documents, and become [redacted] when they are not whole, not JSON, or not a text (the event the app listens to has the document as an object). Nothing, true, false and an empty list stay. As in a span, a command that is not in `mongodb_commands`, when commandName has it too, becomes ? in the document. `failure` is an error's text, and follows the sentences of `rows`. No driver gives a requestId that is not a whole number (PHP gives it as a text), so the event of an app with a commandName and one that is not, or with a command alone, is the app's, and stays.",
+  "items": [
+    {
+      "name": "an insert",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{\"insert\":\"people\",\"documents\":[{\"_id\":41771,\"name\":\"ana \\\"the\\\" \\\\ silva\",\"age\":41,\"tags\":[\"vip\",41772,null,true],\"address\":{\"street\":\"9 oak\",\"geo\":[-23.5505,46.6333]}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}"
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{\"insert\":\"people\",\"documents\":[{\"_id\":\"?\",\"name\":\"?\",\"age\":\"?\",\"tags\":[\"?\",\"?\",null,true],\"address\":{\"street\":\"?\",\"geo\":[\"?\",\"?\"]}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"?\",\"subType\":\"?\"}}},\"$db\":\"?\"}"
+      }
+    },
+    {
+      "name": "an update, in an object of the log",
+      "type": "log",
+      "input": {
+        "message": "m",
+        "mongo": {
+          "message": "Command started",
+          "commandName": "update",
+          "requestId": 7,
+          "serverPort": 27017,
+          "command": "{\"update\":\"people\",\"updates\":[{\"q\":{\"_id\":41771},\"u\":{\"$set\":{\"name\":\"bia\",\"address.street\":\"8 elm\"},\"$push\":{\"tags\":\"new\"},\"$inc\":{\"age\":3}}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}"
+        }
+      },
+      "expected": {
+        "message": "m",
+        "mongo": {
+          "message": "Command started",
+          "commandName": "update",
+          "requestId": 7,
+          "serverPort": 27017,
+          "command": "{\"update\":\"people\",\"updates\":[{\"q\":{\"_id\":\"?\"},\"u\":{\"$set\":{\"name\":\"?\",\"address.street\":\"?\"},\"$push\":{\"tags\":\"?\"},\"$inc\":{\"age\":\"?\"}}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"?\",\"subType\":\"?\"}}},\"$db\":\"?\"}"
+        }
+      }
+    },
+    {
+      "name": "a reply",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "reply": "{\"n\":0,\"writeErrors\":[{\"index\":0,\"code\":11000,\"errmsg\":\"E11000 duplicate key error collection: shop.people index: name_1 dup key: { name: \\\"ana\\\" }\",\"keyPattern\":{\"name\":1},\"keyValue\":{\"name\":\"ana\"}}],\"ok\":1}"
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "reply": "{\"n\":\"?\",\"writeErrors\":[{\"index\":\"?\",\"code\":\"?\",\"errmsg\":\"?\",\"keyPattern\":{\"name\":\"?\"},\"keyValue\":{\"name\":\"?\"}}],\"ok\":\"?\"}"
+      }
+    },
+    {
+      "name": "the names of .NET",
+      "type": "log",
+      "input": {
+        "message": "m",
+        "CommandName": "find",
+        "RequestId": 7,
+        "Command": "{ \"find\" : \"people\", \"filter\" : { \"name\" : \"ana\", \"age\" : { \"$gt\" : 41 } }, \"$db\" : \"shop\" }"
+      },
+      "expected": {
+        "message": "m",
+        "CommandName": "find",
+        "RequestId": 7,
+        "Command": "{ \"find\" : \"people\", \"filter\" : { \"name\" : \"?\", \"age\" : { \"$gt\" : \"?\" } }, \"$db\" : \"?\" }"
+      }
+    },
+    {
+      "name": "a document the driver cut",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{\"insert\":\"people\",\"documents\":[{\"_id\":41771,\"name\":\"ana \\\"the\\\" \\\\ silva\",\"age\":41,\"tags\":[\"..."
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "[redacted]"
+      }
+    },
+    {
+      "name": "a document that is not JSON",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "Extended JSON serialization failed with: ana"
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "[redacted]"
+      }
+    },
+    {
+      "name": "a document as an object, in the event the app listens to",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": {
+          "insert": "people",
+          "documents": [
+            {
+              "name": "ana"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "[redacted]"
+      }
+    },
+    {
+      "name": "a failure",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "failure": "E11000 duplicate key error collection: shop.people index: name_1 dup key: { name: \"ana\" }"
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "failure": "E11000 duplicate key error collection: shop.people index: name_1 dup key: {[redacted]}"
+      }
+    },
+    {
+      "name": "PHP, whose requestId is a text",
+      "type": "log",
+      "input": {
+        "message": "m",
+        "commandName": "find",
+        "requestId": "29",
+        "command": "{\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\": {\"$gt\": 41}}, \"limit\": 1, \"$db\": \"shop\"}"
+      },
+      "expected": {
+        "message": "m",
+        "commandName": "find",
+        "requestId": "29",
+        "command": "{\"find\": \"people\", \"filter\": {\"name\": \"?\", \"age\": {\"$gt\": \"?\"}}, \"limit\": \"?\", \"$db\": \"?\"}"
+      }
+    },
+    {
+      "name": "no document",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "reply": null
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "reply": null
+      }
+    },
+    {
+      "name": "an empty document",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{}"
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{}"
+      }
+    },
+    {
+      "name": "a command nobody knows",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "ana",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{\"ana\":\"bia\"}"
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "ana",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{\"?\":\"?\"}"
+      }
+    },
+    {
+      "name": "a name with a secret in it",
+      "type": "log",
+      "input": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{\"insert\":\"people\",\"documents\":[{\"token\":\"ana\"}]}"
+      },
+      "expected": {
+        "message": "Command started",
+        "commandName": "insert",
+        "requestId": 7,
+        "serverPort": 27017,
+        "command": "{\"insert\":\"people\",\"documents\":[{\"token\":\"[redacted]\"}]}"
+      }
+    },
+    {
+      "name": "an app's command stays",
+      "type": "log",
+      "input": {
+        "message": "m",
+        "commandName": "CreateOrder",
+        "requestId": "9f1c2b7e",
+        "command": {
+          "item": "book"
+        },
+        "reply": "done"
+      },
+      "expected": {
+        "message": "m",
+        "commandName": "CreateOrder",
+        "requestId": "9f1c2b7e",
+        "command": {
+          "item": "book"
+        },
+        "reply": "done"
+      }
+    },
+    {
+      "name": "a command alone stays",
+      "type": "log",
+      "input": {
+        "message": "m",
+        "command": "{\"make\":\"build\"}",
+        "reply": "done"
+      },
+      "expected": {
+        "message": "m",
+        "command": "{\"make\":\"build\"}",
+        "reply": "done"
+      }
+    }
+  ],
+  "cuts_about": "Each document cut at every size, from 1 character to all but the last, with `...` after it, as the drivers do: in the field command, beside commandName and requestId, it becomes [redacted]; and in the text `commandName find requestId 7 command DOCUMENT serverPort 27017`, with the document as it is and as a text of JSON, what is left is `commandName find requestId 7 command [redacted]`.",
+  "cuts": [
+    "{\"insert\":\"people\",\"documents\":[{\"_id\":41771,\"name\":\"ana \\\"the\\\" \\\\ silva\",\"age\":41,\"tags\":[\"vip\",41772,null,true],\"address\":{\"street\":\"9 oak\",\"geo\":[-23.5505,46.6333]}}],\"ordered\":true,\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}",
+    "{\"find\":\"people\",\"filter\":{\"street\":\"d'agua 9\"},\"lsid\":{\"id\":{\"$binary\":{\"base64\":\"5XJZQd3YQ1e3VRxGdBtESQ==\",\"subType\":\"04\"}}},\"$db\":\"shop\"}",
+    "{\"find\": \"people\", \"filter\": {\"name\": \"ana\", \"age\": {\"$gt\": 41}}, \"limit\": 1, \"$db\": \"shop\"}",
+    "{ \"find\" : \"people\", \"filter\" : { \"name\" : \"ana\", \"age\" : { \"$gt\" : 41 } }, \"$db\" : \"shop\" }",
+    "{\"n\":0,\"writeErrors\":[{\"index\":0,\"code\":11000,\"errmsg\":\"E11000 duplicate key error collection: shop.people index: name_1 dup key: { name: \\\"ana\\\" }\",\"keyPattern\":{\"name\":1},\"keyValue\":{\"name\":\"ana\"}}],\"ok\":1}"
+  ],
+  "cost_about": "As in `cost` of driver_text.json, measured by its `cost_growth`.",
+  "cost": [
+    {
+      "name": "documents, one after the other",
+      "input": [
+        [
+          "commandName a requestId 7 ",
+          1
+        ],
+        [
+          "command {\"a\":\"ana\"} ",
+          1500
+        ]
+      ],
+      "expected": [
+        [
+          "commandName a requestId 7 ",
+          1
+        ],
+        [
+          "command {\"a\":\"?\"} ",
+          1500
+        ]
+      ]
+    },
+    {
+      "name": "the name of the field, repeated",
+      "input": [
+        [
+          "commandName requestId 7 ",
+          1
+        ],
+        [
+          "command ",
+          4000
+        ]
+      ],
+      "expected": [
+        [
+          "commandName requestId 7 ",
+          1
+        ],
+        [
+          "command ",
+          4000
+        ]
+      ]
+    },
+    {
+      "name": "one name with no number after the other",
+      "input": [
+        [
+          "commandName requestId ",
+          1400
+        ],
+        [
+          "command {",
+          1
+        ]
+      ],
+      "expected": [
+        [
+          "commandName requestId ",
+          1400
+        ],
+        [
+          "command {",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "a document that never closes",
+      "input": [
+        [
+          "commandName a requestId 7 command ",
+          1
+        ],
+        [
+          "{\"a\":",
+          6000
+        ]
+      ],
+      "expected": [
+        [
+          "commandName a requestId 7 command [redacted]",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "a document with backslashes that never ends",
+      "input": [
+        [
+          "commandName a requestId 7 command \"{",
+          1
+        ],
+        [
+          "\\",
+          32000
+        ]
+      ],
+      "expected": [
+        [
+          "commandName a requestId 7 command [redacted]",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "Ruby's prefix, repeated",
+      "input": [
+        [
+          "req:7 | a.b ",
+          2500
+        ],
+        [
+          "{",
+          1
+        ]
+      ],
+      "expected": [
+        [
+          "req:7 | a.b ",
+          2500
+        ],
+        [
+          "{",
+          1
+        ]
+      ]
+    },
+    {
+      "name": ".NET's sentence, repeated",
+      "input": [
+        [
+          "Command started a b ",
+          1600
+        ]
+      ],
+      "expected": [
+        [
+          "Command started a b ",
+          1600
+        ]
+      ]
+    },
+    {
+      "name": "Elixir's log, repeated",
+      "input": [
+        [
+          "CMD a \"b\" [c db=1ms ",
+          1500
+        ]
+      ],
+      "expected": [
+        [
+          "CMD a \"b\" [redacted] db=1ms ",
+          1
+        ]
+      ]
+    }
+  ]
+}

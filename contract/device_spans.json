@@ -1,0 +1,1946 @@
+{
+  "version": 1,
+  "about": "The spans of a phone app (iOS, Android, Flutter, React Native): what the SDK sends to Fita and what Fita stores. Three spans, and nothing else: app.start (cold or warm), screen (until its first drawing) and request (also the one that never reached the server, with the kind of failure). Each is a trace of its own, with an empty parent. `envelope` is the request, `cases` go from what happened in the app to the span on the wire and to the stored row, `untrusted` is what Fita does with what no SDK should send (the app key is public), `urls` and `screens` are the two cleanings, `settings` is how much to send, `sending` says which spans go. The clean-up runs on the device; Fita runs it again.",
+  "span_id_prefix": "f17af17a",
+  "envelope": {
+    "method": "POST",
+    "path": "/v1/traces",
+    "key": "the public key, in Authorization: Bearer (or in ?key=)",
+    "content_type": "application/json",
+    "resource": {
+      "fita.device": "app",
+      "service.name": "shop-android",
+      "service.version": "2.14.1",
+      "deployment.environment.name": "production",
+      "os.name": "Android"
+    },
+    "os_names": [
+      "Android",
+      "iOS",
+      "iPadOS"
+    ],
+    "stored": {
+      "device": "app",
+      "browser": "",
+      "os": "Android",
+      "release": "2.14.1",
+      "env": "production"
+    },
+    "limits": {
+      "body_bytes": 65536,
+      "spans": 100,
+      "requests_per_minute_per_ip_and_project": 600
+    }
+  },
+  "start": [
+    "cold",
+    "warm"
+  ],
+  "failures": [
+    "offline",
+    "dns",
+    "tls",
+    "timeout",
+    "network",
+    "abort"
+  ],
+  "cases": [
+    {
+      "name": "a cold start",
+      "happened": {
+        "kind": "app.start",
+        "start": "cold",
+        "ms": 1240
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "app.start cold",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459201240000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "app.start"
+            }
+          },
+          {
+            "key": "fita.start",
+            "value": {
+              "stringValue": "cold"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "app.start",
+        "name": "app.start cold",
+        "target": "cold",
+        "page": "",
+        "method": "",
+        "url": "",
+        "status": 0,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 1240000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a warm start",
+      "happened": {
+        "kind": "app.start",
+        "start": "warm",
+        "ms": 180
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "app.start warm",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200180000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "app.start"
+            }
+          },
+          {
+            "key": "fita.start",
+            "value": {
+              "stringValue": "warm"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "app.start",
+        "name": "app.start warm",
+        "target": "warm",
+        "page": "",
+        "method": "",
+        "url": "",
+        "status": 0,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 180000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a screen, until its first drawing",
+      "happened": {
+        "kind": "screen",
+        "screen": "/order/:id",
+        "ms": 310
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "screen /order/:id",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200310000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "screen"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/order/:id"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "screen",
+        "name": "screen /order/:id",
+        "target": "",
+        "page": "/order/:id",
+        "method": "",
+        "url": "",
+        "status": 0,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 310000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a request that got its answer",
+      "happened": {
+        "kind": "request",
+        "method": "POST",
+        "url": "https://api.shop.example/v1/checkout",
+        "screen": "/cart",
+        "ms": 420,
+        "status": 201
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "POST /v1/checkout",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200420000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "POST"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/checkout"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "201"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "POST /v1/checkout",
+        "target": "",
+        "page": "/cart",
+        "method": "POST",
+        "url": "https://api.shop.example/v1/checkout",
+        "status": 201,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 420000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "the query, the fragment and the user and password of the address stay on the device",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://ana:secret@api.shop.example:8443/v1/orders/7?token=abc&page=2#top",
+        "screen": "/cart",
+        "ms": 95,
+        "status": 200
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/orders/7",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200095000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example:8443/v1/orders/7"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "200"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/orders/7",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example:8443/v1/orders/7",
+        "status": 200,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 95000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a segment of the path that can carry a secret or a person is hidden",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/users/ana@example.com/orders",
+        "screen": "/cart",
+        "ms": 80,
+        "status": 200
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /users/[redacted]/orders",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200080000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/users/[redacted]/orders"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "200"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /users/[redacted]/orders",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/users/[redacted]/orders",
+        "status": 200,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 80000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a 4xx is an answer, not a failure",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 60,
+        "status": 404
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200060000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "404"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 404,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 60000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a 5xx is a failure",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 900,
+        "status": 503
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200900000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "503"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 503,
+        "error": 1,
+        "error_type": "",
+        "duration_us": 900000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "never reached the server or never came back: the device had no connection",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 3000,
+        "failure": "offline"
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459203000000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "offline"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 1,
+        "error_type": "offline",
+        "duration_us": 3000000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "never reached the server or never came back: the host name was not found",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 3000,
+        "failure": "dns"
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459203000000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "dns"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 1,
+        "error_type": "dns",
+        "duration_us": 3000000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "never reached the server or never came back: the secure connection was refused",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 3000,
+        "failure": "tls"
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459203000000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "tls"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 1,
+        "error_type": "tls",
+        "duration_us": 3000000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "never reached the server or never came back: no answer in the time the app gives",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 3000,
+        "failure": "timeout"
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459203000000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "timeout"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 1,
+        "error_type": "timeout",
+        "duration_us": 3000000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "never reached the server or never came back: the connection failed or dropped, or the kind is not known",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 3000,
+        "failure": "network"
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459203000000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "network"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 1,
+        "error_type": "network",
+        "duration_us": 3000000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "the app gave up on the request: no answer, and not a failure",
+      "happened": {
+        "kind": "request",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "screen": "/cart",
+        "ms": 40,
+        "failure": "abort"
+      },
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200040000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/cart"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "abort"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "/cart",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 0,
+        "error_type": "abort",
+        "duration_us": 40000,
+        "session_id": "visit0001"
+      }
+    }
+  ],
+  "untrusted": [
+    {
+      "name": "an action that is not one of the three is not stored",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "x",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "click"
+            }
+          },
+          {
+            "key": "fita.target",
+            "value": {
+              "stringValue": "Buy"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": null
+    },
+    {
+      "name": "a span with no action is not stored",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "POST /v1/checkout",
+        "kind": 2,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "http.route",
+            "value": {
+              "stringValue": "/v1/checkout"
+            }
+          }
+        ]
+      },
+      "stored": null
+    },
+    {
+      "name": "an id without the device's mark is not stored",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "00f067aa0ba902b7",
+        "parentSpanId": "",
+        "name": "app.start cold",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "app.start"
+            }
+          },
+          {
+            "key": "fita.start",
+            "value": {
+              "stringValue": "cold"
+            }
+          }
+        ]
+      },
+      "stored": null
+    },
+    {
+      "name": "a screen without a name is not stored",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "screen",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "screen"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": null
+    },
+    {
+      "name": "a request whose address is not http is not stored",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "x",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "file:///etc/passwd"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": null
+    },
+    {
+      "name": "the name is written by Fita, never read",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart of Ana, ana@example.com",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "200"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 200,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "what says server, database, person or flag is ignored",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 2,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "200"
+            }
+          },
+          {
+            "key": "http.route",
+            "value": {
+              "stringValue": "/v1/cart"
+            }
+          },
+          {
+            "key": "db.system",
+            "value": {
+              "stringValue": "postgresql"
+            }
+          },
+          {
+            "key": "enduser.id",
+            "value": {
+              "stringValue": "u_42"
+            }
+          },
+          {
+            "key": "flag.new-checkout",
+            "value": {
+              "stringValue": "on"
+            }
+          },
+          {
+            "key": "fita.target",
+            "value": {
+              "stringValue": "Ana"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 200,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "an address that came uncleaned is cleaned",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://ana:secret@api.shop.example/v1/cart?token=abc#top"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "200"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 200,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a screen name that came filled in goes back to its template",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "screen",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "screen"
+            }
+          },
+          {
+            "key": "fita.page",
+            "value": {
+              "stringValue": "/order/8123?coupon=ana"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "screen",
+        "name": "screen /order/:id",
+        "target": "",
+        "page": "/order/:id",
+        "method": "",
+        "url": "",
+        "status": 0,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a kind of failure outside the list is network",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "java.net.ConnectException: ana's phone"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 1,
+        "error_type": "network",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "no answer and no kind of failure is network, even if the span says it went well",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 0,
+        "error": 1,
+        "error_type": "network",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "an answer has no kind of failure, and a 2xx never fails",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "200"
+            }
+          },
+          {
+            "key": "error.type",
+            "value": {
+              "stringValue": "timeout"
+            }
+          }
+        ],
+        "status": {
+          "code": 2
+        }
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 200,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a start that is neither cold nor warm keeps no kind",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "app.start hot",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "app.start"
+            }
+          },
+          {
+            "key": "fita.start",
+            "value": {
+              "stringValue": "hot"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "app.start",
+        "name": "app.start",
+        "target": "",
+        "page": "",
+        "method": "",
+        "url": "",
+        "status": 0,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a parent without the mark is dropped, and the span stays",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "00f067aa0ba902b7",
+        "name": "GET /v1/cart",
+        "kind": 3,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798459200010000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "request"
+            }
+          },
+          {
+            "key": "http.request.method",
+            "value": {
+              "stringValue": "GET"
+            }
+          },
+          {
+            "key": "url.full",
+            "value": {
+              "stringValue": "https://api.shop.example/v1/cart"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          },
+          {
+            "key": "http.response.status_code",
+            "value": {
+              "intValue": "200"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "request",
+        "name": "GET /v1/cart",
+        "target": "",
+        "page": "",
+        "method": "GET",
+        "url": "https://api.shop.example/v1/cart",
+        "status": 200,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 10000,
+        "session_id": "visit0001"
+      }
+    },
+    {
+      "name": "a duration has a cap of 10 minutes",
+      "span": {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "f17af17a00000001",
+        "parentSpanId": "",
+        "name": "app.start cold",
+        "kind": 1,
+        "startTimeUnixNano": "1798459200000000000",
+        "endTimeUnixNano": "1798462800000000000",
+        "attributes": [
+          {
+            "key": "fita.action",
+            "value": {
+              "stringValue": "app.start"
+            }
+          },
+          {
+            "key": "fita.start",
+            "value": {
+              "stringValue": "cold"
+            }
+          },
+          {
+            "key": "session.id",
+            "value": {
+              "stringValue": "visit0001"
+            }
+          }
+        ]
+      },
+      "stored": {
+        "action": "app.start",
+        "name": "app.start cold",
+        "target": "cold",
+        "page": "",
+        "method": "",
+        "url": "",
+        "status": 0,
+        "error": 0,
+        "error_type": "",
+        "duration_us": 600000000,
+        "session_id": "visit0001"
+      }
+    }
+  ],
+  "urls": [
+    {
+      "input": "https://api.example.com/v1/orders/7?token=abc&page=2#top",
+      "expected": "https://api.example.com/v1/orders/7"
+    },
+    {
+      "input": "https://ana:secret@example.com:8443/x",
+      "expected": "https://example.com:8443/x"
+    },
+    {
+      "input": "https://example.com",
+      "expected": "https://example.com/"
+    },
+    {
+      "input": "https://hooks.slack.com/services/T0000/B0000/XXXXslackWEBHOOKsecret",
+      "expected": "https://hooks.slack.com/[redacted]"
+    },
+    {
+      "input": "https://api.telegram.org/bot123456:AAHsecretTELEGRAMtoken/sendMessage",
+      "expected": "https://api.telegram.org/[redacted]"
+    },
+    {
+      "input": "https://acme.webhook.office.com/webhookb2/abc/IncomingWebhook/def",
+      "expected": "https://acme.webhook.office.com/[redacted]"
+    },
+    {
+      "input": "https://hooks.slack.com.example.com/services/abc",
+      "expected": "https://hooks.slack.com.example.com/services/abc"
+    },
+    {
+      "input": "https://files.example.com/download/a8F3kz9QpL2mX7vB4nR1/report.pdf",
+      "expected": "https://files.example.com/download/[redacted]/report.pdf"
+    },
+    {
+      "input": "https://api.example.com/users/ana%40example.com/orders",
+      "expected": "https://api.example.com/users/[redacted]/orders"
+    },
+    {
+      "input": "https://api.example.com/orders/3f2b8c1e-9a4d-4c2b-8e1f-0a9b7c6d5e4f/items",
+      "expected": "https://api.example.com/orders/[redacted]/items"
+    },
+    {
+      "input": "https://api.example.com/v2/orders/12345/pending-review",
+      "expected": "https://api.example.com/v2/orders/12345/pending-review"
+    },
+    {
+      "input": "https://api.example.com/users/[redacted]/orders",
+      "expected": "https://api.example.com/users/[redacted]/orders"
+    },
+    {
+      "input": "file:///etc/passwd",
+      "expected": ""
+    },
+    {
+      "input": "not a url",
+      "expected": ""
+    }
+  ],
+  "screens": [
+    {
+      "input": "/checkout",
+      "expected": "/checkout"
+    },
+    {
+      "input": "checkout",
+      "expected": "/checkout"
+    },
+    {
+      "input": "/order/:id",
+      "expected": "/order/:id"
+    },
+    {
+      "input": "/order/{id}/items",
+      "expected": "/order/{id}/items"
+    },
+    {
+      "input": "/order/[id]",
+      "expected": "/order/[id]"
+    },
+    {
+      "input": "/order/8123",
+      "expected": "/order/:id"
+    },
+    {
+      "input": "/order/8123/items/7",
+      "expected": "/order/:id/items/:id"
+    },
+    {
+      "input": "/order/8123?coupon=ana#top",
+      "expected": "/order/:id"
+    },
+    {
+      "input": "/user/ana@example.com",
+      "expected": "/user/:id"
+    },
+    {
+      "input": "/user/ana%40example.com",
+      "expected": "/user/:id"
+    },
+    {
+      "input": "/user/529.982.247-25",
+      "expected": "/user/:id"
+    },
+    {
+      "input": "/order/3f2b8c1e-9a4d-4c2b-8e1f-0a9b7c6d5e4f",
+      "expected": "/order/:id"
+    },
+    {
+      "input": "/invite/a8F3kz9QpL2mX7vB4nR1",
+      "expected": "/invite/:id"
+    },
+    {
+      "input": "/InternationalPaymentMethodSelection",
+      "expected": "/InternationalPaymentMethodSelection"
+    },
+    {
+      "input": "/product-details-v2",
+      "expected": "/product-details-v2"
+    },
+    {
+      "input": "/",
+      "expected": "/"
+    },
+    {
+      "input": "",
+      "expected": ""
+    }
+  ],
+  "settings": {
+    "path": "/v1/app?key=<public key>",
+    "default": {
+      "traces": {
+        "sample_rate": 0
+      }
+    },
+    "cases": [
+      {
+        "name": "nobody turned it on in Fita",
+        "answer": {
+          "traces": {
+            "sample_rate": 0
+          }
+        },
+        "code": {},
+        "consent": true,
+        "rate": 0
+      },
+      {
+        "name": "turned on in Fita",
+        "answer": {
+          "traces": {
+            "sample_rate": 0.1
+          }
+        },
+        "code": {},
+        "consent": true,
+        "rate": 0.1
+      },
+      {
+        "name": "off in the code: Fita does not turn it on",
+        "answer": {
+          "traces": {
+            "sample_rate": 1
+          }
+        },
+        "code": {
+          "traces": false
+        },
+        "consent": true,
+        "rate": 0
+      },
+      {
+        "name": "no consent: nothing is sent, not even a failure",
+        "answer": {
+          "traces": {
+            "sample_rate": 1
+          }
+        },
+        "code": {},
+        "consent": false,
+        "rate": 0
+      },
+      {
+        "name": "Fita did not answer: nothing is sent",
+        "answer": null,
+        "code": {},
+        "consent": true,
+        "rate": 0
+      },
+      {
+        "name": "an answer that cannot be read: nothing is sent",
+        "answer": {
+          "traces": "all"
+        },
+        "code": {},
+        "consent": true,
+        "rate": 0
+      }
+    ]
+  },
+  "sending": {
+    "about": "The cutoff is the one of traces.json. A failed request goes whatever the draw says, as long as the rate is above 0; an aborted one is not a failure.",
+    "cases": [
+      {
+        "trace_id": "5701af0a13839911c9c015b3cf5acaae",
+        "rate": 0.1,
+        "error": false,
+        "sent": true
+      },
+      {
+        "trace_id": "ba412c3340be272897c98ef8b7f401b1",
+        "rate": 0.1,
+        "error": false,
+        "sent": false
+      },
+      {
+        "trace_id": "ba412c3340be272897c98ef8b7f401b1",
+        "rate": 0.1,
+        "error": true,
+        "sent": true
+      },
+      {
+        "trace_id": "ba412c3340be272897c98ef8b7f401b1",
+        "rate": 0,
+        "error": true,
+        "sent": false
+      }
+    ]
+  }
+}
