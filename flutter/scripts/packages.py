@@ -34,7 +34,7 @@ for package, expected in [("fita_sh", {"flutter": ""}), ("fita_sh_logging", {"fi
     deps, pubspec = dependencies(package)
     if deps != expected:
         failures.append(f"{package}: the dependencies are {deps}, and should be {expected}")
-    if not re.search(r"^version: 0\.1\.0$", pubspec, re.M):
+    if not re.search(r"^version: 0\.2\.0$", pubspec, re.M):
         failures.append(f"{package}: the version is not 0.2.0")
     if open(f"{package}/LICENSE", encoding="utf-8").read() != license_text:
         failures.append(f"{package}: the LICENSE is not the one at the root")
