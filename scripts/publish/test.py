@@ -65,6 +65,15 @@ class Versions(WithFolder):
                 self.assertTrue(versions.INSTALL[language], language)
                 versions.check(language)
 
+    def test_a_package_that_asks_for_the_old_main_one_is_rejected_and_named(self):
+        for file in versions.files("php"):
+            (self.folder / file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / file, self.folder / file)
+        composer = self.folder / "php/fita-tracing/composer.json"
+        composer.write_text(re.sub(r'"fita-sh/fita": "[^"]+[*]"', '"fita-sh/fita": "0.0.*"', composer.read_text()))
+        with self.assertRaisesRegex(SystemExit, "fita-tracing/composer.json: asks for 0.0 of the main package"):
+            versions.check("php", root=self.folder)
+
     def test_an_install_text_left_on_the_old_version_is_rejected_and_named(self):
         for file in versions.files("elixir"):
             (self.folder / file).parent.mkdir(parents=True, exist_ok=True)

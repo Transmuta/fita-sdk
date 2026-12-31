@@ -77,9 +77,18 @@ INSTALL = {
     "swift": [(f, rf'from: \\?"{N}\\?"', 1) for f in ("swift/README.md", "swift/fita-swift-log/README.md")],
 }
 
+# (file, the minor version a package asks of the main one of its line): it is a range, and one left on the old minor
+# version publishes a package nobody can install beside the new one
+RANGES = {
+    "php": [("php/fita-tracing/composer.json", r'"fita-sh/fita": "(\d+\.\d+)\.\*"')],
+    "elixir": [("elixir/fita_sh_tracing/mix.exs", r'\{:fita_sh, "~> (\d+\.\d+)\.\d+"\}')],
+    "js": [("js/packages/node-tracing/package.json", r'"@fita-sh/node": "\^(\d+\.\d+)\.\d+"'), ("js/packages/browser-replay/package.json", r'"@fita-sh/browser": "\^(\d+\.\d+)\.\d+"')],
+    "flutter": [(f"flutter/{p}/pubspec.yaml", r"^  fita_sh: \^(\d+\.\d+)\.\d+$") for p in ("fita_sh_logging", "fita_sh_replay")],
+}
+
 def files(language):
     """Every file where the language's version is written."""
-    return [file for file, _ in PLACES[language]] + [file for file, _, _ in INSTALL.get(language, [])]
+    return [file for file, _ in PLACES[language]] + [file for file, _ in RANGES.get(language, [])] + [file for file, _, _ in INSTALL.get(language, [])]
 
 
 def versions(language, root=ROOT):
@@ -99,6 +108,10 @@ def check(language, expected=None, root=ROOT):
     found = versions(language, root)
     expected = expected or found[0][1]
     wrong = [f"{file}: {version or 'version not found'}" for file, version in found if version != expected or version is None]
+    for file, pattern in RANGES.get(language, []):
+        asked = re.findall(pattern, (pathlib.Path(root) / file).read_text(encoding="utf-8"), re.M)
+        if asked != [str(expected).rsplit(".", 1)[0]]:
+            wrong.append(f"{file}: asks for {', '.join(asked) or 'no version'} of the main package")
     for file, pattern, count in INSTALL.get(language, []):
         pinned = [next(v for v in m if v) if isinstance(m, tuple) else m
                   for m in re.findall(pattern, (pathlib.Path(root) / file).read_text(encoding="utf-8"))]

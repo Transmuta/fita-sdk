@@ -15,7 +15,7 @@
     },
     "require": {
         "php": ">=8.2",
-        "fita-sh/fita": "0.1.*",
+        "fita-sh/fita": "0.2.*",
         "open-telemetry/api": "^1.8",
         "open-telemetry/sdk": "^1.15"
     },
