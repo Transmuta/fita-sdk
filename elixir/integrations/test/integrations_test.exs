@@ -592,7 +592,8 @@ defmodule FitaShIntegrations.Test do
       FakeFita.wait(fake, "/api/1/envelope/", 2)
       Process.sleep(100)
       states = fake |> errors() |> Enum.map(& &1["tags"]["oban.state"])
-      assert states == ["failure", "discard"]
+      # each error goes out in a request of its own, and the second may arrive first
+      assert Enum.sort(states) == ["discard", "failure"]
     end
 
     test "capture_error and reraise inside the job: a single error", %{fake: fake} do
