@@ -585,7 +585,8 @@ internal static partial class DriverText
     private static int ToKnexUid(Seeker s, int from)
     {
         var uid = s.Seek("__knexQueryUid", from);
-        return uid < s.Text.Length ? from + s.Text.AsSpan(from, uid - from).LastIndexOf(']') : -1;
+        // with no bracket between the two, looking back for each one would read the text again
+        return uid < s.Text.Length && s.Seek("]", from) < uid ? from + s.Text.AsSpan(from, uid - from).LastIndexOf(']') : -1;
     }
 
     private static End Unless(Kept kept, End end) => (s, from) =>

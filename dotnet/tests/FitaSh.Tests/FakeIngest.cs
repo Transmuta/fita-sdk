@@ -33,7 +33,7 @@ public sealed record MetricSent(
 /// Fita.</summary>
 public sealed class FakeIngest : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
     private readonly object _lock = new();
     private readonly List<Received> _received = [];
     private readonly Thread _thread;
@@ -54,12 +54,29 @@ public sealed class FakeIngest : IDisposable
 
     public FakeIngest()
     {
-        var port = FreePort();
-        Url = "http://127.0.0.1:" + port;
-        _listener.Prefixes.Add(Url + "/");
-        _listener.Start();
+        (_listener, Url) = Listen();
         _thread = new Thread(Serve) { IsBackground = true };
         _thread.Start();
+    }
+
+    // Another test, or another program, may take the port between finding it free and listening on it.
+    private static (HttpListener Listener, string Url) Listen()
+    {
+        for (var tries = 1; ; tries++)
+        {
+            var listener = new HttpListener();
+            var url = "http://127.0.0.1:" + FreePort();
+            listener.Prefixes.Add(url + "/");
+            try
+            {
+                listener.Start();
+                return (listener, url);
+            }
+            catch (HttpListenerException) when (tries < 10)
+            {
+                listener.Close();
+            }
+        }
     }
 
     public static int FreePort()

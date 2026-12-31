@@ -172,14 +172,14 @@
       "fitash.nlog": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.2.0, )",
+          "FitaSh": "[0.2.1, )",
           "NLog": "[5.0.0, 7.0.0)"
         }
       },
       "fitash.serilog": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.2.0, )",
+          "FitaSh": "[0.2.1, )",
           "Serilog": "[3.1.1, 5.0.0)"
         }
       }
@@ -355,14 +355,14 @@
       "fitash.nlog": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.2.0, )",
+          "FitaSh": "[0.2.1, )",
           "NLog": "[5.0.0, 7.0.0)"
         }
       },
       "fitash.serilog": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.2.0, )",
+          "FitaSh": "[0.2.1, )",
           "Serilog": "[3.1.1, 5.0.0)"
         }
       }

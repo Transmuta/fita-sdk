@@ -14,7 +14,7 @@
       "fitash.extensions.logging": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.2.0, )"
+          "FitaSh": "[0.2.1, )"
         }
       }
     }

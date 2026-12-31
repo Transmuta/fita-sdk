@@ -14,11 +14,11 @@ import xml.etree.ElementTree as ET
 folder = sys.argv[1]
 expected = {
     "FitaSh": {"deps": set(), "frameworks": set()},
-    "FitaSh.Extensions.Logging": {"deps": {("FitaSh", "0.2.0"), ("Microsoft.Extensions.Logging.Abstractions", "10.0.0")}, "frameworks": set()},
-    "FitaSh.AspNetCore": {"deps": {("FitaSh", "0.2.0"), ("FitaSh.Extensions.Logging", "0.2.0")}, "frameworks": {"Microsoft.AspNetCore.App"}},
-    "FitaSh.Tracing": {"deps": {("FitaSh", "0.2.0"), ("OpenTelemetry", "[1.15.3, 2.0.0)"), ("Microsoft.Extensions.Hosting.Abstractions", "10.0.0")}, "frameworks": set()},
-    "FitaSh.Serilog": {"deps": {("FitaSh", "0.2.0"), ("Serilog", "[3.1.1, 5.0.0)")}, "frameworks": set()},
-    "FitaSh.NLog": {"deps": {("FitaSh", "0.2.0"), ("NLog", "[5.0.0, 7.0.0)")}, "frameworks": set()},
+    "FitaSh.Extensions.Logging": {"deps": {("FitaSh", "0.2.1"), ("Microsoft.Extensions.Logging.Abstractions", "10.0.0")}, "frameworks": set()},
+    "FitaSh.AspNetCore": {"deps": {("FitaSh", "0.2.1"), ("FitaSh.Extensions.Logging", "0.2.1")}, "frameworks": {"Microsoft.AspNetCore.App"}},
+    "FitaSh.Tracing": {"deps": {("FitaSh", "0.2.1"), ("OpenTelemetry", "[1.15.3, 2.0.0)"), ("Microsoft.Extensions.Hosting.Abstractions", "10.0.0")}, "frameworks": set()},
+    "FitaSh.Serilog": {"deps": {("FitaSh", "0.2.1"), ("Serilog", "[3.1.1, 5.0.0)")}, "frameworks": set()},
+    "FitaSh.NLog": {"deps": {("FitaSh", "0.2.1"), ("NLog", "[5.0.0, 7.0.0)")}, "frameworks": set()},
 }
 problems = []
 seen = set()

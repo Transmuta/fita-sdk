@@ -1,7 +1,7 @@
 <Project>
   <!-- What applies to every project in the folder: the version, strict C# and the locked restore. -->
   <PropertyGroup>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>

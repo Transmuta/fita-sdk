@@ -2,7 +2,15 @@
 
 All notable changes to this line of packages. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow the promise in [docs/versioning.md](../docs/versioning.md): a patch never changes what an app relies on; while in 0.x, a minor version may, and says so under **Breaking**.
 
+## [0.2.1] - 2026-12-31
+
+### Fixed
+
+- A log or an error with the same bracketed list of a database driver repeated thousands of times is searched in time that grows with its size, and not with the square of it.
+
 ## [0.2.0] - 2026-12-31
+
+Never published on NuGet: everything below arrives with 0.2.1.
 
 ### Breaking
 
