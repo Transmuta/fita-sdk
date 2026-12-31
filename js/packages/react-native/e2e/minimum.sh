@@ -52,9 +52,9 @@ cat >>"$app/android/build.gradle" <<EOF
 
 allprojects {
     repositories {
-        maven {
-            url = uri("$repo")
-            content { includeGroup("sh.fita") }
+        exclusiveContent {
+            forRepository { maven { url = uri("$repo") } }
+            filter { includeGroup("sh.fita") }
         }
     }
 }

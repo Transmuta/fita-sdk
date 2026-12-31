@@ -20,13 +20,13 @@ buildscript {
 
 apply plugin: "com.facebook.react.rootproject"
 
-// sh.fita:fita-android, until it is on Maven Central, comes from a local repository built from the android/
-// folder of fita-sdk (e2e/react-native.sh builds it with publishToMavenLocal); only the sh.fita group comes from there.
+// sh.fita comes only from a local repository built from the android/ folder of fita-sdk (e2e/react-native.sh builds it
+// with publishToMavenLocal): the same version may already be on Maven Central, without what changed since.
 allprojects {
     repositories {
-        maven {
-            url = uri(System.getenv("FITA_ANDROID_REPO") ?: "$rootDir/../../../../../android/build/m2")
-            content { includeGroup("sh.fita") }
+        exclusiveContent {
+            forRepository { maven { url = uri(System.getenv("FITA_ANDROID_REPO") ?: "$rootDir/../../../../../android/build/m2") } }
+            filter { includeGroup("sh.fita") }
         }
     }
 }

@@ -420,7 +420,8 @@ final class LaravelTest extends TestCase
         $value = $event['exception']['values'][0];
         $frame = end($value['stacktrace']['frames']);
         self::assertSame(['laravel-serializable-closure', 'laravel-serializable-closure', 4, true], [$frame['filename'], $frame['abs_path'], $frame['lineno'], $frame['in_app']]);
-        self::assertStringContainsString('{closure:laravel-serializable-closure:2}', $frame['function']);
+        // before PHP 8.4 a closure has no file in its name
+        self::assertStringContainsString(PHP_VERSION_ID >= 80400 ? '{closure:laravel-serializable-closure:2}' : '{closure}', $frame['function']);
         self::assertMatchesRegularExpression('/string given, called in laravel-serializable-closure on line 11\z/', $value['value']);
         $total = array_values(array_filter($this->logs(), static fn ($l) => str_starts_with($l['message'], 'the total')))[0];
         self::assertStringContainsString("\n#0 laravel-serializable-closure(6): ", $total['message']);

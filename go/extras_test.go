@@ -22,9 +22,19 @@ import (
 	"fita.sh/go/internal/bridge"
 )
 
+// withoutPlatformRelease takes away the commit the hosting platform or the CI gives, which counts as the release:
+// GitHub Actions sets GITHUB_SHA in every job.
+func withoutPlatformRelease(t *testing.T) {
+	t.Helper()
+	for _, name := range releaseVars {
+		t.Setenv(name, "")
+	}
+}
+
 // ----- heartbeats -----
 
 func TestWithHeartbeatSaysHowTheJobWentAndGivesBackItsError(t *testing.T) {
+	withoutPlatformRelease(t)
 	f := newFakeIngest(t)
 	c, _ := testClient(t, f, Options{Env: "staging"})
 	broke := errors.New("no space")
@@ -360,6 +370,7 @@ func TestACallBeforeInitIsSaidOnce(t *testing.T) {
 }
 
 func TestWithoutAReleaseItSaysSo(t *testing.T) {
+	withoutPlatformRelease(t)
 	f := newFakeIngest(t)
 	for env, want := range map[string]int{"production": 1, "development": 0} {
 		_, out := testClient(t, f, Options{Env: env})

@@ -223,6 +223,6 @@ jobs:
       - name: what goes in each module
         working-directory: .
         run: |
-          extra=$(git ls-files go | grep -vE '^go/e2e/' | grep -vE '^go/((tracing|fitazap|fitazerolog|fitagin|fitaecho)/)?([a-z_]+\.go|go\.(mod|sum)|LICENSE|README\.md|\.tool-versions)$|^go/(fitahttp|fitasql)/[a-z_]+\.go$|^go/internal/[a-z]+/[a-z_]+\.go$|^go/scripts/[a-z-]+\.sh$' || true)
+          extra=$(git ls-files go | grep -vE '^go/e2e/' | grep -vE '^go/((tracing|fitazap|fitazerolog|fitagin|fitaecho)/)?([a-z_]+\.go|go\.(mod|sum)|LICENSE|README\.md|\.tool-versions)$|^go/CHANGELOG\.md$|^go/(fitahttp|fitasql)/[a-z_]+\.go$|^go/internal/[a-z]+/[a-z_]+\.go$|^go/scripts/[a-z-]+\.sh$' || true)
           if [ -n "$extra" ]; then echo "unexpected: $extra"; exit 1; fi
           git ls-files go | grep -vE '^go/e2e/'
