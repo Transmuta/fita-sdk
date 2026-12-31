@@ -33,5 +33,5 @@ dependencies {
     implementation "com.facebook.react:react-android"
     // Fita's Android SDK, with no dependencies: from Maven Central (until it is there, from a local
     // repository built from the android/ folder of fita-sdk, see the README)
-    implementation "sh.fita:fita-android:0.1.0"
+    implementation "sh.fita:fita-android:0.2.0"
 }

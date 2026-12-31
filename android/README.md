@@ -5,12 +5,12 @@ The [Fita](https://fita.sh) SDK for Android, in Kotlin and in Java: Analytics, e
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("sh.fita:fita-android:0.1.0")
-    implementation("sh.fita:fita-android-timber:0.1.0") // the app's Timber, if you use it
-    implementation("sh.fita:fita-android-okhttp:0.1.0") // the traces of OkHttp's calls, if you use it
-    implementation("sh.fita:fita-android-androidx:0.1.0") // the screens of Fragments and Navigation, if you use them
-    implementation("sh.fita:fita-android-ndk:0.1.0")    // native code crashes, if the app has C, C++ or Rust
-    implementation("sh.fita:fita-android-replay:0.1.0") // the session recording
+    implementation("sh.fita:fita-android:0.2.0")
+    implementation("sh.fita:fita-android-timber:0.2.0") // the app's Timber, if you use it
+    implementation("sh.fita:fita-android-okhttp:0.2.0") // the traces of OkHttp's calls, if you use it
+    implementation("sh.fita:fita-android-androidx:0.2.0") // the screens of Fragments and Navigation, if you use them
+    implementation("sh.fita:fita-android-ndk:0.2.0")    // native code crashes, if the app has C, C++ or Rust
+    implementation("sh.fita:fita-android-replay:0.2.0") // the session recording
 }
 ```
 
@@ -56,7 +56,7 @@ Each request takes up to 100 items and 60 KB, once a second, and each log or eve
 // the app module's build.gradle.kts
 plugins {
     id("com.android.application")
-    id("sh.fita.android") version "0.1.0"
+    id("sh.fita.android") version "0.2.0"
 }
 ```
 

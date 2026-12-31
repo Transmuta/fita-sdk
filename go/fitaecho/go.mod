@@ -6,7 +6,7 @@ module fita.sh/go/fitaecho
 go 1.26.0
 
 require (
-	fita.sh/go v0.1.0
+	fita.sh/go v0.2.0
 	github.com/labstack/echo/v5 v5.4.1
 )
 

@@ -29,20 +29,20 @@
       "fitash.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.1.0, )",
-          "FitaSh.Extensions.Logging": "[0.1.0, )"
+          "FitaSh": "[0.2.0, )",
+          "FitaSh.Extensions.Logging": "[0.2.0, )"
         }
       },
       "fitash.extensions.logging": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.1.0, )"
+          "FitaSh": "[0.2.0, )"
         }
       },
       "fitash.tracing": {
         "type": "Project",
         "dependencies": {
-          "FitaSh": "[0.1.0, )",
+          "FitaSh": "[0.2.0, )",
           "OpenTelemetry": "[1.15.3, 2.0.0)"
         }
       }

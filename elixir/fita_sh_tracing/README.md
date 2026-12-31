@@ -6,8 +6,8 @@ OpenTelemetry belongs to the app: this package asks for a range (`opentelemetry_
 
 ```elixir
 # mix.exs
-{:fita_sh, "~> 0.1.0"},
-{:fita_sh_tracing, "~> 0.1.0"}
+{:fita_sh, "~> 0.2.0"},
+{:fita_sh_tracing, "~> 0.2.0"}
 ```
 
 ```elixir

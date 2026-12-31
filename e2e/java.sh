@@ -4,7 +4,7 @@
 # Gradle, which would change the exit code). Gradle only builds the folder with the jars, through the checked
 # wrapper and with dependency verification. E2E_JAVA_OPTS goes to the app's java: with it, the same scenario
 # runs with the OpenTelemetry javaagent and fita-tracing as an extension
-# (-javaagent:<agent> -Dotel.javaagent.extensions=java/fita-tracing/build/libs/fita-tracing-0.1.0.jar).
+# (-javaagent:<agent> -Dotel.javaagent.extensions=java/fita-tracing/build/libs/fita-tracing-0.2.0.jar).
 set -euo pipefail
 cd "$(dirname "$0")/../java"
 case "${1:-}" in

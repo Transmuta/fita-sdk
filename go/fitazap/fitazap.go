@@ -31,7 +31,7 @@ import (
 )
 
 // Version is the version of this module. The tag in the fita-go mirror is fitazap/vX.Y.Z.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 const ctxKey = "fita.ctx"
 

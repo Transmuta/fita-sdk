@@ -5,7 +5,7 @@ The edge SDK for [Fita](https://fita.sh), an observability platform that keeps l
 ## Install
 
 ```sh
-npm install @fita-sh/edge@~0.2.0
+npm install @fita-sh/edge@~0.3.0
 ```
 
 ## Cloudflare Workers

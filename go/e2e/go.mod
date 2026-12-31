@@ -5,8 +5,8 @@ module fita-e2e
 go 1.26.0
 
 require (
-	fita.sh/go v0.1.0
-	fita.sh/go/tracing v0.1.0
+	fita.sh/go v0.2.0
+	fita.sh/go/tracing v0.2.0
 	go.opentelemetry.io/otel v1.48.0
 )
 

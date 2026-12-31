@@ -2,7 +2,7 @@
 # extra, through the app's OpenTelemetry, within a version range.
 [project]
 name = "fita-sh"
-version = "0.1.1"
+version = "0.2.0"
 description = "The Fita SDK for Python: logs, errors, metrics, traces, analytics and feature flags. No dependencies."
 readme = "README.md"
 license = "MIT"

@@ -35,7 +35,7 @@ import (
 )
 
 // Version is the version of this module. The tag in the fita-go mirror is tracing/vX.Y.Z.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // warn writes a warning to stderr. The main package's is no use here: Start runs before fita.Init.
 func warn(message string) {

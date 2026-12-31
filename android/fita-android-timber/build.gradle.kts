@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "The app's Timber going to Fita, through the Fita SDK for Android."
 extra["pomRange"] = "com.jakewharton.timber" to "[4.7.1,6.0.0)"
 

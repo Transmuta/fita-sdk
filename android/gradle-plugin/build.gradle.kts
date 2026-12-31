@@ -11,7 +11,7 @@ plugins {
 apply(from = "../gradle/quality.gradle.kts")
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "R8's mapping.txt and the native code symbols going to Fita, in the app's build."
 
 // the Android Gradle Plugin version for the tests (CI also runs with the minimum: -PagpVersion=...)

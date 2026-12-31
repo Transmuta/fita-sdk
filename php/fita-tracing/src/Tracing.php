@@ -46,7 +46,7 @@ use OpenTelemetry\SDK\Trace\TracerProvider;
  */
 final class Tracing
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.2.0';
     private const SCOPE = 'fita-sh/fita-tracing';
 
     private static ?Tracing $started = null;

@@ -1,6 +1,6 @@
 {
 	"name": "@fita-sh/react-native",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "The Fita SDK for React Native: product analytics, errors, logs and feature flags, with the public key, plus native crashes on Android and iOS.",
 	"license": "MIT",
 	"type": "module",

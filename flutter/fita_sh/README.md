@@ -3,7 +3,7 @@
 The [Fita](https://fita.sh) SDK for Flutter, on Android and iOS: Analytics, errors, crashes, logs and Flags, with the project's **public** key, in a package with no third-party dependencies (only the Flutter SDK). It requires Flutter 3.44 (Dart 3.12) or newer.
 
 ```sh
-flutter pub add 'fita_sh:>=0.1.0 <0.2.0'
+flutter pub add 'fita_sh:>=0.2.0 <0.3.0'
 ```
 
 ```dart

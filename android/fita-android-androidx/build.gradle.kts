@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "The app's Fragments and Navigation routes as screens, through the Fita SDK for Android."
 extra["pomOptional"] = mapOf("androidx.fragment:fragment" to "[1.3.6,2.0.0)", "androidx.navigation:navigation-runtime" to "[2.4.0,3.0.0)")
 

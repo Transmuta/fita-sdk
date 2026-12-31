@@ -19,7 +19,7 @@ let package = Package(
     dependencies: [
         local
             ? .package(path: "..")
-            : .package(url: "https://github.com/Transmuta/fita-swift.git", "0.1.0"..<"1.0.0"),
+            : .package(url: "https://github.com/Transmuta/fita-swift.git", "0.2.0"..<"1.0.0"),
         .package(url: "https://github.com/apple/swift-log.git", "1.6.0"..<"2.0.0"),
     ],
     targets: [

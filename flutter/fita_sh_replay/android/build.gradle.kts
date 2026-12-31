@@ -1,7 +1,7 @@
 // The Android part of fita_sh_replay: it draws flat blocks and makes a WebP of them, without any dependency. What is on
 // the screen is read in Dart.
 group = "sh.fita.flutter.replay"
-version = "0.1.0"
+version = "0.2.0"
 
 plugins {
     id("com.android.library")

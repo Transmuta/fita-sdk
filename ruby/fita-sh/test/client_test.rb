@@ -748,7 +748,7 @@ class PackageTest < Minitest::Test
 
   def test_the_code_version_is_the_gemspec_one
     spec = Gem::Specification.load(File.join(ROOT, "fita-sh.gemspec"))
-    assert_equal "0.1.0", spec.version.to_s
+    assert_equal "0.2.0", spec.version.to_s
     assert_equal Fita::VERSION, spec.version.to_s
     assert_empty spec.runtime_dependencies
   end

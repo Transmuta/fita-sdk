@@ -21,7 +21,7 @@ let package = Package(
         // `FITA_SWIFT_LOCAL=1` uses the one in the swift/ folder.
         local
             ? .package(name: "Fita", path: "../../../../swift")
-            : .package(url: "https://github.com/Transmuta/fita-swift.git", from: "0.1.0"),
+            : .package(url: "https://github.com/Transmuta/fita-swift.git", from: "0.2.0"),
     ],
     targets: [
         // Objective-C, only for the app's start: Swift has nothing that runs before main

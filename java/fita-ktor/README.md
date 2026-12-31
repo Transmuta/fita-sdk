@@ -3,8 +3,8 @@
 [Fita](https://fita.sh) in Ktor: the `install(Fita)` plugin and the whole SDK, with a single import. Ktor 3.3 or newer (up to 4.0), the app's own; Java 11 or newer.
 
 ```kotlin
-implementation("sh.fita:fita-ktor:0.1.0")
-implementation("sh.fita:fita-tracing:0.1.0") // optional: traces
+implementation("sh.fita:fita-ktor:0.2.0")
+implementation("sh.fita:fita-tracing:0.2.0") // optional: traces
 ```
 
 ```kotlin

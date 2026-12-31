@@ -2,7 +2,7 @@ name: fita_sh
 description: >-
   The Fita SDK for Flutter: Analytics, errors, crashes, logs and Flags with the project's public key,
   with no third-party dependencies.
-version: 0.1.0
+version: 0.2.0
 homepage: https://fita.sh/docs/sdk
 repository: https://github.com/Transmuta/fita-sdk/tree/main/flutter/fita_sh
 issue_tracker: https://github.com/Transmuta/fita-sdk/issues

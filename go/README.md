@@ -3,7 +3,7 @@
 The [Fita](https://fita.sh) SDK for Go: logs, errors, metrics, Analytics and Flags, in a module with no dependencies (only the standard library). It requires Go 1.26 or newer.
 
 ```sh
-go get fita.sh/go@v0.1.0           # and fita.sh/go/tracing@v0.1.0, with the traces
+go get fita.sh/go@v0.2.0           # and fita.sh/go/tracing@v0.2.0, with the traces
 ```
 
 The module path is Fita's domain, and not GitHub's: `fita.sh/go` answers `go get` by pointing to the mirror `github.com/Transmuta/fita-go`, where the code lives. If the code moves one day, the path stays the same, and nothing breaks for anyone using it.
@@ -82,7 +82,7 @@ chi uses `net/http`: use `fitahttp.Handler` as one of its middlewares (`r.Use(fi
 
 ## Versions in the mirror
 
-The `fita-go` mirror has one module per folder, each with its own tag, as Go requires for modules in the same tree: `v0.1.0` is `fita.sh/go` (with `fitahttp` and `fitasql` inside), and `tracing/v0.1.0`, `fitazap/v0.1.0`, `fitazerolog/v0.1.0`, `fitagin/v0.1.0` and `fitaecho/v0.1.0` are the others. Each module gets a new version on its own, when it changes.
+The `fita-go` mirror has one module per folder, each with its own tag, as Go requires for modules in the same tree: `v0.2.0` is `fita.sh/go` (with `fitahttp` and `fitasql` inside), and `tracing/v0.2.0`, `fitazap/v0.2.0`, `fitazerolog/v0.2.0`, `fitagin/v0.2.0` and `fitaecho/v0.2.0` are the others. Each module gets a new version on its own, when it changes.
 
 Password, token, key, `authorization` and cookie become `[redacted]` before sending, in the field and in the text (the `Bearer …`, a JWT, the `?token=…` of an address). What cannot be a secret stays: `hasPassword: true`, and a count of tokens (`prompt_tokens: 812`). To let another field through, name it exactly: `RedactOptions{Allow: []string{"token_count"}}`. Its value then goes to Fita in the clear, and the SDK says so once when the name is a credential's; a `Bearer …` and a JWT are hidden even then. This also holds for an object the app writes into the text: in a `fmt.Sprintf("login %+v", order)` or with the JSON in the message, the value goes by the field name, with the same options. The `%v` of a struct does not have the names (`{ana s3cret}`), and there is no way to know there: use `%+v` or send the object in a field. The field name goes through the same redaction. The email stays: to not send it, add the field (`RedactOptions{Fields: []string{"email"}}`) or use `BeforeSend`. CPF, CNPJ and card numbers also become `[redacted]` by default, by field name and by format; `RedactOptions{DisablePatterns: true}` turns off the search by format. The key does not show up in the SDK's warnings or in the `%v`, `%+v` or `%#v` of the client and of `fita.Options` (in a panic, in a log); the exception is one of the app's structs that keeps the `Options` in an unexported field, where `fmt` does not call their method. The full documentation is at https://fita.sh/docs/sdk.
 

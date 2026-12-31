@@ -3,7 +3,7 @@
 The session recording of [Fita](https://fita.sh) for Flutter: a visit as a film. It shows the shapes of each screen, where the user touched, which screens they went through and when an error happened. On Android and iOS; anywhere else, `install` returns `false` and nothing happens.
 
 ```sh
-flutter pub add 'fita_sh:>=0.1.0 <0.2.0' 'fita_sh_replay:>=0.1.0 <0.2.0'
+flutter pub add 'fita_sh:>=0.2.0 <0.3.0' 'fita_sh_replay:>=0.2.0 <0.3.0'
 ```
 
 ```dart

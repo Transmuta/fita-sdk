@@ -1,15 +1,15 @@
 PATH
   remote: ../fita-sh-tracing
   specs:
-    fita-sh-tracing (0.1.0)
-      fita-sh (= 0.1.0)
+    fita-sh-tracing (0.2.0)
+      fita-sh (= 0.2.0)
       opentelemetry-api (>= 1.8, < 2)
       opentelemetry-sdk (>= 1.10, < 2)
 
 PATH
   remote: ../fita-sh
   specs:
-    fita-sh (0.1.0)
+    fita-sh (0.2.0)
 
 GEM
   remote: https://rubygems.org/
@@ -243,8 +243,8 @@ CHECKSUMS
   drb (2.3.0) sha256=f9565086a6f73af41499c3ccc051dc5211a8e085816eaae61802105cb42e6118
   erb (6.0.7) sha256=c5ca6dc25b0ef974a44dc8f59fe847577122483b1968a38dec305c60bf91ee92
   erubi (1.13.1) sha256=a082103b0885dbc5ecf1172fede897f9ebdb745a4b97a5e8dc63953db1ee4ad9
-  fita-sh (0.1.0)
-  fita-sh-tracing (0.1.0)
+  fita-sh (0.2.0)
+  fita-sh-tracing (0.2.0)
   globalid (1.5.0) sha256=2b38ddb12f0765feba4a38b71032d8917ee341aaec0931f5d362eb5b192de4a3
   i18n (1.15.2) sha256=00f9eb62412fe593b2a65a97daa75300d37abb8f7202ec748e94b6d46a9dd1b5
   io-console (0.8.2) sha256=d6e3ae7a7cc7574f4b8893b4fca2162e57a825b223a177b7afa236c5ef9814cc

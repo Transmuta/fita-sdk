@@ -3,7 +3,7 @@
 The browser SDK for [Fita](https://fita.sh): product analytics, errors, logs and feature flags, with the project's **public** key. No dependencies.
 
 ```sh
-npm install @fita-sh/browser@~0.2.0
+npm install @fita-sh/browser@~0.3.0
 ```
 
 ```js

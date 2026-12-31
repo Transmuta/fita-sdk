@@ -3,7 +3,7 @@
 [Fita](https://fita.sh)'s Logback appender: what the app writes through SLF4J (and through Logback) also goes to Fita, with the level, the name of whoever wrote it (`logger`), the MDC and the SLF4J 2 pairs (`log.atInfo().addKeyValue("order", id)`) as fields, the error and, inside `Fita.withUser`, the user and the variant of each flag. Logback 1.5.18 or newer (up to 2.0), the app's own; Java 11 or newer.
 
 ```kotlin
-implementation("sh.fita:fita-logback:0.1.0")
+implementation("sh.fita:fita-logback:0.2.0")
 ```
 
 ```xml

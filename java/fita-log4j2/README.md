@@ -3,7 +3,7 @@
 [Fita](https://fita.sh)'s Log4j2 appender: what the app writes through Log4j2 (and through SLF4J, with `log4j-slf4j2-impl`) also goes to Fita, with the level, the name of whoever wrote it (`logger`), the `ThreadContext` and the fields of a `MapMessage`, the error and, inside `Fita.withUser`, the user and the variant of each flag. Log4j2 2.24.3 or newer (up to 3.0), the app's own; Java 11 or newer.
 
 ```kotlin
-implementation("sh.fita:fita-log4j2:0.1.0")
+implementation("sh.fita:fita-log4j2:0.2.0")
 ```
 
 ```xml

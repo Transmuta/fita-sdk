@@ -73,7 +73,7 @@ jobs:
           echo "$KOTLIN_SHA256  $RUNNER_TEMP/kotlinc.zip" | sha256sum -c -
           python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$RUNNER_TEMP/kotlinc.zip" "$RUNNER_TEMP"
           chmod +x "$RUNNER_TEMP/kotlinc/bin/"*
-          "$RUNNER_TEMP/kotlinc/bin/kotlinc" -Werror -cp fita/build/libs/fita-0.1.0.jar -d "$RUNNER_TEMP/kotlin-out" kotlin/Usage.kt
+          "$RUNNER_TEMP/kotlinc/bin/kotlinc" -Werror -cp fita/build/libs/fita-0.2.0.jar -d "$RUNNER_TEMP/kotlin-out" kotlin/Usage.kt
 
   # OpenTelemetry is the app's: the POM of fita-tracing asks for a range ([minimum,2)), and the app chooses the
   # version. Here tracing runs on the newest stable one already past the 7-day quarantine, on the minimum Java and

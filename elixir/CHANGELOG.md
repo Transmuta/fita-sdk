@@ -2,7 +2,7 @@
 
 All notable changes to `fita_sh` and `fita_sh_tracing`, which go out together with the same version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow the promise in [docs/versioning.md](../docs/versioning.md): a patch never changes what an app relies on; while in 0.x, a minor version may, and says so under **Breaking**.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-31
 
 ### Breaking
 

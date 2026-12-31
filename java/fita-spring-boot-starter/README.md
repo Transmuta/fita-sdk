@@ -3,8 +3,8 @@
 [Fita](https://fita.sh) in Spring Boot, without code: logs, errors, metrics, the user of each request and traces. Spring Boot 3.5 to 4.2 (3.5 left open support in June 2026 and stays in Fita until December, 6 more months, like the other runtimes), Java 17 or newer.
 
 ```kotlin
-implementation("sh.fita:fita-spring-boot-starter:0.1.0")
-implementation("sh.fita:fita-tracing:0.1.0") // optional: traces, through Spring's OpenTelemetry
+implementation("sh.fita:fita-spring-boot-starter:0.2.0")
+implementation("sh.fita:fita-tracing:0.2.0") // optional: traces, through Spring's OpenTelemetry
 ```
 
 ```properties

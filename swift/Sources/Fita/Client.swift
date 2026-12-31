@@ -87,7 +87,7 @@ final class Client: @unchecked Sendable {
         }
     }
 
-    static let version = "0.1.0"
+    static let version = "0.2.0"
     static let sdk = JSON.object([("name", .string("fita-sh.ios")), ("version", .string(version))])
     static let userAgent = "fita-sh-ios/\(version)"
     static let shared = Client()

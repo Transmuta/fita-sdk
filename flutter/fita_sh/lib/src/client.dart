@@ -44,7 +44,7 @@ import 'transport.dart';
 import 'visit.dart';
 
 /// The SDK's version. It lives in this file because this is where publishing checks that it matches the tag.
-const sdkVersion = '0.1.0';
+const sdkVersion = '0.2.0';
 
 /// The `User-Agent` of the requests.
 const userAgent = 'fita-sh-flutter/$sdkVersion';

@@ -300,7 +300,7 @@ void main() {
     final sent = net.to('/api/1/envelope/').first;
     expect(
       sent.headers['x-sentry-auth'],
-      'Sentry sentry_version=7, sentry_key=$key, sentry_client=fita-sh-flutter/0.1.0',
+      'Sentry sentry_version=7, sentry_key=$key, sentry_client=fita-sh-flutter/0.2.0',
     );
     expect(sent.headers['authorization'], isNull);
     final event = net.errors.first;

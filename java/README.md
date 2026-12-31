@@ -4,8 +4,8 @@ The [Fita](https://fita.sh) SDK for the JVM, in Java and in Kotlin: logs, errors
 
 ```kotlin
 // Gradle
-implementation("sh.fita:fita:0.1.0")
-implementation("sh.fita:fita-tracing:0.1.0") // traces, through the app's OpenTelemetry
+implementation("sh.fita:fita:0.2.0")
+implementation("sh.fita:fita-tracing:0.2.0") // traces, through the app's OpenTelemetry
 ```
 
 | Package | What for | The app's library |
@@ -24,7 +24,7 @@ Each integration has the library as the app's dependency, in a version range: th
 <dependency>
   <groupId>sh.fita</groupId>
   <artifactId>fita</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
@@ -64,14 +64,14 @@ Fita.withUser(user.id) {
 - **Heartbeats:** `Fita.heartbeat("nightly-backup")` says a job ran, and `Fita.withHeartbeat("nightly-backup", () -> backup.run())` runs it and says how it went, with the duration. The heartbeat with that slug in Monitors has to accept the project's key (an option in it, off by default).
 - **What ends later:** `span` and `withHeartbeat` follow a `CompletableFuture` (or another `CompletionStage`) to its end. What only runs when someone asks (a `Stream`, a `Mono`, a `Flux`, a Kotlin `Flow`) is never run by the SDK: finish it inside the body, or use `FitaReactor` (in the Spring Boot starter). `withHeartbeat` sends nothing about one of those, or about a plain `Future`, and warns.
 - **AWS Lambda:** `return FitaLambda.handle(() -> charge(event));` inside `handleRequest`. It waits up to 2 s for what the invocation sent before answering, and sends an error that escapes. It needs no AWS library.
-- **Traces:** with `sh.fita:fita-tracing`, each request OpenTelemetry traces becomes a trace, with its logs, errors and flags. If you already build OpenTelemetry, add `FitaTracing.spanProcessor()` to your `SdkTracerProvider`; if you use autoconfiguration, write nothing; if you use the javaagent, add the `fita-tracing` jar as an extension (`-Dotel.javaagent.extensions=fita-tracing-0.1.0.jar`); if you have none of them, call `FitaTracing.start()`. The `traceparent` of an outgoing HTTP call goes only to the addresses in `tracePropagationTargets("api.example.com", "*.internal.example")`, and **to none by default**; a message in a queue always carries it. If you build OpenTelemetry yourself, put `FitaTracing.propagator(...)` around your propagator for that, and give `FitaTracing.use(openTelemetry)` for `Fita.span` if it is not the global one. There is always a single OpenTelemetry. It belongs to the app, in a version range (`[1.40.0,2.0.0)`): you update it in your normal flow. The fraction of requests comes from `FITA_SAMPLE_RATE`, from `new FitaOptions().sampleRate(0.1)` or from `FitaTracing.start(0.1)`, in that order (without any, 1). **A request with an error is always sent whole**, sampled or not: the spans of an unsampled trace stay in memory until the trace ends, and are sent if any span had an error; if the root span ends without an error, they leave memory without being sent. An error is the error status, `error.type`, the `exception` event or a server 5xx (the 5xx of an outgoing call only counts with the error status). There are caps (1,000 spans per trace, 1,000 traces waiting, 50,000 spans held in total, a 60 s wait): past one of them, a trace without an error is left out and the SDK warns once. Sampling is by `trace_id`, with the same cut in every language; the `sampled` mark of a `traceparent` that comes from outside does not decide (browsers and mobile apps mark them all).
+- **Traces:** with `sh.fita:fita-tracing`, each request OpenTelemetry traces becomes a trace, with its logs, errors and flags. If you already build OpenTelemetry, add `FitaTracing.spanProcessor()` to your `SdkTracerProvider`; if you use autoconfiguration, write nothing; if you use the javaagent, add the `fita-tracing` jar as an extension (`-Dotel.javaagent.extensions=fita-tracing-0.2.0.jar`); if you have none of them, call `FitaTracing.start()`. The `traceparent` of an outgoing HTTP call goes only to the addresses in `tracePropagationTargets("api.example.com", "*.internal.example")`, and **to none by default**; a message in a queue always carries it. If you build OpenTelemetry yourself, put `FitaTracing.propagator(...)` around your propagator for that, and give `FitaTracing.use(openTelemetry)` for `Fita.span` if it is not the global one. There is always a single OpenTelemetry. It belongs to the app, in a version range (`[1.40.0,2.0.0)`): you update it in your normal flow. The fraction of requests comes from `FITA_SAMPLE_RATE`, from `new FitaOptions().sampleRate(0.1)` or from `FitaTracing.start(0.1)`, in that order (without any, 1). **A request with an error is always sent whole**, sampled or not: the spans of an unsampled trace stay in memory until the trace ends, and are sent if any span had an error; if the root span ends without an error, they leave memory without being sent. An error is the error status, `error.type`, the `exception` event or a server 5xx (the 5xx of an outgoing call only counts with the error status). There are caps (1,000 spans per trace, 1,000 traces waiting, 50,000 spans held in total, a 60 s wait): past one of them, a trace without an error is left out and the SDK warns once. Sampling is by `trace_id`, with the same cut in every language; the `sampled` mark of a `traceparent` that comes from outside does not decide (browsers and mobile apps mark them all).
 - **Without touching the code** (raw JDBC, third-party HTTP clients): the OpenTelemetry agent, with `fita-tracing` as an extension. Fita has no agent of its own:
 
   ```sh
   java -javaagent:opentelemetry-javaagent.jar \
-       -Dotel.javaagent.extensions=fita-tracing-0.1.0.jar \
+       -Dotel.javaagent.extensions=fita-tracing-0.2.0.jar \
        -Dotel.traces.exporter=none -Dotel.metrics.exporter=none -Dotel.logs.exporter=none \
-       -cp "app.jar:fita-0.1.0.jar" com.example.Main
+       -cp "app.jar:fita-0.2.0.jar" com.example.Main
   ```
 
   `opentelemetry-javaagent.jar` is the one from the OpenTelemetry project (`io.opentelemetry.javaagent:opentelemetry-javaagent`, in the version the app chooses, 1.40 or newer); the spans only leave through Fita, and the `-Dotel.*.exporter=none` options turn off the agent's default sending to a local OTLP.

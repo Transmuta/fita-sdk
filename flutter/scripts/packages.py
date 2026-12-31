@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What goes in each package, as pub.dev would receive it: fita_sh without any dependency besides the Flutter SDK,
 fita_sh_logging only with fita_sh and the app's logging within a range, fita_sh_replay only with fita_sh, the MIT license inside each one, version
-0.1.0, and nothing from outside the package (the test app, the scripts, build files).
+0.2.0, and nothing from outside the package (the test app, the scripts, build files).
 
     scripts/packages.py      # from inside flutter/, after `flutter pub get` in each package
 """
@@ -30,12 +30,12 @@ def dependencies(package):
     return dict(re.findall(r"^  ([a-z0-9_]+):[ \t]*(.*)$", block, re.M)), text
 
 
-for package, expected in [("fita_sh", {"flutter": ""}), ("fita_sh_logging", {"fita_sh": "^0.1.0", "flutter": "", "logging": "'>=1.2.0 <2.0.0'"}), ("fita_sh_replay", {"fita_sh": "^0.1.0", "flutter": ""})]:
+for package, expected in [("fita_sh", {"flutter": ""}), ("fita_sh_logging", {"fita_sh": "^0.2.0", "flutter": "", "logging": "'>=1.2.0 <2.0.0'"}), ("fita_sh_replay", {"fita_sh": "^0.2.0", "flutter": ""})]:
     deps, pubspec = dependencies(package)
     if deps != expected:
         failures.append(f"{package}: the dependencies are {deps}, and should be {expected}")
     if not re.search(r"^version: 0\.1\.0$", pubspec, re.M):
-        failures.append(f"{package}: the version is not 0.1.0")
+        failures.append(f"{package}: the version is not 0.2.0")
     if open(f"{package}/LICENSE", encoding="utf-8").read() != license_text:
         failures.append(f"{package}: the LICENSE is not the one at the root")
     names = files(package)

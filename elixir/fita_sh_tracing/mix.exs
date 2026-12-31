@@ -1,7 +1,7 @@
 defmodule FitaShTracing.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.2.0"
   @source "https://github.com/Transmuta/fita-sdk"
 
   def project do
@@ -47,7 +47,7 @@ defmodule FitaShTracing.MixProject do
   # In the repository, the main package comes from the folder next door; published, from Hex.
   defp fita_sh do
     if System.get_env("FITA_SH_FROM_HEX"),
-      do: {:fita_sh, "~> 0.1.0"},
+      do: {:fita_sh, "~> 0.2.0"},
       else: {:fita_sh, path: "../fita_sh"}
   end
 

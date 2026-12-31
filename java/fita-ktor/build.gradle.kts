@@ -14,7 +14,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "Fita's plugin for Ktor: the Fita SDK for the JVM in every call."
 extra["moduleName"] = "sh.fita.ktor"
 
@@ -64,5 +64,5 @@ extra["pomRanges"] = mapOf("io.ktor" to "[3.3.0,4.0.0)")
 extra["pomOptional"] = mapOf(
     "io.ktor:ktor-server-auth-jvm" to "[3.3.0,4.0.0)",
     "io.opentelemetry:opentelemetry-api" to "[1.40.0,2.0.0)",
-    "sh.fita:fita-tracing" to "0.1.0",
+    "sh.fita:fita-tracing" to "0.2.0",
 )

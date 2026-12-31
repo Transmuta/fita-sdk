@@ -18,7 +18,7 @@ import sys
 import zipfile
 
 root = pathlib.Path(sys.argv[1])
-V = "0.1.0"
+V = "0.2.0"
 
 
 def pom(name):

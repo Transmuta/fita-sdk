@@ -238,7 +238,7 @@ describe('what goes to Fita', () => {
 		const req = sent.find((r) => r.url.endsWith('/v1/events'))!;
 		expect(req.headers).toMatchObject({
 			authorization: `Bearer ${PUB}`,
-			'user-agent': 'fita-sh-react-native/0.1.0'
+			'user-agent': 'fita-sh-react-native/0.2.0'
 		});
 	});
 
@@ -352,11 +352,11 @@ describe('what goes to Fita', () => {
 			release: '2.14.1',
 			tags: { service: 'com.shop.app', screen: '/checkout' },
 			contexts: { os: { name: 'Android' } },
-			sdk: { name: 'fita-sh.react-native', version: '0.1.0' }
+			sdk: { name: 'fita-sh.react-native', version: '0.2.0' }
 		});
 		const req = sent.find((r) => r.url.endsWith('/api/1/envelope/'))!;
 		expect(req.headers['x-sentry-auth']).toBe(
-			`Sentry sentry_version=7, sentry_key=${PUB}, sentry_client=fita-sh-react-native/0.1.0`
+			`Sentry sentry_version=7, sentry_key=${PUB}, sentry_client=fita-sh-react-native/0.2.0`
 		);
 		expect(req.headers['authorization']).toBeUndefined();
 	});

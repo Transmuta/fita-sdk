@@ -70,7 +70,7 @@ class Versions(WithFolder):
             (self.folder / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.folder / file)
         readme = self.folder / "elixir/fita_sh/README.md"
-        readme.write_text(readme.read_text().replace('"~> 0.1.0"', '"~> 0.0.9"'))
+        readme.write_text(readme.read_text().replace(f'"~> {versions.check("elixir")}"', '"~> 0.0.9"'))
         with self.assertRaisesRegex(SystemExit, "fita_sh/README.md: 0.0.9"):
             versions.check("elixir", root=self.folder)
         readme.write_text(readme.read_text().replace('"~> 0.0.9"', '"~> 0.1"'))

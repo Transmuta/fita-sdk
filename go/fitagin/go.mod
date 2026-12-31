@@ -6,7 +6,7 @@ module fita.sh/go/fitagin
 go 1.26.0
 
 require (
-	fita.sh/go v0.1.0
+	fita.sh/go v0.2.0
 	github.com/gin-gonic/gin v1.10.0
 )
 

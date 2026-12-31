@@ -5,14 +5,14 @@
     "license": "MIT",
     "require": {
         "php": ">=8.2",
-        "fita-sh/fita": "0.1.0",
-        "fita-sh/fita-tracing": "0.1.0",
+        "fita-sh/fita": "0.2.0",
+        "fita-sh/fita-tracing": "0.2.0",
         "guzzlehttp/guzzle": "^7.9",
         "monolog/monolog": "^3.0"
     },
     "repositories": [
-        {"type": "path", "url": "../fita", "options": {"symlink": false, "versions": {"fita-sh/fita": "0.1.0"}}},
-        {"type": "path", "url": "../fita-tracing", "options": {"symlink": false, "versions": {"fita-sh/fita-tracing": "0.1.0"}}}
+        {"type": "path", "url": "../fita", "options": {"symlink": false, "versions": {"fita-sh/fita": "0.2.0"}}},
+        {"type": "path", "url": "../fita-tracing", "options": {"symlink": false, "versions": {"fita-sh/fita-tracing": "0.2.0"}}}
     ],
     "config": {
         "sort-packages": true,

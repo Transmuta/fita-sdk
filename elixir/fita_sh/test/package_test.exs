@@ -14,9 +14,9 @@ defmodule FitaSh.PackageTest do
              Enum.sort([:kernel, :stdlib, :elixir, :logger, :inets, :ssl, :public_key, :crypto])
   end
 
-  test "the version starts at 0.1.0 and goes in the User-Agent and in the errors' sdk" do
-    assert Mix.Project.config()[:version] == "0.1.0"
-    assert FitaSh.Client.version() == "0.1.0"
-    assert FitaSh.Client.user_agent() == "fita-sh-elixir/0.1.0"
+  test "the version goes in the User-Agent and in the errors' sdk" do
+    assert Mix.Project.config()[:version] == "0.2.0"
+    assert FitaSh.Client.version() == "0.2.0"
+    assert FitaSh.Client.user_agent() == "fita-sh-elixir/0.2.0"
   end
 end

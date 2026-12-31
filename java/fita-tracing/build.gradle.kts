@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "Traces for the Fita SDK for the JVM, through the app's OpenTelemetry."
 extra["moduleName"] = "sh.fita.tracing"
 

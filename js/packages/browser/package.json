@@ -1,6 +1,6 @@
 {
 	"name": "@fita-sh/browser",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "The Fita SDK for the browser: product analytics, errors, logs and feature flags, with the public key, and the error hooks of SvelteKit, Nuxt and Next.",
 	"license": "MIT",
 	"type": "module",

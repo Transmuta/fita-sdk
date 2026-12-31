@@ -5,7 +5,7 @@ Traces for the Node.js SDK of [Fita](https://fita.sh), an observability platform
 ## Install
 
 ```sh
-npm install @fita-sh/node@~0.2.0 @fita-sh/node-tracing@~0.2.0
+npm install @fita-sh/node@~0.3.0 @fita-sh/node-tracing@~0.3.0
 ```
 
 OpenTelemetry belongs to the app: it comes as a peer dependency, which npm and pnpm install along with this package (with Yarn, install the `@opentelemetry/*` packages it asks for). This way **you update OpenTelemetry in your normal flow**, without waiting for a release of ours, and the app has a single OpenTelemetry.

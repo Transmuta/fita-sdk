@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "The Log4j2 appender of the Fita SDK for the JVM: what the app writes through Log4j2 goes to Fita."
 extra["moduleName"] = "sh.fita.log4j2"
 

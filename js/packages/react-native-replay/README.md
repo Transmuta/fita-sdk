@@ -3,7 +3,7 @@
 Session recording for the [Fita](https://fita.sh) React Native SDK, on Android (8 or later) and iOS (15.1 or later): a visit becomes a film of the shapes of each screen, where the user touched, which screens they went through and when an error happened.
 
 ```sh
-npm install @fita-sh/react-native@~0.1.0 @fita-sh/react-native-replay@~0.1.0
+npm install @fita-sh/react-native@~0.2.0 @fita-sh/react-native-replay@~0.2.0
 ```
 
 ```js

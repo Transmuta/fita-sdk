@@ -5,7 +5,7 @@ The [Fita](https://fita.sh) SDK for iOS, in Swift: logs, errors, crashes, Analyt
 Swift Package Manager: `https://github.com/Transmuta/fita-swift`, product `Fita`, up to the next minor version:
 
 ```swift
-.package(url: "https://github.com/Transmuta/fita-swift", .upToNextMinor(from: "0.1.0"))
+.package(url: "https://github.com/Transmuta/fita-swift", .upToNextMinor(from: "0.2.0"))
 ```
 
 ```swift

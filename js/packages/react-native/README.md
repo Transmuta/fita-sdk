@@ -3,7 +3,7 @@
 The React Native SDK for [Fita](https://fita.sh): product analytics, errors, logs and feature flags, with the project's **public** key, plus native crashes on Android and iOS. No dependencies: storage, sending and native crashes come from a native module of its own, which carries Fita's Android and iOS SDKs inside.
 
 ```sh
-npm install @fita-sh/react-native@~0.1.0 && npx pod-install
+npm install @fita-sh/react-native@~0.2.0 && npx pod-install
 ```
 
 ```js

@@ -1,13 +1,13 @@
 PATH
   remote: ../fita-sh
   specs:
-    fita-sh (0.1.0)
+    fita-sh (0.2.0)
 
 PATH
   remote: .
   specs:
-    fita-sh-tracing (0.1.0)
-      fita-sh (= 0.1.0)
+    fita-sh-tracing (0.2.0)
+      fita-sh (= 0.2.0)
       opentelemetry-api (>= 1.8, < 2)
       opentelemetry-sdk (>= 1.10, < 2)
 
@@ -45,8 +45,8 @@ DEPENDENCIES
   opentelemetry-semantic_conventions (= 1.36.0)
 
 CHECKSUMS
-  fita-sh (0.1.0)
-  fita-sh-tracing (0.1.0)
+  fita-sh (0.2.0)
+  fita-sh-tracing (0.2.0)
   logger (1.7.0) sha256=196edec7cc44b66cfb40f9755ce11b392f21f7967696af15d274dde7edff0203
   minitest (5.27.0) sha256=2d3b17f8a36fe7801c1adcffdbc38233b938eb0b4966e97a6739055a45fa77d5
   opentelemetry-api (1.8.0) sha256=3af51183daf0f56a164bc1579782245be70a40678566b9a393cbe5af28ea87c6

@@ -3,11 +3,11 @@
 The .NET SDK for [Fita](https://fita.sh): logs, errors, metrics, Analytics and Flags, in one package with no dependencies (only the .NET library). It needs .NET 10 or later.
 
 ```sh
-dotnet add package FitaSh --version 0.1.0                # the SDK
-dotnet add package FitaSh.AspNetCore --version 0.1.0     # ASP.NET Core and ILogger
-dotnet add package FitaSh.Tracing --version 0.1.0        # traces
-dotnet add package FitaSh.Serilog --version 0.1.0        # (optional) the Serilog sink
-dotnet add package FitaSh.NLog --version 0.1.0           # (optional) the NLog target
+dotnet add package FitaSh --version 0.2.0                # the SDK
+dotnet add package FitaSh.AspNetCore --version 0.2.0     # ASP.NET Core and ILogger
+dotnet add package FitaSh.Tracing --version 0.2.0        # traces
+dotnet add package FitaSh.Serilog --version 0.2.0        # (optional) the Serilog sink
+dotnet add package FitaSh.NLog --version 0.2.0           # (optional) the NLog target
 ```
 
 ```csharp

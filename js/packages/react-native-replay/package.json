@@ -1,6 +1,6 @@
 {
 	"name": "@fita-sh/react-native-replay",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Session recording for the Fita React Native SDK, on Android and iOS: pictures of the screens made of flat blocks, with no text and no image in them.",
 	"license": "MIT",
 	"type": "module",

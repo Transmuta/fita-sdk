@@ -2,7 +2,7 @@
 // for crashes in the Java part of the app and the ANR (FitaBridge). The rest (sending, queue, flags, redaction) is
 // Dart.
 group = "sh.fita.flutter"
-version = "0.1.0"
+version = "0.2.0"
 
 // Until sh.fita:fita-android is out on Maven Central, it comes from the Maven repository that fita-sdk itself
 // generates in the build folder (android/build/repo, with ./gradlew :fita-android:publishReleasePublicationToLocalRepository;
@@ -40,5 +40,5 @@ android {
 }
 
 dependencies {
-    implementation("sh.fita:fita-android:0.1.0")
+    implementation("sh.fita:fita-android:0.2.0")
 }

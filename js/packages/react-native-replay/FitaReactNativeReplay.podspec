@@ -26,7 +26,7 @@ Pod::Spec.new do |s|
   # spm_dependency only asks for the name of the pod the product goes in
   spm_dependency(Struct.new(:name).new("FitaReactNative"),
     url: ENV["FITA_SWIFT_PATH"] || "https://github.com/Transmuta/fita-swift.git",
-    requirement: { kind: "upToNextMinorVersion", minimumVersion: "0.1.0" },
+    requirement: { kind: "upToNextMinorVersion", minimumVersion: "0.2.0" },
     products: ["FitaReplay"]
   )
 end

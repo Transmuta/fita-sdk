@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "Crashes in the app's native code, through the Fita SDK for Android."
 
 android {

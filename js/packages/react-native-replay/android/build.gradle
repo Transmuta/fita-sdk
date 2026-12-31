@@ -30,5 +30,5 @@ react {
 
 dependencies {
     implementation "com.facebook.react:react-android"
-    implementation "sh.fita:fita-android-replay:0.1.0"
+    implementation "sh.fita:fita-android-replay:0.2.0"
 }

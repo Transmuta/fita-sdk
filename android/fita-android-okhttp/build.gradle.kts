@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "The app's OkHttp calls in the traces, through the Fita SDK for Android."
 extra["pomRange"] = "com.squareup.okhttp3" to "[4.9.0,6.0.0)"
 

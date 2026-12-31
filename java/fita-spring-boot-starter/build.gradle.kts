@@ -15,7 +15,7 @@ plugins {
 }
 
 group = "sh.fita"
-version = "0.1.0"
+version = "0.2.0"
 description = "Fita in Spring Boot: autoconfiguration for the Fita SDK for the JVM."
 extra["moduleName"] = "sh.fita.spring"
 
@@ -50,7 +50,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 extra["pomRanges"] = mapOf("org.springframework.boot" to "[3.5.0,5.0.0)")
 extra["pomOptional"] = mapOf(
-    "sh.fita:fita-tracing" to "0.1.0",
+    "sh.fita:fita-tracing" to "0.2.0",
     "org.springframework:spring-webmvc" to "[6.2.0,8.0.0)",
     "org.springframework:spring-webflux" to "[6.2.0,8.0.0)",
     "org.springframework.security:spring-security-core" to "[6.5.0,8.0.0)",

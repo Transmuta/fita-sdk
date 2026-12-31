@@ -27,7 +27,7 @@ import (
 )
 
 // Version is the version of this module. The tag in the fita-go mirror is fitagin/vX.Y.Z.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // Middleware returns Fita's middleware for gin.
 func Middleware() gin.HandlerFunc {

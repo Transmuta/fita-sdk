@@ -5,7 +5,7 @@ The Python SDK for [Fita](https://fita.sh), an observability platform that keeps
 ## Install
 
 ```sh
-pip install 'fita-sh~=0.1.1'           # or 'fita-sh[tracing]~=0.1.1', with traces
+pip install 'fita-sh~=0.2.0'           # or 'fita-sh[tracing]~=0.2.0', with traces
 ```
 
 ## Quick start

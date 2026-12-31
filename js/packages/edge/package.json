@@ -1,6 +1,6 @@
 {
 	"name": "@fita-sh/edge",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "The Fita SDK for edge runtimes (Cloudflare Workers, Vercel Edge, Deno Deploy): logs, errors, product analytics and feature flags, with fetch only.",
 	"license": "MIT",
 	"type": "module",

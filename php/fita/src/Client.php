@@ -53,7 +53,7 @@ use FitaSh\Internal\UserScope;
  */
 final class Client
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.2.0';
     public const USER_AGENT = 'fita-sh-php/' . self::VERSION;
 
     private readonly Http $http;

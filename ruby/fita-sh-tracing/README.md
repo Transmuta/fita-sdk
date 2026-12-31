@@ -4,8 +4,8 @@ Traces for the Ruby SDK of [Fita](https://fita.sh), an observability platform, t
 
 ```ruby
 # Gemfile
-gem "fita-sh", "~> 0.1.0"
-gem "fita-sh-tracing", "~> 0.1.0"
+gem "fita-sh", "~> 0.2.0"
+gem "fita-sh-tracing", "~> 0.2.0"
 ```
 
 OpenTelemetry belongs to the app: this gem asks for a version range (`opentelemetry-api >= 1.8, < 2` and `opentelemetry-sdk >= 1.10, < 2`), and you update OpenTelemetry in your normal flow, without waiting for a release of ours. It only uses OpenTelemetry's public API, and the app ends up with a single OpenTelemetry.

@@ -2,7 +2,7 @@ name: fita_sh_replay
 description: >-
   Session recording for Fita on Flutter: a visit as a film of flat blocks, drawn from the app's own tree, without any
   text, image or typing in it.
-version: 0.1.0
+version: 0.2.0
 homepage: https://fita.sh/docs/sdk
 repository: https://github.com/Transmuta/fita-sdk/tree/main/flutter/fita_sh_replay
 issue_tracker: https://github.com/Transmuta/fita-sdk/issues
@@ -14,7 +14,7 @@ environment:
 
 # Only fita_sh and the Flutter SDK: no third-party package goes into the app of whoever installs it.
 dependencies:
-  fita_sh: ^0.1.0
+  fita_sh: ^0.2.0
   flutter:
     sdk: flutter
 
