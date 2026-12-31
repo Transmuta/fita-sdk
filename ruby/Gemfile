@@ -9,5 +9,5 @@ source "https://rubygems.org"
 gem "rubocop", "1.93.0"
 
 # Pinned by hand because of the quarantine: Bundler would take the newest one, even less than 7 days old.
-gem "json", "3.3.0"
+gem "json", "3.3.1"
 gem "prism", "2.3.0"
